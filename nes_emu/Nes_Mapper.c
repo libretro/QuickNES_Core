@@ -291,7 +291,7 @@ static void mmc1_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int d
 	(void) time;
 	if ( !(data & 0x80) )
 	{
-		s->buf |= (data & 1) << s->bit;
+		s->buf |= (data & 1) << (s->bit & 7); /* a loaded state can hold any count */
 		s->bit++;
 		
 		if ( s->bit >= 5 )

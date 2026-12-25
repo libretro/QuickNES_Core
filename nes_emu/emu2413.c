@@ -913,8 +913,10 @@ void OPLL_deserialize(OPLL * opll, const OPLL_STATE* state)
 {
 	int i;
 
-	opll->pm_phase = state->pm_phase;
-	opll->am_phase = state->am_phase;
+	/* Everything that indexes a table is brought into the range it has in a
+	state this emulator wrote, which leaves such a state as it is. */
+	opll->pm_phase = state->pm_phase & (PM_DP_WIDTH - 1);
+	opll->am_phase = state->am_phase & (AM_DP_WIDTH - 1);
 
 	for (i = 0; i < 12; i++)
 	{
@@ -929,5 +931,11 @@ void OPLL_deserialize(OPLL * opll, const OPLL_STATE* state)
 		slot->eg_phase = slotState->eg_phase;
 		slot->eg_dphase = slotState->eg_dphase;
 		slot->egout = slotState->egout;
+		
+		slot->pgout &= PG_WIDTH - 1;
+		if (slot->egout > DB_MUTE - 1)
+			slot->egout = DB_MUTE - 1;
+		if (slot->eg_mode == ATTACK && slot->eg_phase >= EG_DP_WIDTH)
+			slot->eg_phase = EG_DP_WIDTH - 1;
 	}
 }

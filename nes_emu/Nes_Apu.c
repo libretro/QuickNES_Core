@@ -1114,6 +1114,10 @@ void nes_apu_load_state( nes_apu_t* apu, apu_state_t const* state )
 	apu->dmc.osc.length_counter = state->dmc.remain;
 	apu->dmc.buf                = state->dmc.buf;
 	apu->dmc.bits_remain        = state->dmc.bits_remain;
+	/* counts 8 down to 1; any other value from a damaged state would never
+	reach the next sample fetch and stall the CPU waiting for it */
+	if ( (unsigned) (apu->dmc.bits_remain - 1) > 7 )
+		apu->dmc.bits_remain = 8;
 	apu->dmc.bits               = state->dmc.bits;
 	apu->dmc.buf_full           = state->dmc.buf_full != 0;
 	apu->dmc.silence            = state->dmc.silence != 0;

@@ -51,6 +51,15 @@ void nes_cart_clear( nes_cart_t* cart )
 }
 
 /* Size of the CHR RAM, from a NES 2.0 header or else by board */
+/* NES 2.0, from 8K to 256K */
+static int32_t header_chr_ram_size( uint8_t const* in )
+{
+	int const volatile_shift = in [11] & 0x0F;
+	int const battery_shift  = in [11] >> 4;
+	int const shift = (volatile_shift > battery_shift) ? volatile_shift : battery_shift;
+	return (shift <= 7) ? 0x2000 : (shift >= 12) ? 0x40000 : 0x40 << shift;
+}
+
 static int32_t chr_ram_size( nes_cart_t const* cart, uint8_t const* in )
 {
 	int const mapper = nes_cart_mapper_code( cart );
@@ -64,7 +73,9 @@ static int32_t chr_ram_size( nes_cart_t const* cart, uint8_t const* in )
 		case 194: return 0x800;
 		case 192:
 		case 195: return 0x1000;
-		case 52: /* some have it */
+		case 176: /* some have it, of any size */
+			return ((in [7] & 0x0C) == 0x08 && in [11]) ? header_chr_ram_size( in ) : 0;
+		case 52: /* and some of these, always 8K */
 			return ((in [7] & 0x0C) == 0x08 && in [11]) ? 0x2000 : 0;
 		case 77:  return 0x1800;
 		case 119: return 0x2000;
@@ -75,10 +86,8 @@ static int32_t chr_ram_size( nes_cart_t const* cart, uint8_t const* in )
 	
 	if ( (in [7] & 0x0C) == 0x08 && in [11] )
 	{
-		int const volatile_shift = in [11] & 0x0F;
-		int const battery_shift  = in [11] >> 4;
-		int const shift = (volatile_shift > battery_shift) ? volatile_shift : battery_shift;
-		return (shift >= 9) ? 0x8000 : (shift == 8) ? 0x4000 : 0x2000;
+		int32_t const size = header_chr_ram_size( in );
+		return (mapper == 176 || size <= 0x8000) ? size : 0x8000;
 	}
 	
 	switch ( mapper )
@@ -211,6 +220,18 @@ nes_err_t nes_cart_load_ines( nes_cart_t* cart, const void* data, size_t size, i
 	/* 191 has a register if there is CHR ROM for it to select */
 	if ( (flags2 & 0x0C) != 0x08 && nes_cart_mapper_code( cart ) == 191 )
 		cart->submapper = (cart->chr_size > 0x20000);
+	
+	/* 176 is one of several boards. Those with a battery are 2, and just some
+	sizes are 0. */
+	if ( (flags2 & 0x0C) != 0x08 && nes_cart_mapper_code( cart ) == 176 )
+	{
+		cart->submapper = 1;
+		if ( nes_cart_has_battery_ram( cart ) )
+			cart->submapper = 2;
+		else if ( (prg_size == 0x200000 && (chr_size == 0 || chr_size >= 0x80000)) ||
+				(prg_size == 0x100000 && chr_size == 0x80000) )
+			cart->submapper = 0;
+	}
 	
 	cart->chr_ram_size = chr_ram_size( cart, in );
 	

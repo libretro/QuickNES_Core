@@ -30,7 +30,7 @@ enum { nes_ppu_nt_ram_size = 0x1000 };
 enum { nes_ppu_chr_addr_size = 0x2000 };
 enum { nes_ppu_chr_page_size = 0x400 };
 enum { nes_ppu_bytes_per_tile = 16 };
-enum { nes_ppu_max_chr_ram = 0x8000 };
+enum { nes_ppu_max_chr_ram = 0x40000 };
 enum { nes_ppu_max_ram_tiles = nes_ppu_max_chr_ram / nes_ppu_bytes_per_tile };
 enum { nes_ppu_mini_offscreen_height = 16 }; /* double-height sprite */
 

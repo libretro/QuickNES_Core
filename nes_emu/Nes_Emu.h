@@ -238,6 +238,11 @@ void nes_emu_write_chr( nes_emu_t*, void const*, int32_t count, int32_t offset )
 #define nes_emu_nametable_size( e ) 0x1000
 
 #define nes_emu_low_mem( e )  ((e)->emu.cpu.low_mem)
-#define nes_emu_high_mem( e ) ((e)->emu.sram)
+#define nes_emu_high_mem( e ) \
+	(nes_core_saves_extra_ram( &(e)->emu ) ? (e)->emu.extra_ram : (e)->emu.sram)
+
+/* How much of it a battery keeps */
+#define nes_emu_battery_ram_size( e ) \
+	(nes_core_saves_extra_ram( &(e)->emu ) ? sizeof (e)->emu.extra_ram : (size_t) nes_emu_high_mem_size)
 
 #endif

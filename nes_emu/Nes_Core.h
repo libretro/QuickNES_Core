@@ -80,8 +80,9 @@ typedef struct nes_core
 	nes_cheat_t cheats [nes_core_max_cheats];
 	uint8_t cheat_page [nes_core_patchable_pages] [nes_cpu_page_size + 2];
 	
-	/* RAM that some mappers have besides the usual 8K; not kept by a battery */
-	uint8_t extra_ram [0x1000];
+	/* RAM that some mappers have besides the usual 8K. If they have all of it,
+	it's in place of that, and what a battery keeps. */
+	uint8_t extra_ram [0x8000];
 	int extra_ram_size; /* how much there is */
 	
 	/* If set, called for registers that nothing answers to: writes to PPU
@@ -90,6 +91,8 @@ typedef struct nes_core
 	void (*unmapped_write)( nes_addr_t, int data );
 	int (*unmapped_read)( nes_addr_t );
 } nes_core_t;
+
+#define nes_core_saves_extra_ram( core ) ((core)->extra_ram_size == sizeof (core)->extra_ram)
 
 void nes_core_init( nes_core_t* );
 nes_err_t nes_core_open( nes_core_t*, nes_cart_t const* );

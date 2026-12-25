@@ -218,7 +218,8 @@ void nes_core_reset( nes_core_t* core, int full_reset, int erase_battery_ram )
 		nes_core_enable_sram( core, 0, 0 );
 		if ( !nes_cart_has_battery_ram( core->cart ) || erase_battery_ram )
 			memset( core->sram, 0xFF, nes_core_sram_size );
-		memset( core->extra_ram, 0xFF, sizeof core->extra_ram );
+		if ( !nes_core_saves_extra_ram( core ) || !nes_cart_has_battery_ram( core->cart ) || erase_battery_ram )
+			memset( core->extra_ram, 0xFF, sizeof core->extra_ram );
 		
 		core->joypad.joypad_latches [0] = 0;
 		core->joypad.joypad_latches [1] = 0;
@@ -232,7 +233,7 @@ void nes_core_reset( nes_core_t* core, int full_reset, int erase_battery_ram )
 	else
 		nes_apu_soft_reset( &core->apu );
 	
-	nes_mapper_reset( &core->mapper );
+	nes_mapper_reset( &core->mapper, full_reset );
 	
 	core->cpu.r.pc = read_vector( core, 0xFFFC );
 	if ( full_reset )

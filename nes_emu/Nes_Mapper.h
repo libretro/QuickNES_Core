@@ -28,6 +28,7 @@ typedef struct mmc3_mapper
 {
 	mmc3_state_t s;
 	uint8_t outer [8]; /* registers of multicarts, saved after s by them alone */
+	uint8_t chips [17]; /* more of them, saved after those by boards that have any */
 	nes_time_t next_time;
 	int counter_just_clocked; /* used only for debugging */
 } mmc3_mapper_t;
@@ -526,7 +527,7 @@ unsupported mapper. */
 int nes_mapper_create( nes_mapper_t*, nes_cart_t const*, struct nes_core* );
 
 /* Reset mapper to power-up state. */
-void nes_mapper_reset( nes_mapper_t* );
+void nes_mapper_reset( nes_mapper_t*, int full_reset );
 
 /* Resets mapper, loads state, then applies it */
 void nes_mapper_load_state( nes_mapper_t*, const void* data, unsigned size );

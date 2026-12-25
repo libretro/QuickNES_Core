@@ -1961,7 +1961,7 @@ size_t retro_get_memory_size(unsigned id)
          if (nes_emu_eeprom_size(emu)) /* whether or not the header has the battery bit */
             return nes_emu_eeprom_size(emu);
          if (nes_emu_has_battery_ram(emu))
-            return nes_emu_high_mem_size;
+            return nes_emu_battery_ram_size(emu);
          break;
       case RETRO_MEMORY_SYSTEM_RAM:
          return nes_emu_low_mem_size;

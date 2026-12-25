@@ -67,6 +67,36 @@ typedef struct
 } case_t;
 
 static const case_t cases[] = {
+   { "14: VRC2, with a bit of the board's", 14, -1, 16, 64,
+      { { 0x8000, 5 }, { 0xA000, 6 }, { 0xD000, 3 }, { 0xD001, 2 }, { 0xA131, 0x20 } },
+      { 5, 6, 0x1E, 0x1F }, { 0, 1, 2, 3, 0x123, 0x105, 6, 7 }, 0, 0 },
+   { "14: MMC3, with another", 14, -1, 16, 64,
+      { { 0xA131, 0x0A }, { 0x8000, 0 }, { 0x8001, 8 }, { 0x8000, 6 }, { 0x8001, 5 } },
+      { 5, 1, 0x1E, 0x1F }, { 0x108, 0x109, X, X, 4, X, X, X }, 0, 0 },
+   { "116: a chip keeps its registers", 116, 0, 16, 64,
+      { { 0x8000, 6 }, { 0x8001, 5 }, { 0x4100, 0 }, { 0x8000, 9 }, { 0x4100, 2 }, { 0x4100, 1 } },
+      { 5, 1, 0x1E, 0x1F }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "116: MMC1, that starts its shifts again", 116, 0, 16, 64,
+      { { 0x4100, 2 }, { 0xE000, 1 }, { 0x4100, 0 }, { 0x4100, 2 },
+        { 0xE000, 1 }, { 0xE000, 1 }, { 0xE000, 0 }, { 0xE000, 0 }, { 0xE000, 0 } },
+      { 6, 7, 0x1E, 0x1F }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "116: or goes on with them", 116, 1, 16, 64,
+      { { 0x4100, 2 }, { 0xE000, 1 }, { 0x4100, 0 }, { 0x4100, 2 },
+        { 0xE000, 1 }, { 0xE000, 0 }, { 0xE000, 0 }, { 0xE000, 0 } },
+      { 6, 7, 0x1E, 0x1F }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "176: boots in the first 512 KiB", 176, -1, 64, 64, { { 0xA000, 0 } },
+      { 0, 1, 0x3E, 0x3F }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "176: or the second", 176, -1, 64, 128, { { 0xA000, 0 } },
+      { 0x40, 0x41, 0x7E, 0x7F }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "176: more banks", 176, 1, 16, 64,
+      { { 0x5013, 2 }, { 0x8000, 8 }, { 0x8001, 5 }, { 0x8000, 10 }, { 0x8001, 7 } },
+      { 0, 1, 5, 0x1F }, { 0, 7, 2, X, 4, 5, 6, 7 }, 0, 0 },
+   { "176: UNROM and CNROM", 176, 1, 32, 64,
+      { { 0x5010, 0x45 }, { 0x5011, 8 }, { 0x5012, 4 }, { 0x8002, 2 } },
+      { 0x14, 0x15, 0x1E, 0x1F }, { 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37 }, 0, 0 },
+   { "176: RAM bank 2 at $6000 and $5000", 176, 2, 16, 0,
+      { { 0xA001, 0xA2 }, { 0x7123, 0x5A }, { 0xA001, 0xA0 }, { 0x7123, 0 } },
+      { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0x5123, 0x5A },
    { "134: pads in place of PRG", 134, -1, 16, 32,
       { { 0x8000, 6 }, { 0x8001, 5 }, { 0x6000, 0x40 } },
       { 0, 0, 0, 0 }, { X, X, X, X, X, X, X, X }, 0, 0 },
@@ -167,6 +197,12 @@ static const case_t mmc3a = { "", 12, 0, 16, 32,
 static const case_t mmc3  = { "", 4, -1, 16, 32,
    { { 0xC000, 0 }, { 0xC001, 0 }, { 0xE001, 0 } }, { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 };
 
+/* the MMC3 is left with one coming */
+static const case_t vrc2  = { "", 116, 0, 16, 32,
+   { { 0xC000, 9 }, { 0xC001, 0 }, { 0xE001, 0 }, { 0x4100, 0 } }, { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 };
+static const case_t back  = { "", 116, 0, 16, 32,
+   { { 0xC000, 9 }, { 0xC001, 0 }, { 0xE001, 0 }, { 0x4100, 0 }, { 0x4100, 1 } }, { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 };
+
 /* ---- frontend ---- */
 
 static int failed;
@@ -240,6 +276,8 @@ static int write_file(const char *path, const unsigned char *data, size_t size)
 static unsigned char code[CODE_SIZE];
 static unsigned pc;
 static unsigned call; /* called after the writes, if not 0 */
+static int battery;
+static unsigned chr_ram; /* NES 2.0 header byte 11 */
 
 static void op(unsigned o, unsigned v)
 {
@@ -346,11 +384,14 @@ static int write_rom(const case_t *t)
    rom[5] = (unsigned char)t->chr;
    rom[6] = (unsigned char)(t->mapper << 4);
    rom[7] = (unsigned char)(t->mapper & 0xF0);
+   if (battery)
+      rom[6] |= 0x02;
    if (t->submapper >= 0)
    {
       rom[7] |= 0x08;
       rom[8]  = (unsigned char)(t->submapper << 4);
       rom[10] = 0x07;                           /* 8 KiB of PRG RAM */
+      rom[11] = (unsigned char)chr_ram;
    }
    for (bank = 0; bank < prg / PRG_BANK; bank++)
    {
@@ -389,7 +430,9 @@ typedef struct
    bool (*load_game)(const struct retro_game_info *);
    void (*unload_game)(void);
    void (*run)(void);
+   void (*reset)(void);
    void *(*get_memory_data)(unsigned);
+   size_t (*get_memory_size)(unsigned);
    size_t (*serialize_size)(void);
    bool (*serialize)(void *, size_t);
    bool (*unserialize)(const void *, size_t);
@@ -428,7 +471,9 @@ static int load_core(void *lib)
          && load_sym(lib, "retro_load_game", &c.load_game)
          && load_sym(lib, "retro_unload_game", &c.unload_game)
          && load_sym(lib, "retro_run", &c.run)
+         && load_sym(lib, "retro_reset", &c.reset)
          && load_sym(lib, "retro_get_memory_data", &c.get_memory_data)
+         && load_sym(lib, "retro_get_memory_size", &c.get_memory_size)
          && load_sym(lib, "retro_serialize_size", &c.serialize_size)
          && load_sym(lib, "retro_serialize", &c.serialize)
          && load_sym(lib, "retro_unserialize", &c.unserialize);
@@ -544,12 +589,78 @@ static void test_code(void)
    check(ok, t.name);
 }
 
+/* All 32 KiB are saved, and still there after a reset. */
+static void test_save(void)
+{
+   static const case_t t = { "176: a battery keeps 32 KiB", 176, -1, 16, 0,
+      { { 0xA001, 0xA3 }, { 0x6000, 0x77 } }, { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 };
+   const unsigned char *save;
+   int ok;
+
+   battery = 1;
+   ok      = play(&t) && c.get_memory_size(RETRO_MEMORY_SAVE_RAM) == 0x8000;
+   battery = 0;
+   save    = ok ? (const unsigned char *)c.get_memory_data(RETRO_MEMORY_SAVE_RAM) : NULL;
+   if (save)
+   {
+      ok = save[0x6000] == 0x77;
+      c.reset();
+      c.run();
+      ok = ok && save[0x6000] == 0x77;
+   }
+   c.unload_game();
+   check(ok && save, t.name);
+}
+
+/* The last of 256 KiB of CHR RAM is not the end of 128. */
+static void test_chr_ram(void)
+{
+   static const case_t t = { "176: 256 KiB of CHR RAM", 176, 1, 16, 0,
+      { { 0x8000, 2 }, { 0x8001, 0xFF }, { 0x1000, 0x34 }, { 0x8001, 0x7F }, { 0x1000, 0x12 },
+        { 0x8001, 0xFF } },
+      { X, X, X, X }, { X, X, X, X, 0x34, X, X, X }, 0, 0 };
+   int ok;
+
+   chr_ram = 0x0C;
+   ok      = play(&t) && as_expected(&t);
+   chr_ram = 0;
+   c.unload_game();
+   check(ok, t.name);
+}
+
+/* Reset selects the next game: of 256 KiB, then of 128 KiB each. */
+static void test_games(void)
+{
+   static const case_t t = { "116: a reset selects the next game", 116, 3, 32, 64, { { 0xA000, 0 } },
+      { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 };
+   static const unsigned last[] = { 0x1F, 0x2F, 0x3F, 0x1F };
+   unsigned i;
+   int ok = play(&t);
+
+   for (i = 0; ok && i < sizeof(last) / sizeof(last[0]); i++)
+   {
+      int frames;
+      ok = ram(RESULT + 3) == last[i];
+      c.reset();
+      for (frames = 0; frames < 10; frames++)
+         c.run();
+   }
+   c.unload_game();
+   check(ok, t.name);
+}
+
 static void test_irq(void)
 {
    int ok = play(&mmc3a) && !ram(IRQ_SEEN);
 
    c.unload_game();
    check(ok, "12: no interrupts with a latch of 0");
+   ok = play(&vrc2) && !ram(IRQ_SEEN);
+   c.unload_game();
+   check(ok, "116: no interrupts from a chip not in use");
+   ok = play(&back) && ram(IRQ_SEEN);
+   c.unload_game();
+   check(ok, "116: but once it is again");
    ok = play(&mmc3) && ram(IRQ_SEEN);
    c.unload_game();
    check(ok, "4: interrupts, after a game without");
@@ -582,6 +693,9 @@ int main(int argc, char **argv)
    }
    test_state();
    test_code();
+   test_save();
+   test_chr_ram();
+   test_games();
    test_irq();
 
    c.deinit();

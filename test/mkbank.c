@@ -26,8 +26,10 @@
  *   framehash <core> out.nes 60 peek=34:3 (or peek=768:256)
  *
  * usage: mkbank <out.nes> <mapper> <16K PRG banks> <8K CHR banks>
- *               <addr> <mask> <addr> <mask> [addr=value ...]
- * Writes go to addr + (random & mask), with the two pairs taking turns.
+ *               <addr> <mask> <addr> <mask> [+addr=value ...] [addr=value ...]
+ * Those with a + are made before all others, to see the map with a register
+ * at one value. Writes go to addr + (random & mask), with the two pairs
+ * taking turns.
  * All but the first three numbers are hexadecimal. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -61,13 +63,14 @@ int main(int argc, char **argv)
    static unsigned char page[0x400];
    unsigned char hdr[16];
    unsigned mapper, prg, chr, start, rnd, add, l, i, loop, irq, none, fix, code;
-   int k;
+   int k, first;
    FILE *f;
 
    if (argc < 9)
    {
       fprintf(stderr, "usage: %s <out.nes> <mapper> <prg> <chr>"
-            " <addr> <mask> <addr> <mask> [addr=value ...]\n", argv[0]);
+            " <addr> <mask> <addr> <mask> [+addr=value ...]"
+            " [addr=value ...]\n", argv[0]);
       return 2;
    }
    mapper = (unsigned)atoi(argv[2]);
@@ -102,6 +105,14 @@ int main(int argc, char **argv)
    STA_ZP(0x20); STA_ZP(0x21); STA_ZP(0x10); STA_ZP(0x25);
    LDA_IMM(0xFF); STA_ZP(0x22); STA_ZP(0x23);
 
+   for (first = 9; first < argc && argv[first][0] == '+'; first++)
+   {
+      const char *eq = strchr(argv[first], '=');
+      if (!eq)
+         return 2;
+      LDA_IMM(hex(eq + 1)); STA_ABS(hex(argv[first] + 1));
+   }
+
    loop = pc;
    for (k = 0; k < 2; k++)
    {
@@ -122,9 +133,9 @@ int main(int argc, char **argv)
    b2(0xF0, 3); JMP(loop);             /* BEQ over */
 
    /* the interrupt */
-   if (argc > 9)
+   if (argc > first)
    {
-      for (k = 9; k < argc; k++)
+      for (k = first; k < argc; k++)
       {
          const char *eq = strchr(argv[k], '=');
          if (!eq)

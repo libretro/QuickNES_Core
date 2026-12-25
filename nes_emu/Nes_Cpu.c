@@ -67,6 +67,7 @@ static int cpu_read( nes_core_t* core, nes_addr_t addr, nes_time_t time )
 	if ( addr > 0x7FFF )
 		return result;
 	
+	core->cpu.loop_pc = nes_cpu_no_loop;
 	time += core->cpu_time_offset;
 	if ( addr < 0x4000 )
 		return nes_ppu_read( &core->ppu, addr, time );
@@ -100,8 +101,12 @@ static INLINE int cpu_read_ppu( nes_core_t* core, nes_addr_t addr, nes_time_t ti
 	{
 		result = core->ppu.st.r2002;
 		core->ppu.st.second_write = 0;
+		core->cpu.loop_polls = 1;
 		if ( time >= core->ppu_2002_time )
+		{
+			core->cpu.loop_pc = nes_cpu_no_loop;
 			result = nes_ppu_read_2002( &core->ppu, time + core->cpu_time_offset );
+		}
 	}
 	else
 	{
@@ -171,13 +176,15 @@ must not contain side-effects. */
 #define READ_LIKELY_PPU( addr ) (cpu_read_ppu( core, (addr), (clock_count) ))
 #define READ( addr )            (cpu_read( core, (addr), (clock_count) ))
 #define WRITE( addr, data ) {\
+	cpu->loop_pc = nes_cpu_no_loop;\
 	if ( (addr) < 0x800 ) cpu->low_mem [addr] = (uint8_t) (data);\
 	else if ( (addr) == 0x2007 ) cpu_write_2007( core, (data) );\
 	else cpu_write( core, (addr), (data), (clock_count) );\
 }
 
 #define READ_LOW( addr )        (cpu->low_mem [(int) (addr)])
-#define WRITE_LOW( addr, data ) (void) (READ_LOW( addr ) = (uint8_t) (data))
+#define WRITE_LOW( addr, data ) \
+	((void) (cpu->loop_pc = nes_cpu_no_loop), (void) (READ_LOW( addr ) = (uint8_t) (data)))
 
 #define READ_PROG( addr )   (cpu->code_map [(addr) >> nes_cpu_page_bits] [addr])
 #define GET_LE16( p )       retro_get_unaligned_16le( p )
@@ -264,6 +271,7 @@ int nes_cpu_run( nes_cpu_t* cpu, nes_time_t end )
 	
 	nes_cpu_set_end_time( cpu, end )
 	cpu->clock_count = 0;
+	cpu->loop_pc     = nes_cpu_no_loop;
 	
 	SET_SP( cpu->r.sp );
 	
@@ -272,6 +280,35 @@ int nes_cpu_run( nes_cpu_t* cpu, nes_time_t end )
 		SET_STATUS( temp );
 	}
 
+	goto loop;
+
+/* After every jump backwards. If the last one went to the same place with
+the same registers, and nothing was written or read from other than memory
+since, then the CPU waits for an interrupt or a change of $2002, and each lap
+is like the last until there is one: all that end before are taken at once. */
+looped:
+	{
+		uint32_t const regs  = (uint32_t) a | (uint32_t) x << 8 | (uint32_t) y << 16 | (uint32_t) sp << 24;
+		int32_t const  flags = status | (c & 0x100);
+		if ( pc == cpu->loop_pc && regs == cpu->loop_regs && nz == cpu->loop_nz && flags == cpu->loop_flags )
+		{
+			nes_time_t const lap = clock_count - cpu->loop_time;
+			nes_time_t end = cpu->clock_limit;
+			if ( cpu->loop_polls && end > core->ppu_2002_time )
+				end = core->ppu_2002_time;
+			if ( clock_count + lap < end )
+				clock_count += (end - 1 - clock_count) / lap * lap;
+		}
+		else
+		{
+			cpu->loop_pc    = (uint32_t) pc;
+			cpu->loop_regs  = regs;
+			cpu->loop_nz    = nz;
+			cpu->loop_flags = flags;
+			cpu->loop_polls = 0;
+		}
+		cpu->loop_time = clock_count;
+	}
 	goto loop;
 dec_clock_loop:
 	clock_count--;
@@ -389,6 +426,7 @@ imm##op:                                \
 	pc += offset;       \
 	pc = (uint16_t) ( pc ); \
 	clock_count += (extra_clock >> 8) & 1;  \
+	if ( offset < 0 ) goto looped; \
 	goto loop;          \
 }
 
@@ -415,7 +453,10 @@ imm##op:                                \
 	}
 	
 	case 0x4C: CLK( 0x4C ) /* JMP abs */
+		data = pc;
 		pc = GET_OPERAND16( pc );
+		if ( pc < data )
+			goto looped;
 		goto loop;
 	
 	case 0xE8: CLK( 0xE8 ) INC_DEC_XY( x, 1 )  /* INX */

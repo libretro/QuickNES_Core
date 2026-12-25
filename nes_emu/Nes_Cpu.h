@@ -40,6 +40,8 @@ enum { nes_cpu_bad_opcode = 0xD2 };
 
 enum { nes_cpu_irq_inhibit = 0x04 };
 
+#define nes_cpu_no_loop 0xFFFFFFFFu
+
 typedef struct nes_cpu
 {
 	/* code_map [i] + address is the byte mapped at that address of page i */
@@ -50,6 +52,16 @@ typedef struct nes_cpu
 	nes_time_t end_time;
 	uint32_t error_count;
 	nes_cpu_registers_t r;
+	
+	/* The last jump backwards: where to, when, and the registers then.
+	loop_pc is nes_cpu_no_loop once anything was written, or read from
+	other than memory, since. */
+	uint32_t loop_pc;
+	uint32_t loop_regs;
+	int32_t loop_nz;
+	int32_t loop_flags;
+	nes_time_t loop_time;
+	int32_t loop_polls; /* it reads $2002 */
 	
 	/* low_mem is a full page size so it can be mapped with code_map */
 	uint8_t low_mem [nes_cpu_page_size > 0x800 ? nes_cpu_page_size : 0x800];

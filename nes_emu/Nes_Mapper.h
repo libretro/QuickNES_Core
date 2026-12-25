@@ -27,7 +27,7 @@ cartridge allocates nothing. */
 typedef struct mmc3_mapper
 {
 	mmc3_state_t s;
-	uint8_t outer [6]; /* registers of multicarts, saved after s by them alone */
+	uint8_t outer [8]; /* registers of multicarts, saved after s by them alone */
 	nes_time_t next_time;
 	int counter_just_clocked; /* used only for debugging */
 } mmc3_mapper_t;

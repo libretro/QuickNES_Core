@@ -1413,12 +1413,16 @@ static void mapper019_init( nes_mapper_t* m )
 enum { vrc_timer_period = 113 * 4 + 3 };
 
 #define VRC24_RESET_TIMER( s, present ) \
-	((void) ((s)->s.next_time = (uint16_t) ((present) + (unsigned) ((0x100 - (s)->s.irq_latch) * vrc_timer_period) / 4)))
+	((void) ((s)->s.next_time = (uint16_t) ((present) + (unsigned) ((0x100 - (s)->s.irq_latch) *\
+			(((s)->s.irq_control & 4) ? 4 : vrc_timer_period)) / 4)))
+
+#define VRC24_CHR_BANK( s, i ) \
+	((s)->chr_banks [i] | ((s)->chr_high >> (i) & 1) << 8)
 
 static void vrc24_set_mirroring( nes_mapper_t* m )
 {
 	int const mirroring = m->u.vrc2.s.mirroring;
-	switch ( mirroring & 3 )
+	switch ( mirroring & ( m->u.vrc2.is22 ? 1 : 3 ) )
 	{
 	case 0: mirror_vert( m ); break;
 	case 1: mirror_horiz( m ); break;
@@ -1450,7 +1454,7 @@ static void vrc24_update_chr( nes_mapper_t* m )
 	vrc2_mapper_t const* const s = &m->u.vrc2;
 	int i;
 	for ( i = 0; i < (int) sizeof s->s.chr_banks; i++ )
-		set_chr_bank( m, i * 0x400, bank_1k, s->s.chr_banks [ i ] >> s->is22 );
+		set_chr_bank( m, i * 0x400, bank_1k, VRC24_CHR_BANK( &s->s, i ) >> s->is22 );
 }
 
 static void vrc24_apply_mapping( nes_mapper_t* m )
@@ -1500,6 +1504,8 @@ static void vrc24_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int 
 	vrc2_mapper_t* const s = &m->u.vrc2;
 	
 	addr = ( addr & 0xF000 ) | !!( addr & s->reg2mask ) << 1 | !!( addr & s->reg1mask );
+	if ( s->is22 && ( addr & 0xF000 ) == 0x9000 )
+		addr = 0x9000; /* VRC2 only has mirroring there */
 	
 	if ( addr >= 0xB000 && addr <= 0xE003 )
 	{
@@ -1508,7 +1514,8 @@ static void vrc24_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int 
 		
 		s->s.chr_banks [ banknumber ] &= ( 0xF0 ) >> offset;
 		s->s.chr_banks [ banknumber ] |= ( data & 0xF ) << offset;
-		s->s.chr_banks [ banknumber ] |= ( offset ? ( ( data & 0x10 ) << 4 ) : 0 );
+		if ( offset && !s->is22 )
+			s->s.chr_high = (uint8_t) ( ( s->s.chr_high & ~( 1 << banknumber ) ) | ( data >> 4 & 1 ) << banknumber );
 		vrc24_update_chr( m );
 	}
 	else
@@ -1555,7 +1562,7 @@ static void vrc24_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int 
 						break;
 					case 2:
 						s->s.irq_pending = 0;
-						s->s.irq_control = data & 3;
+						s->s.irq_control = data & 7;
 						if ( data & 2 )
 							VRC24_RESET_TIMER( s, time );
 						break;

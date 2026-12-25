@@ -105,6 +105,7 @@ typedef struct vrc2_state
 	/* internal state */
 	uint16_t next_time;
 	uint8_t irq_pending;
+	uint8_t chr_high; /* bit 8 of each of chr_banks */
 } vrc2_state_t;
 
 NES_STATIC_ASSERT( vrc2_state_size_check, sizeof (vrc2_state_t) == 18 );

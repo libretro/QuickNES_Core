@@ -197,7 +197,13 @@ static const case_t cases[] = {
       { 0x08, X, 0x1E, 0x1F }, { X, X, X, X, 0x20, X, X, X }, 0, 0 },
    { "249: pattern 7, at another address", 249, -1, 16, 32,
       { { 0x5ABC, 7 }, { 0x8000, 2 }, { 0x8001, 0x04 }, { 0x8000, 6 }, { 0x8001, 0x02 } },
-      { 0x10, X, 0x1E, 0x1F }, { X, X, X, X, 0x20, X, X, X }, 0, 0 }
+      { 0x10, X, 0x1E, 0x1F }, { X, X, X, X, 0x20, X, X, X }, 0, 0 },
+   { "23: CHR of 512 KiB", 23, -1, 16, 64,
+      { { 0xB000, 0x2 }, { 0xB001, 0x13 } },
+      { X, X, X, X }, { 0x132, X, X, X, X, X, X, X }, 0, 0 },
+   { "22: no PRG swap", 22, -1, 16, 16,
+      { { 0x8000, 0x5 }, { 0x9001, 0x2 } },
+      { 5, X, 0x1E, 0x1F }, { X, X, X, X, X, X, X, X }, 0, 0 }
 };
 
 /* The CHR register is not written by the game the state is loaded into. */

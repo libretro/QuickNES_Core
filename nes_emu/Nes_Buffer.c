@@ -67,7 +67,7 @@ static int32_t nonlin_make_nonlinear( nes_nonlinearizer_t* n, blip_buffer_t* buf
 		{
 			int32_t entry = ENTRY( accum );
 			accum += *p;
-			*p++ = (entry - prev) << (BLIP_SAMPLE_BITS - 16);
+			*p++ = (entry - prev) * (1 << (BLIP_SAMPLE_BITS - 16));
 			prev = entry;
 		}
 		

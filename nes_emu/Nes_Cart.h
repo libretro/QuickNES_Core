@@ -62,6 +62,9 @@ void nes_cart_write_flash( nes_cart_t const*, int32_t addr, int data );
 save RAM. */
 int nes_cart_eeprom_size( nes_cart_t const* );
 
+/* How much at the end of CHR RAM a battery keeps, in place of other RAM */
+int nes_cart_saved_chr_size( nes_cart_t const* );
+
 /* Initial mirroring setup */
 #define nes_cart_mirroring( c ) ((int) ((c)->mapper & 0x09))
 

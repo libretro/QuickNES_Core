@@ -1023,6 +1023,11 @@ imm##op:                                \
 	
 	case 0x6C: CLK( 0x6C ) /* JMP (ind) */
 		data = GET_ADDR();
+		if ( data == 0xFFFC && core->mapper.restarted )
+		{
+			core->clock_ = clock_count + core->cpu_time_offset;
+			core->mapper.restarted( &core->mapper );
+		}
 		pc = READ( data );
 		pc |= READ( (data & 0xFF00) | ((data + 1) & 0xFF) ) << 8;
 		goto loop;

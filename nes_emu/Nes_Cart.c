@@ -74,7 +74,8 @@ static int32_t chr_ram_size( nes_cart_t const* cart, uint8_t const* in )
 		case 252:
 		case 253: return 0x800;
 		case 192:
-		case 195: return 0x1000;
+		case 195:
+		case 165: return 0x1000;
 		case 176: /* some have it, of any size */
 			return ((in [7] & 0x0C) == 0x08 && in [11]) ? header_chr_ram_size( in ) : 0;
 		case 52: /* and some of these, always 8K */
@@ -85,6 +86,12 @@ static int32_t chr_ram_size( nes_cart_t const* cart, uint8_t const* in )
 		case 185: return 0x2000; /* stands in for the disabled ROM */
 		}
 		return 0;
+	}
+	
+	switch ( mapper ) /* whatever the header says */
+	{
+	case 168: return 0x10000;
+	case 218: return 0x800; /* that of the nametables */
 	}
 	
 	if ( (in [7] & 0x0C) == 0x08 && in [11] )
@@ -114,6 +121,11 @@ int nes_cart_eeprom_size( nes_cart_t const* cart )
 	case 164: return 0x200;
 	}
 	return 0;
+}
+
+int nes_cart_saved_chr_size( nes_cart_t const* cart )
+{
+	return (nes_cart_mapper_code( cart ) == 168 && nes_cart_has_battery_ram( cart )) ? 0x8000 : 0;
 }
 
 /* Boards with a battery bit that write to their own PRG */

@@ -1937,6 +1937,8 @@ void *retro_get_memory_data(unsigned id)
       case RETRO_MEMORY_SAVE_RAM:
          if (nes_emu_flash(emu))
             return nes_emu_flash(emu);
+         if (nes_emu_saved_chr_size(emu))
+            return nes_emu_saved_chr(emu);
          if (nes_emu_has_battery_ram(emu) || nes_emu_eeprom_size(emu))
              return nes_emu_high_mem(emu);
          break;
@@ -1958,6 +1960,8 @@ size_t retro_get_memory_size(unsigned id)
       case RETRO_MEMORY_SAVE_RAM:
          if (nes_emu_flash(emu))
             return nes_emu_flash_size(emu);
+         if (nes_emu_saved_chr_size(emu))
+            return nes_emu_saved_chr_size(emu);
          if (nes_emu_eeprom_size(emu)) /* whether or not the header has the battery bit */
             return nes_emu_eeprom_size(emu);
          if (nes_emu_has_battery_ram(emu))

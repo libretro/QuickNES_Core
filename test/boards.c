@@ -332,7 +332,89 @@ static const case_t cases[] = {
       { 0x06, 0x07, 0x00, 0x01 }, { X, X, X, X, X, X, X, X }, 0x4202, 0x40 },
    { "186: 3 KiB of RAM", 186, -1, 8, 0,
       { { 0x4FFF, 0x5A } },
-      { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0x4FFF, 0x5A }
+      { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0x4FFF, 0x5A },
+   { "53: a game after the menu, then locked", 53, -1, 18, 0,
+      { { 0x6000, 0x11 }, { 0x8000, 0x03 }, { 0x6000, 0x02 } },
+      { 0x1A, 0x1B, 0x22, 0x23 }, { X, X, X, X, X, X, X, X }, 0x7FF0, 0x23 },
+   { "53: the menu", 53, -1, 18, 0,
+      { { 0x6000, 0x01 }, { 0x8000, 0x03 } },
+      { 0x00, 0x01, 0x02, 0x03 }, { X, X, X, X, X, X, X, X }, 0x7FF0, 0x23 },
+   { "103: PRG at $6000", 103, -1, 8, 0,
+      { { 0x8000, 0x05 }, { 0xF000, 0x10 } },
+      { 0x0C, 0x0D, 0x0E, 0x0F }, { X, X, X, X, X, X, X, X }, 0x7FF0, 0x05 },
+   { "103: RAM in the middle of PRG", 103, -1, 8, 0,
+      { { 0xD7FF, 0x5A } },
+      { 0x0C, X, 0x0E, 0x0F }, { X, X, X, X, X, X, X, X }, 0xD7FF, 0x5A },
+   { "103: RAM is written behind PRG", 103, -1, 8, 0,
+      { { 0xF000, 0x10 }, { 0x6123, 0x77 }, { 0xF000, 0x00 } },
+      { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0x6123, 0x77 },
+   { "105: PRG is locked at first", 105, -1, 16, 0,
+      { { 0xA000, 0x00 }, { 0xA000, 0x01 }, { 0xA000, 0x00 }, { 0xA000, 0x01 },
+        { 0xA000, 0x00 } },
+      { 0x00, 0x01, 0x02, 0x03 }, { X, X, X, X, X, X, X, X }, 0x0000, 0x00 },
+   { "105: the second half as on an MMC1", 105, -1, 16, 0,
+      { { 0xA000, 0x00 }, { 0xA000, 0x00 }, { 0xA000, 0x00 }, { 0xA000, 0x00 },
+        { 0xA000, 0x01 }, { 0xA000, 0x00 }, { 0xA000, 0x00 }, { 0xA000, 0x00 },
+        { 0xA000, 0x01 }, { 0xA000, 0x00 }, { 0xE000, 0x01 }, { 0xE000, 0x01 },
+        { 0xE000, 0x00 }, { 0xE000, 0x00 }, { 0xE000, 0x00 } },
+      { 0x16, 0x17, 0x1E, 0x1F }, { X, X, X, X, X, X, X, X }, 0x0000, 0x00 },
+   { "105: the first half", 105, -1, 16, 0,
+      { { 0xA000, 0x00 }, { 0xA000, 0x00 }, { 0xA000, 0x01 }, { 0xA000, 0x00 },
+        { 0xA000, 0x01 } },
+      { 0x08, 0x09, 0x0A, 0x0B }, { X, X, X, X, X, X, X, X }, 0x0000, 0x00 },
+   { "108: selects PRG from $F000", 108, 1, 8, 0,
+      { { 0xF000, 0x05 }, { 0xEFFF, 0x03 } },
+      { 0x0C, 0x0D, 0x0E, 0x0F }, { X, X, X, X, X, X, X, X }, 0x7FF0, 0x05 },
+   { "108: selects PRG and CHR from $E000", 108, 2, 8, 4,
+      { { 0xE000, 0x02 }, { 0xDFFF, 0x01 } },
+      { 0x0C, 0x0D, 0x0E, 0x0F }, { 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17 }, 0x7FF0, 0x02 },
+   { "108: selects PRG from $8000", 108, 3, 8, 0,
+      { { 0x9000, 0x06 } },
+      { 0x0C, 0x0D, 0x0E, 0x0F }, { X, X, X, X, X, X, X, X }, 0x7FF0, 0x06 },
+   { "108: selects CHR alone", 108, 4, 8, 2,
+      { { 0x9000, 0x01 } },
+      { 0x0C, 0x0D, 0x0E, 0x0F }, { 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F }, 0x7FF0, 0x0F },
+   { "108: CHR ROM tells it from others", 108, -1, 8, 4,
+      { { 0xFFFF, 0x03 } },
+      { X, X, X, X }, { 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F }, 0x7FF0, 0x03 },
+   { "122: two banks of CHR", 122, -1, 2, 4,
+      { { 0x8000, 0x03 }, { 0x8001, 0x05 } },
+      { 0x00, 0x01, 0x02, 0x03 }, { 0x0C, 0x0D, 0x0E, 0x0F, 0x14, 0x15, 0x16, 0x17 }, 0x0000, 0x00 },
+   { "123: 16 KiB of PRG twice", 123, -1, 32, 64,
+      { { 0x5800, 0x69 } },
+      { 0x16, 0x17, 0x16, 0x17 }, { X, X, X, X, X, X, X, X }, 0x0000, 0x00 },
+   { "123: 32 KiB of PRG", 123, -1, 32, 64,
+      { { 0x5800, 0x6B } },
+      { 0x14, 0x15, 0x16, 0x17 }, { X, X, X, X, X, X, X, X }, 0x0000, 0x00 },
+   { "123: the banks are in another order", 123, -1, 32, 64,
+      { { 0x8000, 0x04 }, { 0x8001, 0x09 }, { 0x8000, 0x01 }, { 0x8001, 0x33 } },
+      { 0x09, X, 0x3E, 0x3F }, { X, X, X, X, X, 0x33, X, X }, 0x0000, 0x00 },
+   { "125: PRG at $6000", 125, -1, 8, 0,
+      { { 0x7FFF, 0x05 } },
+      { 0x0C, 0x0D, X, 0x0F }, { X, X, X, X, X, X, X, X }, 0x7FF0, 0x05 },
+   { "125: RAM in the middle of PRG", 125, -1, 8, 0,
+      { { 0xDFFF, 0x5A } },
+      { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0xDFFF, 0x5A },
+   { "165: 4 KiB of CHR", 165, -1, 16, 16,
+      { { 0x8000, 0x00 }, { 0x8001, 0x14 }, { 0x8000, 0x02 }, { 0x8001, 0x20 } },
+      { X, X, X, X }, { 0x14, 0x15, 0x16, 0x17, 0x20, 0x21, 0x22, 0x23 }, 0x0000, 0x00 },
+   { "165: bank 0 is RAM", 165, -1, 16, 16,
+      { { 0x8000, 0x00 }, { 0x8001, 0x00 }, { 0x0400, 0xEE }, { 0x8000, 0x02 },
+        { 0x8001, 0x20 } },
+      { X, X, X, X }, { X, RAM, X, X, 0x20, 0x21, 0x22, 0x23 }, 0x0000, 0x00 },
+   { "168: banks of PRG and CHR RAM", 168, -1, 4, 0,
+      { { 0x8000, 0x03 }, { 0x1000, 0x34 }, { 0x8000, 0x0F }, { 0x1000, 0x12 },
+        { 0xBFFF, 0x83 } },
+      { 0x04, 0x05, 0x06, 0x07 }, { X, X, X, X, 0x34, X, X, X }, 0x0000, 0x00 },
+   { "175: at first only the last 8 KiB change", 175, -1, 16, 16,
+      { { 0xA000, 0x03 } },
+      { 0x00, 0x01, 0x00, 0x07 }, { 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F }, 0x0000, 0x00 },
+   { "216: the address selects both banks", 216, -1, 4, 8,
+      { { 0x800D, 0x00 } },
+      { 0x04, 0x05, 0x06, 0x07 }, { 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37 }, 0x5000, 0x00 },
+   { "218: tiles are in the RAM of the nametables", 218, -1, 2, 0,
+      { { 0x0400, 0x12 }, { 0x0800, 0x34 } },
+      { 0x00, 0x01, 0x02, 0x03 }, { 0x12, 0x12, 0x34, 0x34, 0x12, 0x12, 0x34, 0x34 }, 0x0000, 0x00 }
 };
 
 /* The CHR register is not written by the game the state is loaded into. */
@@ -424,7 +506,13 @@ static const case_t irqs[] = {
       { 0, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0x00 },
    { "90: none once off", 90, -1, 32, 64,
       { { 0xC001, 0x44 }, { 0xC005, 0xFF }, { 0xC000, 0x1 }, { 0xC002, 0x0 } },
-      { 0, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0x00 }
+      { 0, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0x00 },
+   { "168: an interrupt after 1024 cycles", 168, -1, 4, 0,
+      { { 0xC000, 0xFF }, { 0xC000, 0x00 } },
+      { 0x01, X, X, X }, { X, X, X, X, X, X, X, X }, 0x0000, 0x00 },
+   { "168: none while held back", 168, -1, 4, 0,
+      { { 0xC001, 0xFF } },
+      { 0x00, X, X, X }, { X, X, X, X, X, X, X, X }, 0x0000, 0x00 }
 };
 
 /* ---- frontend ---- */
@@ -848,6 +936,8 @@ static void test_code(void)
 /* All 32 KiB are saved, and still there after a reset. */
 static void test_save(void)
 {
+   static const case_t tiles = { "168: a battery keeps half of CHR RAM", 168, -1, 4, 0,
+      { { 0x8000, 9 }, { 0x1000, 0x77 } }, { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 };
    static const case_t banked = { "178: a battery keeps 32 KiB", 178, -1, 16, 0,
       { { 0x4803, 2 }, { 0x7FFF, 0x77 } }, { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 };
    static const case_t t = { "176: a battery keeps 32 KiB", 176, -1, 16, 0,
@@ -876,6 +966,14 @@ static void test_save(void)
    ok      = save && save[0x5FFF] == 0x77;
    c.unload_game();
    check(ok, banked.name);
+
+   battery = 1;
+   ok      = play(&tiles) && c.get_memory_size(RETRO_MEMORY_SAVE_RAM) == 0x8000;
+   battery = 0;
+   save    = ok ? (const unsigned char *)c.get_memory_data(RETRO_MEMORY_SAVE_RAM) : NULL;
+   ok      = save && save[0x1000] == 0x77;
+   c.unload_game();
+   check(ok, tiles.name);
 }
 
 static void fill(unsigned addr, unsigned count, unsigned data)
@@ -1149,6 +1247,140 @@ static void test_speech(void)
    check(ok, t.name);
 }
 
+/* Reading some tiles selects the other bank of their half of CHR, not of both. */
+static void latch_code(void)
+{
+   unsigned i;
+   ppu_addr(0x0FE8);
+   op_abs(0xAD, 0x2007);
+   for (i = 0; i < 2; i++)
+   {
+      ppu_addr(i * 0x1000);
+      op_abs(0xAD, 0x2007);
+      op_abs(0xAD, 0x2007);
+      op_abs(0x8D, 0x0041 + i);
+   }
+   op_abs(0x4C, CODE + pc);
+}
+
+static void test_latch(void)
+{
+   static const case_t t = { "165: a tile selects a bank of its half", 165, -1, 16, 16,
+      { { 0x8000, 0 }, { 0x8001, 0x14 }, { 0x8000, 1 }, { 0x8001, 0x18 },
+        { 0x8000, 2 }, { 0x8001, 0x20 }, { 0x8000, 4 }, { 0x8001, 0x24 } },
+      { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 };
+   int ok;
+
+   own_code = latch_code;
+   ok       = play(&t) && ram(0x0041) == 0x18 && ram(0x0042) == 0x20;
+   own_code = NULL;
+   c.unload_game();
+   check(ok, t.name);
+}
+
+/* Selects a game, and starts it through $FFFC. That runs this once more. */
+static void restart_code(void)
+{
+   unsigned i;
+   op(0xA5, 0x41);                              /* the second time? */
+   op(0xC9, 0x5A);
+   op(0xF0, 0x0D);
+   store(0x0041, 0x5A);
+   store(0xA000, 0x03);
+   op_abs(0x6C, 0xFFFC);
+   for (i = 0; i < 4; i++)
+   {
+      op_abs(0xAD, 0x8000 + i * PRG_BANK + NUMBER);
+      op_abs(0x8D, RESULT + i);
+   }
+   op_abs(0x4C, CODE + pc);
+}
+
+static void test_restart(void)
+{
+   static const case_t t = { "175: a jump through $FFFC changes the rest", 175, -1, 16, 16, { { 0 } },
+      { 6, 7, 6, 7 }, { X, X, X, X, X, X, X, X }, 0, 0 };
+   int ok;
+
+   own_code = restart_code;
+   ok       = play(&t) && as_expected(&t);
+   own_code = NULL;
+   c.unload_game();
+   check(ok, t.name);
+}
+
+/* Tile 0 is empty for some frames, then written as part of a nametable. */
+static void shared_code(void)
+{
+   unsigned loop;
+   fill(0x0000, 0x100, 0);
+   fill(0x0100, 0x100, 0);
+   fill(0x0200, 0x100, 0);
+   fill(0x0300, 0x100, 0);
+   ppu_addr(0x3F00);
+   store(0x2007, 0x0F);
+   store(0x2007, 0x16);
+   store(0x2007, 0x2A);
+   store(0x2007, 0x12);
+   store(0x0041, 0x00);
+   loop = CODE + pc;
+   op_abs(0x2C, 0x2002);
+   op(0x10, 0xFB);
+   op(0xE6, 0x41);
+   op(0xA5, 0x41);
+   op(0xC9, 0x10);
+   op(0xD0, 27);
+   fill(0x2000, 16, 0xFF);
+   store(0x2005, 0x00);
+   store(0x2005, 0x00);
+   store(0x2001, 0x0A);
+   op_abs(0x4C, loop);
+}
+
+static void test_shared(void)
+{
+   static const case_t t = { "218: a nametable changes the tiles", 218, -1, 2, 0, { { 0 } },
+      { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 };
+   unsigned long before;
+   int frames;
+   int ok;
+
+   own_code = shared_code;
+   ok       = write_rom(&t) && load_game(ROM_NAME);
+   own_code = NULL;
+   for (frames = 0; ok && frames < 10; frames++)
+      c.run();
+   before = pixels[0];
+   for (frames = 0; ok && frames < 20; frames++)
+      c.run();
+   ok = ok && pixels[0] != before;
+   c.unload_game();
+   check(ok, t.name);
+}
+
+/* The clock of the contest, which takes six minutes and a quarter */
+static void test_clock(void)
+{
+   static const case_t t = { "105: an interrupt when time is up", 105, -1, 16, 0,
+      { { 0xA000, 0 }, { 0xA000, 0 }, { 0xA000, 0 }, { 0xA000, 0 }, { 0xA000, 1 },
+        { 0xA000, 0 }, { 0xA000, 0 }, { 0xA000, 0 }, { 0xA000, 0 }, { 0xA000, 0 } },
+      { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 };
+   int frames;
+   int ok;
+
+   wait_irq = 1;
+   ok       = play(&t);
+   wait_irq = 0;
+   for (frames = 0; ok && frames < 22500; frames++)
+      c.run();
+   ok = ok && !ram(IRQ_SEEN);
+   for (frames = 0; ok && frames < 50; frames++)
+      c.run();
+   ok = ok && ram(IRQ_SEEN);
+   c.unload_game();
+   check(ok, t.name);
+}
+
 /* A reset changes the pads that are read in place of two bits of PRG. */
 static void test_pads(void)
 {
@@ -1287,6 +1519,10 @@ int main(int argc, char **argv)
    test_eeprom();
    test_speech();
    test_pads();
+   test_latch();
+   test_restart();
+   test_shared();
+   test_clock();
    test_chr_ram();
    test_games();
    test_irq();

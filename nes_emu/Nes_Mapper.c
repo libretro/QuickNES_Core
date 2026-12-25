@@ -5758,6 +5758,14 @@ static int mmc3_board_prg( nes_mapper_t const* m, int slot, int bank )
 			bank &= 0x1F;
 		return bank | (outer [3] >> 2 & 0x20);
 	
+	case 123:
+		if ( reg & 0x40 ) /* NROM, of 16K or 32K */
+		{
+			int const nrom = (reg & 5) | (reg >> 2 & 0x0A);
+			return (reg & 2) ? (nrom & ~1) << 1 | slot : nrom << 1 | (slot & 1);
+		}
+		return bank;
+	
 	case 126:
 		return mapper126_prg( m, slot );
 	
@@ -6118,6 +6126,85 @@ static void mapper114_init( nes_mapper_t* m )
 {
 	mmc3_multicart_init( m );
 	m->write = mapper114_write;
+}
+
+/* 123: the banks are in the order of the first 114, but no address is moved */
+static void mapper123_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	if ( (addr & 0xE001) == 0x8000 )
+		mapper114_unscramble( 0, 0xA000, &data );
+	mmc3_board_write( m, time, addr, data );
+}
+
+static int mapper123_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	(void) time;
+	if ( (addr & 0xF800) != 0x5800 )
+		return 0;
+	if ( !(addr & 1) )
+	{
+		m->u.mmc3.outer [0] = (uint8_t) data;
+		mmc3_board_map( m );
+	}
+	return 1;
+}
+
+static void mapper123_reset_state( nes_mapper_t* m )
+{
+	mmc3_reset_state( m );
+	INTERCEPT_WRITES( m, 0x5800, 0x0800 );
+}
+
+static void mapper123_init( nes_mapper_t* m )
+{
+	mmc3_multicart_init( m );
+	m->reset_state       = mapper123_reset_state;
+	m->write             = mapper123_write;
+	m->write_intercepted = mapper123_write_intercepted;
+}
+
+/* 165: in each half of CHR a bank of 4K is selected by tiles as on the MMC2.
+Bank 0 is RAM. */
+static int mapper165_bank( nes_mapper_t const* m, int reg )
+{
+	int const rom  = m->cart->chr_size / 0x1000;
+	int const bank = m->u.mmc3.s.banks [reg] >> 2;
+	return m->u.mmc3.s.banks [reg] ? bank % NES_MAX( rom, 1 ) : rom;
+}
+
+static void mapper165_map_chr( nes_mapper_t* m )
+{
+	set_chr_bank( m, 0x0000, bank_4k, mapper165_bank( m, 0 ) );
+	set_chr_bank( m, 0x1000, bank_4k, mapper165_bank( m, 2 ) );
+	set_chr_bank_ex( m, 0x0000, bank_4k, mapper165_bank( m, 1 ) );
+	set_chr_bank_ex( m, 0x1000, bank_4k, mapper165_bank( m, 4 ) );
+}
+
+static void mapper165_apply_mapping( nes_mapper_t* m )
+{
+	mmc3_apply_mapping( m );
+	mapper165_map_chr( m );
+}
+
+static void mapper165_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	mmc3_write( m, time, addr, data );
+	if ( addr < 0xA000 )
+		mapper165_map_chr( m );
+}
+
+static void mapper165_reset_state( nes_mapper_t* m )
+{
+	mmc3_reset_state( m );
+	memset( m->emu->ppu.mmc24_latched, 0, sizeof m->emu->ppu.mmc24_latched );
+}
+
+static void mapper165_init( nes_mapper_t* m )
+{
+	mapper004_init( m );
+	m->reset_state   = mapper165_reset_state;
+	m->apply_mapping = mapper165_apply_mapping;
+	m->write         = mapper165_write;
 }
 
 /* 52: one of its games counts on an MMC3A */
@@ -7587,6 +7674,10 @@ counter was last brought up to date; it is always 0 between frames. */
 
 #define TIMER_SYNC( m ) CPU_IRQ_SYNC( m, &(m)->u.timer )
 
+/* Until the time of 105 is up: 6 minutes and 15 seconds, as at the contest. The
+switches of the board make it from 5 to 10. */
+enum { m105_time = 0x28000000 };
+
 /* What a counter does at its end: irq_remain is how much it has to go, and is 0
 if it stopped. */
 static void timer_expired( nes_mapper_t* m )
@@ -7594,7 +7685,17 @@ static void timer_expired( nes_mapper_t* m )
 	timer_state_t* const s = &m->u.timer.s;
 	switch ( nes_cart_mapper_code( m->cart ) )
 	{
-	case 40: /* the high bit of a counter that goes on */
+	case 105: /* starts over */
+		s->irq_pending = 1;
+		s->irq_remain  = m105_time;
+		break;
+	
+	case 168: /* the high bit of a counter that goes on */
+		s->irq_pending ^= 1;
+		s->irq_remain = 0x400;
+		break;
+	
+	case 40: /* here too */
 		s->irq_pending ^= 1;
 		s->irq_remain = 0x1000;
 		break;
@@ -7738,8 +7839,11 @@ static void timer_state_loaded( nes_mapper_t* m )
 {
 	STATE_IN_LE32( m->u.timer.s.irq_remain );
 	STATE_IN_LE16( m->u.timer.s.irq_latch );
-	if ( m->u.timer.s.irq_remain > 0x10000 )
-		m->u.timer.s.irq_remain = 0x10000;
+	{
+		uint32_t const limit = (nes_cart_mapper_code( m->cart ) == 105) ? m105_time : 0x10000;
+		if ( m->u.timer.s.irq_remain > limit )
+			m->u.timer.s.irq_remain = limit;
+	}
 	m->u.timer.last_time = 0;
 }
 
@@ -9314,6 +9418,444 @@ static void mapper186_init( nes_mapper_t* m )
 	m->read              = mapper186_read;
 }
 
+/* 105, a contest: an MMC1 whose CHR register selects PRG, and runs a clock
+while its bit 4 is 0. PRG is locked until that has been 1. */
+enum { m105_bits = 4, m105_count = 5, m105_unlocked = 6 }; /* after the four of the MMC1 */
+
+static void mapper105_apply_mapping( nes_mapper_t* m )
+{
+	uint8_t const* const regs = m->u.timer.s.regs;
+	int const control = regs [0];
+	int const select  = regs [1];
+	int const bank    = regs [3] & 7;
+	ENABLE_SRAM( m, !(regs [3] & 0x10), 0 );
+	switch ( control & 3 )
+	{
+	case 0: mirror_single( m, 0 ); break;
+	case 1: mirror_single( m, 1 ); break;
+	case 2: mirror_vert( m );      break;
+	case 3: mirror_horiz( m );     break;
+	}
+	if ( !regs [m105_unlocked] )
+	{
+		set_prg_bank( m, 0x8000, bank_32k, 0 );
+	}
+	else if ( !(select & 8) ) /* the first 128K */
+	{
+		set_prg_bank( m, 0x8000, bank_32k, select >> 1 & 3 );
+	}
+	else if ( !(control & 8) )
+	{
+		set_prg_bank( m, 0x8000, bank_32k, 4 | bank >> 1 );
+	}
+	else
+	{
+		set_prg_bank( m, 0x8000, bank_16k, (control & 4) ? 8 | bank : 8 );
+		set_prg_bank( m, 0xC000, bank_16k, (control & 4) ? 15 : 8 | bank );
+	}
+}
+
+static void mapper105_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	uint8_t* const regs = m->u.timer.s.regs;
+	int const reg = addr >> 13 & 3;
+	if ( data & 0x80 )
+	{
+		regs [m105_bits]  = 0;
+		regs [m105_count] = 0;
+		regs [0] |= 0x0C;
+	}
+	else
+	{
+		regs [m105_bits] |= (data & 1) << (regs [m105_count] & 7);
+		if ( ++regs [m105_count] < 5 )
+			return;
+		regs [reg] = regs [m105_bits] & 0x1F;
+		regs [m105_bits]  = 0;
+		regs [m105_count] = 0;
+		if ( reg == 1 )
+		{
+			if ( regs [1] & 0x10 )
+			{
+				regs [m105_unlocked] = 1;
+				timer_stop( m, time, m105_time );
+			}
+			else
+			{
+				timer_start( m, time );
+			}
+		}
+	}
+	mapper105_apply_mapping( m );
+}
+
+static void mapper105_reset_state( nes_mapper_t* m )
+{
+	timer_mapper_t* const t = &m->u.timer;
+	t->last_time     = 0;
+	t->s.irq_remain  = m105_time;
+	t->s.irq_enabled = 1;
+	t->s.regs [0]    = 0x0C;
+}
+
+static void mapper105_init( nes_mapper_t* m )
+{
+	timer_init( m, mapper105_reset_state, mapper105_apply_mapping, mapper105_write, NULL );
+}
+
+/* 168, an exercise bicycle: 64K of CHR RAM, of which a battery keeps the second
+half, and an interrupt every 1024 cycles that a write holds back */
+
+static void mapper168_apply_mapping( nes_mapper_t* m )
+{
+	int const data = m->u.timer.s.regs [0];
+	set_prg_bank( m, 0x8000, bank_16k, data >> 6 );
+	set_prg_bank( m, 0xC000, bank_16k, last_bank );
+	set_chr_bank( m, 0x0000, bank_4k, 0 );
+	set_chr_bank( m, 0x1000, bank_4k, data & 0x0F );
+}
+
+static void mapper168_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	if ( addr >= 0xC000 )
+	{
+		if ( data & 4 )
+			timer_stop( m, time, 0x400 );
+		else
+			timer_start( m, time );
+		return;
+	}
+	m->u.timer.s.regs [0] = (uint8_t) data;
+	mapper168_apply_mapping( m );
+}
+
+/* The interrupt ends by itself as well */
+static nes_time_t mapper168_next_irq( nes_mapper_t* m, nes_time_t present )
+{
+	nes_time_t const time = present;
+	TIMER_SYNC( m )
+	return timer_next_irq( m, present );
+}
+
+static void mapper168_reset_state( nes_mapper_t* m )
+{
+	m->u.timer.last_time     = 0;
+	m->u.timer.s.irq_remain  = 0x400;
+	m->u.timer.s.irq_enabled = 1;
+}
+
+static void mapper168_init( nes_mapper_t* m )
+{
+	timer_init( m, mapper168_reset_state, mapper168_apply_mapping, mapper168_write, NULL );
+	m->next_irq = mapper168_next_irq;
+}
+
+/* Conversions of disks (103, 108, 125). What games had in the RAM of the disk
+system is ROM or RAM at $6000 and in the middle of PRG. */
+
+/* 8K of RAM that isn't at $6000 */
+#define SPARE_RAM( m ) ((m)->emu->extra_ram)
+enum { spare_ram_size = 0x2000 };
+
+static void mapper103_apply_mapping( nes_mapper_t* m )
+{
+	uint8_t const* const regs = m->u.regs; /* PRG, mirroring, control */
+	set_prg_bank( m, 0x8000, bank_32k, 3 );
+	ENABLE_SRAM( m, 1, 0 );
+	if ( regs [2] & 0x10 )
+		set_prg_bank( m, 0x6000, bank_8k, regs [0] & 0x0F );
+	else
+		nes_cpu_map_code( &m->emu->cpu, 0xB800, spare_ram_size, SPARE_RAM( m ) );
+	MIRROR_HV( m, regs [1] & 8 )
+}
+
+static void mapper103_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	(void) time;
+	if ( addr >= 0xB800 && addr < 0xD800 )
+	{
+		SPARE_RAM( m ) [addr - 0xB800] = (uint8_t) data;
+		return;
+	}
+	switch ( addr >> 12 )
+	{
+	case 0x8: m->u.regs [0] = (uint8_t) data; break;
+	case 0xE: m->u.regs [1] = (uint8_t) data; break;
+	case 0xF: m->u.regs [2] = (uint8_t) data; break;
+	default: return;
+	}
+	mapper103_apply_mapping( m );
+}
+
+/* RAM is written even where ROM is read */
+static int mapper103_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	(void) time;
+	if ( addr < 0x6000 || addr > 0x7FFF )
+		return 0;
+	m->emu->sram [addr & 0x1FFF] = (uint8_t) data;
+	return 1;
+}
+
+static void mapper103_reset_state( nes_mapper_t* m )
+{
+	m->emu->extra_ram_size = spare_ram_size;
+	INTERCEPT_WRITES( m, 0x6000, 0x2000 );
+}
+
+static void mapper103_init( nes_mapper_t* m )
+{
+	regs_board_init( m, 3, mapper103_apply_mapping, mapper103_write );
+	m->reset_state       = mapper103_reset_state;
+	m->write_intercepted = mapper103_write_intercepted;
+}
+
+/* There are four: 1 and 3 have CHR RAM, 2 and 4 bank ROM; 4 only that. An iNES
+header leaves them to be told by the CHR and the mirroring. */
+static int mapper108_type( nes_mapper_t const* m )
+{
+	int const submapper = m->cart->submapper;
+	if ( submapper >= 1 && submapper <= 4 )
+		return submapper;
+	if ( m->cart->chr_size )
+		return (m->cart->chr_size > 0x4000) ? 2 : 4;
+	return (nes_cart_mirroring( m->cart ) & 1) ? 3 : 1;
+}
+
+static void mapper108_apply_mapping( nes_mapper_t* m )
+{
+	int const type = mapper108_type( m );
+	set_prg_bank( m, 0x6000, bank_8k, (type == 4) ? last_bank : (int) m->u.bank );
+	set_prg_bank( m, 0x8000, bank_32k, last_bank );
+	set_chr_bank( m, 0, bank_8k, (type & 1) ? 0 : m->u.bank );
+}
+
+static void mapper108_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	static uint16_t const first [4] = { 0xF000, 0xE000, 0x8000, 0x8000 };
+	(void) time;
+	if ( addr < first [mapper108_type( m ) - 1] )
+		return;
+	m->u.bank = (uint8_t) data;
+	mapper108_apply_mapping( m );
+}
+
+static void mapper108_init( nes_mapper_t* m )
+{
+	REGISTER_STATE( m, &m->u.bank, 1 );
+	m->apply_mapping = mapper108_apply_mapping;
+	m->write         = mapper108_write;
+}
+
+static void mapper125_apply_mapping( nes_mapper_t* m )
+{
+	set_prg_bank( m, 0x6000, bank_8k, m->u.bank );
+	set_prg_bank( m, 0x8000, bank_32k, last_bank );
+	nes_cpu_map_code( &m->emu->cpu, 0xC000, spare_ram_size, SPARE_RAM( m ) );
+}
+
+static void mapper125_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	(void) time;
+	if ( (addr & 0xE000) == 0xC000 )
+		SPARE_RAM( m ) [addr & 0x1FFF] = (uint8_t) data;
+}
+
+static int mapper125_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	(void) time;
+	if ( addr < 0x6000 || addr > 0x7FFF )
+		return 0;
+	m->u.bank = (uint8_t) data;
+	mapper125_apply_mapping( m );
+	return 1;
+}
+
+static void mapper125_init( nes_mapper_t* m )
+{
+	REGISTER_STATE( m, &m->u.bank, 1 );
+	m->reset_state       = mapper103_reset_state;
+	m->apply_mapping     = mapper125_apply_mapping;
+	m->write             = mapper125_write;
+	m->write_intercepted = mapper125_write_intercepted;
+}
+
+/* 53: the 32K of a menu come first, then up to 2M of games */
+
+static void mapper053_apply_mapping( nes_mapper_t* m )
+{
+	int const outer = m->u.regs [0] << 3 & 0x78; /* in 16K */
+	set_prg_bank( m, 0x6000, bank_8k, (outer << 1 | 0x0F) + 4 );
+	if ( m->u.regs [0] & 0x10 )
+	{
+		set_prg_bank( m, 0x8000, bank_16k, (outer | (m->u.regs [1] & 7)) + 2 );
+		set_prg_bank( m, 0xC000, bank_16k, (outer | 7) + 2 );
+	}
+	else
+	{
+		set_prg_bank( m, 0x8000, bank_32k, 0 );
+	}
+	MIRROR_HV( m, m->u.regs [0] & 0x20 )
+}
+
+static void mapper053_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	(void) time;
+	(void) addr;
+	m->u.regs [1] = (uint8_t) data;
+	mapper053_apply_mapping( m );
+}
+
+static int mapper053_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	(void) time;
+	if ( addr < 0x6000 || addr > 0x7FFF )
+		return 0;
+	if ( !(m->u.regs [0] & 0x10) ) /* selecting a game locks it */
+	{
+		m->u.regs [0] = (uint8_t) data;
+		mapper053_apply_mapping( m );
+	}
+	return 1;
+}
+
+static void mapper053_reset_state( nes_mapper_t* m )
+{
+	INTERCEPT_WRITES( m, 0x6000, 0x2000 );
+}
+
+static void mapper053_init( nes_mapper_t* m )
+{
+	regs_board_init( m, 2, mapper053_apply_mapping, mapper053_write );
+	m->reset_state       = mapper053_reset_state;
+	m->write_intercepted = mapper053_write_intercepted;
+}
+
+/* 122: two banks of CHR */
+
+static void mapper122_apply_mapping( nes_mapper_t* m )
+{
+	set_prg_bank( m, 0x8000, bank_32k, 0 );
+	set_chr_bank( m, 0x0000, bank_4k, m->u.regs [0] );
+	set_chr_bank( m, 0x1000, bank_4k, m->u.regs [1] );
+}
+
+static void mapper122_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	(void) time;
+	m->u.regs [addr & 1] = (uint8_t) data;
+	mapper122_apply_mapping( m );
+}
+
+static void mapper122_init( nes_mapper_t* m )
+{
+	regs_board_init( m, 2, mapper122_apply_mapping, mapper122_write );
+}
+
+/* 175: a game is selected in the last 8K at once, but in the rest only when the
+CPU looks for where to start it */
+
+static void mapper175_apply_mapping( nes_mapper_t* m )
+{
+	uint8_t const* const regs = m->u.regs; /* bank, mirroring, the bank in effect */
+	set_prg_bank( m, 0x8000, bank_16k, regs [2] );
+	set_prg_bank( m, 0xC000, bank_8k, regs [2] << 1 );
+	set_prg_bank( m, 0xE000, bank_8k, regs [0] << 1 | 1 );
+	set_chr_bank( m, 0, bank_8k, regs [0] );
+	MIRROR_HV( m, regs [1] & 4 )
+}
+
+static void mapper175_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	(void) time;
+	switch ( addr )
+	{
+	case 0x8000: m->u.regs [1] = (uint8_t) data; break;
+	case 0xA000: m->u.regs [0] = data & 0x0F; break;
+	default: return;
+	}
+	mapper175_apply_mapping( m );
+}
+
+static void mapper175_restarted( nes_mapper_t* m )
+{
+	m->u.regs [2] = m->u.regs [0];
+	mapper175_apply_mapping( m );
+}
+
+static void mapper175_init( nes_mapper_t* m )
+{
+	regs_board_init( m, 3, mapper175_apply_mapping, mapper175_write );
+	m->restarted = mapper175_restarted;
+}
+
+/* 216: the address selects both banks */
+
+static void mapper216_apply_mapping( nes_mapper_t* m )
+{
+	set_prg_bank( m, 0x8000, bank_32k, m->u.bank & 1 );
+	set_chr_bank( m, 0, bank_8k, m->u.bank >> 1 & 7 );
+}
+
+static void mapper216_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	(void) time;
+	(void) data;
+	m->u.bank = addr & 0x0F;
+	mapper216_apply_mapping( m );
+}
+
+/* a card reader without a card */
+static int mapper216_read( nes_mapper_t* m, nes_time_t time, nes_addr_t addr )
+{
+	(void) m;
+	(void) time;
+	return (addr == 0x5000) ? 0 : -1;
+}
+
+static void mapper216_reset_state( nes_mapper_t* m )
+{
+	INTERCEPT_READS( m, 0x5000, 0x0800 );
+}
+
+static void mapper216_init( nes_mapper_t* m )
+{
+	REGISTER_STATE( m, &m->u.bank, 1 );
+	m->reset_state   = mapper216_reset_state;
+	m->apply_mapping = mapper216_apply_mapping;
+	m->write         = mapper216_write;
+	m->read          = mapper216_read;
+}
+
+/* 218: there is no CHR. Tiles come from the RAM of the nametables, whose 1K
+halves are selected by a line from A10 to A13. */
+
+static void mapper218_apply_mapping( nes_mapper_t* m )
+{
+	int const mirroring = nes_cart_mirroring( m->cart );
+	int const line = (mirroring & 8) ? 2 + (mirroring & 1) : ~mirroring & 1;
+	int i;
+	for ( i = 0; i < 8; i++ )
+	{
+		set_chr_bank( m, i * 0x400, bank_1k, i >> line & 1 );
+		set_nt_chr( m, i, (i | 8) >> line & 1 );
+	}
+	nes_ppu_chr_ram_changed( &m->emu->ppu, 0, 0x800 );
+}
+
+/* Writes to nametables don't tell that they change tiles */
+static void mapper218_end_frame( nes_mapper_t* m, nes_time_t time )
+{
+	(void) time;
+	nes_ppu_chr_ram_changed( &m->emu->ppu, 0, 0x800 );
+}
+
+static void mapper218_init( nes_mapper_t* m )
+{
+	m->apply_mapping = mapper218_apply_mapping;
+	m->end_frame     = mapper218_end_frame;
+}
+
 /* Irem H3001 (65) */
 
 static void h3001_apply_mapping( nes_mapper_t* m )
@@ -10403,6 +10945,7 @@ int nes_mapper_create( nes_mapper_t* m, nes_cart_t const* cart, struct nes_core*
 		case  50: init = mapper050_init; break;
 		case  51: init = mapper051_init; break;
 		case  52: init = mapper052_init; break;
+		case  53: init = mapper053_init; break;
 		case  56: init = ks202_init; break;
 		case  57: init = mapper057_init; break;
 		case  58: init = mapper058_init; break;
@@ -10444,9 +10987,12 @@ int nes_mapper_create( nes_mapper_t* m, nes_cart_t const* cart, struct nes_core*
 		case  95: init = mapper095_init; break;
 		case  97: init = mapper097_init; break;
 		case 101: init = mapper101_init; break;
+		case 103: init = mapper103_init; break;
 		case 104: init = mapper104_init; break;
+		case 105: init = mapper105_init; break;
 		case 106: init = mapper106_init; break;
 		case 107: init = register_board_init; break;
+		case 108: init = mapper108_init; break;
 		case 111: init = mapper111_init; break;
 		case 112: init = mapper112_init; break;
 		case 113: init = mapper113_init; break;
@@ -10458,6 +11004,9 @@ int nes_mapper_create( nes_mapper_t* m, nes_cart_t const* cart, struct nes_core*
 		case 119: init = mmc3_board_init; break;
 		case 120: init = mapper120_init; break;
 		case 121: init = mapper121_init; break;
+		case 122: init = mapper122_init; break;
+		case 123: init = mapper123_init; break;
+		case 125: init = mapper125_init; break;
 		case 126: init = mapper126_init; break;
 		case 128: init = mapper128_init; break;
 		case 132: init = txc_init; break;
@@ -10489,12 +11038,15 @@ int nes_mapper_create( nes_mapper_t* m, nes_cart_t const* cart, struct nes_core*
 		case 162: init = nanjing_init; break;
 		case 163: init = nanjing_init; break;
 		case 164: init = mapper164_init; break;
+		case 165: init = mapper165_init; break;
 		case 166: init = mapper166_init; break;
 		case 167: init = mapper166_init; break;
+		case 168: init = mapper168_init; break;
 		case 170: init = mapper170_init; break;
 		case 172: init = txc_init; break;
 		case 173: init = txc_init; break;
 		case 174: init = mapper174_init; break;
+		case 175: init = mapper175_init; break;
 		case 176: init = mapper176_init; break;
 		case 177: init = register_board_init; break;
 		case 178: init = mapper178_init; break;
@@ -10534,7 +11086,9 @@ int nes_mapper_create( nes_mapper_t* m, nes_cart_t const* cart, struct nes_core*
 		case 213: init = mapper058_init; break;
 		case 214: init = mapper214_init; break;
 		case 215: init = mapper215_init; break;
+		case 216: init = mapper216_init; break;
 		case 217: init = mapper217_init; break;
+		case 218: init = mapper218_init; break;
 		case 219: init = mapper219_init; break;
 		case 221: init = mapper221_init; break;
 		case 222: init = mapper222_init; break;

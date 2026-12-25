@@ -532,6 +532,9 @@ struct nes_mapper
 	didn't handle write). Default handles none. */
 	int (*write_intercepted)( nes_mapper_t*, nes_time_t, nes_addr_t, int data );
 	
+	/* Called before the CPU jumps through $FFFC. */
+	void (*restarted)( nes_mapper_t* );
+	
 	/* Time next IRQ will occur at. Default is NES_MAPPER_NO_IRQ. */
 	nes_time_t (*next_irq)( nes_mapper_t*, nes_time_t present );
 	

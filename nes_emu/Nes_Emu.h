@@ -209,6 +209,12 @@ bytes), NULL if it doesn't. Call nes_emu_flash_loaded after changing it. */
 /* Size of the EEPROM that takes the place of battery RAM, or 0 */
 #define nes_emu_eeprom_size( e ) (nes_cart_eeprom_size( nes_emu_cart( e ) ))
 
+/* The same for CHR RAM. The first frame decodes all of its tiles, so a save can
+be loaded until then. */
+#define nes_emu_saved_chr_size( e ) (nes_cart_saved_chr_size( nes_emu_cart( e ) ))
+#define nes_emu_saved_chr( e ) \
+	((e)->emu.ppu.chr_data + (e)->emu.ppu.chr_size - nes_emu_saved_chr_size( e ))
+
 /* Copy current battery RAM to 'out', which holds nes_emu_high_mem_size bytes */
 void nes_emu_save_battery_ram( const nes_emu_t*, void* out );
 

@@ -12,6 +12,7 @@
  *   noav=F     GET_AUDIO_VIDEO_ENABLE flags to report
  *   persist=1  offer the ROM as persistent data (GET_GAME_INFO_EXT)
  *   reload=N   unload and load the game again after frame N
+ *   peek=A:N   print N bytes of system RAM from address A after the run
  *   dump=FILE  write the last serialized state to FILE
  *   fuzz=N     with rt=, also unserialize N damaged copies of each state
  *              (flipped bytes, truncation) before the good one; the run
@@ -197,6 +198,10 @@ int main(int argc, char **argv)
    int reload_at   = 0;
    int fuzz        = 0;
    const char *dump_path = NULL;
+   unsigned peek_addr = 0;
+   unsigned peek_len  = 0;
+   void *(*c_get_memory_data)(unsigned);
+   size_t (*c_get_memory_size)(unsigned);
    void *damaged   = NULL;
    int rep, i;
    double best     = 1e30;
@@ -230,6 +235,8 @@ int main(int argc, char **argv)
             persist = atoi(eq + 1);
          else if (!strcmp(argv[i], "reload"))
             reload_at = atoi(eq + 1);
+         else if (!strcmp(argv[i], "peek"))
+            sscanf(eq + 1, "%u:%u", &peek_addr, &peek_len);
          else if (!strcmp(argv[i], "dump"))
             dump_path = eq + 1;
          else if (!strcmp(argv[i], "fuzz"))
@@ -268,6 +275,8 @@ int main(int argc, char **argv)
    SYM(c_serialize,              "retro_serialize")
    SYM(c_unserialize,            "retro_unserialize")
    SYM(c_get_system_av_info,     "retro_get_system_av_info")
+   SYM(c_get_memory_data,        "retro_get_memory_data")
+   SYM(c_get_memory_size,        "retro_get_memory_size")
 
    if (!(f = fopen(argv[2], "rb")))
    {
@@ -389,6 +398,17 @@ int main(int argc, char **argv)
       t = (double)(clock() - t0) / CLOCKS_PER_SEC;
       if (t < best)
          best = t;
+
+      if (peek_len && rep == 0)
+      {
+         const unsigned char *ram = (const unsigned char*)
+               c_get_memory_data(RETRO_MEMORY_SYSTEM_RAM);
+         size_t ram_size = c_get_memory_size(RETRO_MEMORY_SYSTEM_RAM);
+         unsigned n;
+         printf("ram=");
+         for (n = 0; ram && n < peek_len && peek_addr + n < ram_size; n++)
+            printf("%02x ", ram[peek_addr + n]);
+      }
 
       c_unload_game();
       c_deinit();

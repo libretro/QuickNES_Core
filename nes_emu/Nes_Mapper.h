@@ -51,9 +51,10 @@ typedef struct mmc5_state
 	uint8_t mul_b;            /* $5206 */
 	uint8_t irq_enabled;      /* $5204 */
 	uint8_t irq_scanline;     /* $5203 */
+	uint8_t chr_banks_hi [12]; /* $5130 & 3 as it was when each bank was written */
 } mmc5_state_t;
 
-NES_STATIC_ASSERT( mmc5_state_size_check, sizeof (mmc5_state_t) == 30 );
+NES_STATIC_ASSERT( mmc5_state_size_check, sizeof (mmc5_state_t) == 42 );
 
 typedef struct mmc5_mapper
 {

@@ -642,7 +642,10 @@ static void mmc5_reset_state( nes_mapper_t* m )
 	s->s.prg_banks [4] = 0x7f;   /* $5117 (ROM, last bank) */
 	
 	for ( i = 0; i < 12; i++ )
+	{
 		s->s.chr_banks [i] = 0;
+		s->s.chr_banks_hi [i] = 0;
+	}
 	
 	memset( s->exram, 0, sizeof s->exram );
 }
@@ -715,45 +718,47 @@ static void mmc5_sync_prg( nes_mapper_t* m )
 	}
 }
 
-/* CHR banking (background set). $5130 bits 0-1 are the upper CHR address
-bits (A16/A17). The MMC5 registers are already expressed in units of their
-bank size, so the register value (plus the upper bits shifted to that unit)
-is passed directly. */
+/* CHR banking (background set). A bank number is ten bits wide: the eight
+written to $5120-$512B, with $5130 bits 0-1 above them as they were at the
+time of that write. Changing $5130 afterwards moves no bank. The registers
+are already expressed in units of their bank size, so the number is passed
+directly. */
+#define MMC5_CHR_BANK( s, i ) ((s)->chr_banks [i] | (s)->chr_banks_hi [i] << 8)
+
 static void mmc5_sync_chr( nes_mapper_t* m )
 {
 	mmc5_state_t const* const s = &m->u.mmc5.s;
-	int const up = s->chr_upper << 8;
 	
 	switch ( s->chr_mode )
 	{
 	case 0: /* 8K */
-		set_chr_bank( m, 0x0000, bank_8k, s->chr_banks [7] | up );
+		set_chr_bank( m, 0x0000, bank_8k, MMC5_CHR_BANK( s, 7 ) );
 		break;
 	
 	case 1: /* 4K */
-		set_chr_bank( m, 0x0000, bank_4k, s->chr_banks [3] | up );
-		set_chr_bank( m, 0x1000, bank_4k, s->chr_banks [7] | up );
+		set_chr_bank( m, 0x0000, bank_4k, MMC5_CHR_BANK( s, 3 ) );
+		set_chr_bank( m, 0x1000, bank_4k, MMC5_CHR_BANK( s, 7 ) );
 		break;
 	
 	case 2: /* 2K */
-		set_chr_bank( m, 0x0000, bank_2k, s->chr_banks [1] | up );
-		set_chr_bank( m, 0x0800, bank_2k, s->chr_banks [3] | up );
-		set_chr_bank( m, 0x1000, bank_2k, s->chr_banks [5] | up );
-		set_chr_bank( m, 0x1800, bank_2k, s->chr_banks [7] | up );
+		set_chr_bank( m, 0x0000, bank_2k, MMC5_CHR_BANK( s, 1 ) );
+		set_chr_bank( m, 0x0800, bank_2k, MMC5_CHR_BANK( s, 3 ) );
+		set_chr_bank( m, 0x1000, bank_2k, MMC5_CHR_BANK( s, 5 ) );
+		set_chr_bank( m, 0x1800, bank_2k, MMC5_CHR_BANK( s, 7 ) );
 		break;
 	
 	case 3: /* 1K */
 		/* Background pattern space is filled from both CHR sets:
 		$5120-$5123 -> the low four 1 KiB slots, $5128-$512B -> the high
 		four. (A per-fetch sprite/bg split is not possible in this PPU.) */
-		set_chr_bank( m, 0x0000, bank_1k, s->chr_banks [0] | up );
-		set_chr_bank( m, 0x0400, bank_1k, s->chr_banks [1] | up );
-		set_chr_bank( m, 0x0800, bank_1k, s->chr_banks [2] | up );
-		set_chr_bank( m, 0x0c00, bank_1k, s->chr_banks [3] | up );
-		set_chr_bank( m, 0x1000, bank_1k, s->chr_banks [8]  | up );
-		set_chr_bank( m, 0x1400, bank_1k, s->chr_banks [9]  | up );
-		set_chr_bank( m, 0x1800, bank_1k, s->chr_banks [10] | up );
-		set_chr_bank( m, 0x1c00, bank_1k, s->chr_banks [11] | up );
+		set_chr_bank( m, 0x0000, bank_1k, MMC5_CHR_BANK( s, 0 ) );
+		set_chr_bank( m, 0x0400, bank_1k, MMC5_CHR_BANK( s, 1 ) );
+		set_chr_bank( m, 0x0800, bank_1k, MMC5_CHR_BANK( s, 2 ) );
+		set_chr_bank( m, 0x0c00, bank_1k, MMC5_CHR_BANK( s, 3 ) );
+		set_chr_bank( m, 0x1000, bank_1k, MMC5_CHR_BANK( s, 8 ) );
+		set_chr_bank( m, 0x1400, bank_1k, MMC5_CHR_BANK( s, 9 ) );
+		set_chr_bank( m, 0x1800, bank_1k, MMC5_CHR_BANK( s, 10 ) );
+		set_chr_bank( m, 0x1c00, bank_1k, MMC5_CHR_BANK( s, 11 ) );
 		break;
 	}
 }
@@ -791,7 +796,7 @@ static int mmc5_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_addr_t 
 {
 	mmc5_mapper_t* const s = &m->u.mmc5;
 	unsigned reg = addr - mmc5_regs_addr;
-	if ( reg < 0x30 )
+	if ( reg <= 0x30 )
 	{
 		switch ( reg )
 		{
@@ -812,12 +817,20 @@ static int mmc5_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_addr_t 
 		case 0x20: case 0x21: case 0x22: case 0x23:
 		case 0x24: case 0x25: case 0x26: case 0x27:
 			s->s.chr_banks [reg - 0x20] = (uint8_t) data;
+			s->s.chr_banks_hi [reg - 0x20] = s->s.chr_upper;
 			mmc5_sync_chr( m );
 			break;
 		
 		case 0x28: case 0x29: case 0x2a: case 0x2b:
 			s->s.chr_banks [8 + (reg - 0x28)] = (uint8_t) data;
+			s->s.chr_banks_hi [8 + (reg - 0x28)] = s->s.chr_upper;
 			mmc5_sync_chr( m );
+			break;
+		
+		case 0x30: /* $5130: taken up by the next bank write, and used as it
+		           is by the extended attribute mode */
+			s->s.chr_upper = data & 3;
+			mmc5_sync_exgrafix( m );
 			break;
 		}
 	}

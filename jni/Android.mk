@@ -2,6 +2,7 @@ LOCAL_PATH := $(call my-dir)
 
 CORE_DIR := $(LOCAL_PATH)/..
 
+HAVE_HDPACK := 1
 include $(CORE_DIR)/Makefile.common
 
 COREFLAGS := -DANDROID -D__LIBRETRO__ -Wall $(INCFLAGS)

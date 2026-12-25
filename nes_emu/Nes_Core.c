@@ -157,6 +157,9 @@ void nes_core_write_io( nes_core_t* core, nes_addr_t addr, int data )
 		}
 		return;
 	}
+	
+	if ( core->unmapped_write )
+		core->unmapped_write( addr, data );
 }
 
 int nes_core_read_io( nes_core_t* core, nes_addr_t addr )
@@ -174,6 +177,13 @@ int nes_core_read_io( nes_core_t* core, nes_addr_t addr )
 	
 	if ( addr == NES_APU_STATUS_ADDR )
 		return nes_apu_read_status( &core->apu, core->clock_ );
+	
+	if ( core->unmapped_read )
+	{
+		int const result = core->unmapped_read( addr );
+		if ( result >= 0 )
+			return result;
+	}
 	
 	return addr >> 8; /* simulate open bus */
 }

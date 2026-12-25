@@ -65,6 +65,7 @@ void nes_ppu_init( nes_ppu_t* ppu, struct nes_core* emu )
 	memset( ppu, 0, sizeof *ppu );
 	ppu->emu = emu;
 	ppu->sprite_limit = 8;
+	ppu->vram_fill = 0xff;
 	SUSPEND_RENDERING( ppu )
 }
 
@@ -103,7 +104,7 @@ nes_err_t nes_ppu_open_chr( nes_ppu_t* ppu, uint8_t const* rom, int32_t rom_size
 		{
 			ppu->chr_data = ppu->tile_cache + (size_t) ppu->chr_size * 2;
 			memcpy( ppu->chr_data, rom, (size_t) rom_size );
-			memset( ppu->chr_data + rom_size, 0xff, (size_t) ram_size );
+			memset( ppu->chr_data + rom_size, ppu->vram_fill, (size_t) ram_size );
 		}
 		else
 		{
@@ -219,8 +220,8 @@ void nes_ppu_reset( nes_ppu_t* ppu, int full_reset )
 		ppu->st.vram_addr = 0;
 		ppu->st.w2003 = 0;
 		if ( ppu->chr_is_writable )
-			memset( ppu->chr_data + ppu->chr_ram_start, 0xff, (size_t) (ppu->chr_size - ppu->chr_ram_start) );
-		memset( ppu->nt_ram, 0xff, sizeof ppu->nt_ram );
+			memset( ppu->chr_data + ppu->chr_ram_start, ppu->vram_fill, (size_t) (ppu->chr_size - ppu->chr_ram_start) );
+		memset( ppu->nt_ram, ppu->vram_fill, sizeof ppu->nt_ram );
 		memcpy( ppu->st.palette, initial_palette, sizeof ppu->st.palette );
 	}
 	
@@ -574,6 +575,8 @@ void nes_ppu_render_until_( nes_ppu_t* ppu, nes_time_t time )
 		if ( count > 0 )
 		{
 			ppu->next_sprites_scanline += count;
+			if ( ppu->record_lines )
+				ppu->record_lines( ppu, start, count, 1 );
 			nes_ppu_draw_sprites( ppu, start, count );
 		}
 	}
@@ -1005,6 +1008,8 @@ void nes_ppu_write( nes_ppu_t* ppu, nes_time_t time, unsigned addr, int data )
 		
 		default:
 			/* Wrote to unimplemented PPU register */
+			if ( ppu->emu->unmapped_write )
+				ppu->emu->unmapped_write( addr, data );
 			break;
 	}
 	

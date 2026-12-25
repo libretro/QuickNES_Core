@@ -8,6 +8,10 @@ ifneq (,$(findstring msvc200,$(platform)))
 INCFLAGS += -I$(LIBRETRO_COMM_DIR)/include/compat/msvc
 endif
 
+ifeq ($(HAVE_HDPACK), 1)
+	INCFLAGS += -DHAVE_HDPACK
+endif
+
 SOURCES_C := \
 	$(CORE_DIR)/libretro/libretro.c \
 	$(CORE_DIR)/nes_emu/Blip_Buffer.c \
@@ -30,3 +34,44 @@ SOURCES_C := \
 	$(CORE_DIR)/nes_emu/emu2413.c \
 	$(CORE_DIR)/nes_emu/nes_ntsc.c \
 	$(CORE_DIR)/nes_emu/nes_util.c
+
+# HD packs. The frontend has its own libretro-common when linked statically.
+ifeq ($(HAVE_HDPACK), 1)
+	SOURCES_C += \
+		$(CORE_DIR)/hdpack/hdpack_audio.c \
+		$(CORE_DIR)/hdpack/hdpack_image.c \
+		$(CORE_DIR)/hdpack/hdpack_load.c \
+		$(CORE_DIR)/hdpack/hdpack_patch.c \
+		$(CORE_DIR)/hdpack/hdpack_ppu.c \
+		$(CORE_DIR)/hdpack/hdpack_render.c
+ifneq ($(STATIC_LINKING), 1)
+	SOURCES_C += \
+		$(LIBRETRO_COMM_DIR)/compat/compat_posix_string.c \
+		$(LIBRETRO_COMM_DIR)/compat/compat_snprintf.c \
+		$(LIBRETRO_COMM_DIR)/compat/compat_strcasestr.c \
+		$(LIBRETRO_COMM_DIR)/compat/compat_strl.c \
+		$(LIBRETRO_COMM_DIR)/compat/fopen_utf8.c \
+		$(LIBRETRO_COMM_DIR)/encodings/encoding_crc32.c \
+		$(LIBRETRO_COMM_DIR)/encodings/encoding_deflate.c \
+		$(LIBRETRO_COMM_DIR)/encodings/encoding_utf.c \
+		$(LIBRETRO_COMM_DIR)/features/features_cpu.c \
+		$(LIBRETRO_COMM_DIR)/file/file_path.c \
+		$(LIBRETRO_COMM_DIR)/file/file_path_io.c \
+		$(LIBRETRO_COMM_DIR)/formats/dds/rdds.c \
+		$(LIBRETRO_COMM_DIR)/formats/image/image_cms.c \
+		$(LIBRETRO_COMM_DIR)/formats/png/rpng.c \
+		$(LIBRETRO_COMM_DIR)/formats/vorbis/rvorbis.c \
+		$(LIBRETRO_COMM_DIR)/formats/vp8/rvp8.c \
+		$(LIBRETRO_COMM_DIR)/formats/wav/rwav.c \
+		$(LIBRETRO_COMM_DIR)/formats/webp/rwebp.c \
+		$(LIBRETRO_COMM_DIR)/streams/file_stream.c \
+		$(LIBRETRO_COMM_DIR)/streams/file_stream_transforms.c \
+		$(LIBRETRO_COMM_DIR)/streams/trans_stream.c \
+		$(LIBRETRO_COMM_DIR)/streams/trans_stream_deflate.c \
+		$(LIBRETRO_COMM_DIR)/streams/trans_stream_pipe.c \
+		$(LIBRETRO_COMM_DIR)/string/rstrtod.c \
+		$(LIBRETRO_COMM_DIR)/string/stdstring.c \
+		$(LIBRETRO_COMM_DIR)/time/rtime.c \
+		$(LIBRETRO_COMM_DIR)/vfs/vfs_implementation.c
+endif
+endif

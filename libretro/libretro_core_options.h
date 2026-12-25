@@ -69,6 +69,22 @@ struct retro_core_option_v2_definition option_defs_us[] = {
       },
       "PAR",
    },
+#ifdef HAVE_HDPACK
+   {
+      "quicknes_hdpacks",
+      "HD Texture Packs (Restart)",
+      NULL,
+      "Use the HD pack in '<system>/HdPacks/<rom name>/' if there is one. Packs have the Mesen format, hires.txt, with tiles in PNG, DDS or WebP and music in Ogg or WAV.",
+      NULL,
+      NULL,
+      {
+         { "enabled",  NULL },
+         { "disabled", NULL },
+         { NULL, NULL},
+      },
+      "enabled",
+   },
+#endif
 #ifndef PSP
    {
       "quicknes_use_overscan_h",

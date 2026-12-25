@@ -21,6 +21,14 @@
 
 #include "libretro_core_options.h"
 
+#ifdef HAVE_HDPACK
+#include <compat/strl.h>
+#include <file/file_path.h>
+#include <streams/file_stream.h>
+#include <retro_endianness.h>
+#include "../hdpack/hdpack.h"
+#endif
+
 #define CORE_VERSION "1.0-WIP"
 
 /* Aspect ratio is computed as an exact integer numerator:denominator in
@@ -586,8 +594,162 @@ static void sound_buffers_init(void)
    sound_buffers_ready = true;
 }
 
+#ifdef HAVE_HDPACK
+
+/* What an HD pack adds to the end of a savestate: a tag, the frame number,
+ * the audio registers and what the voices are doing. */
+#define HD_STATE_TAG   0x4B504448u /* "HDPK" */
+#define HD_STATE_SIZE  (4 + 4 + 12 + HDNES_VOICES_BYTES)
+
+static retro_log_printf_t log_cb;
+
+static void hd_pack_log(const char *line)
+{
+   if (log_cb)
+      log_cb(RETRO_LOG_INFO, "[QuickNES] HD pack: %s\n", line);
+}
+
+/* <system>/HdPacks/<rom name>/hires.txt, unless the option is off */
+static bool hd_pack_find(const struct retro_game_info *info,
+      const struct retro_game_info_ext *info_ext)
+{
+   struct retro_variable var;
+   struct retro_log_callback log;
+   struct retro_vfs_interface_info vfs;
+   const char *system_dir = NULL;
+   char path[2048];
+
+   var.key   = "quicknes_hdpacks";
+   var.value = NULL;
+   if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value &&
+         !strcmp(var.value, "disabled"))
+      return false;
+
+   path[0] = '\0';
+   if (info_ext && info_ext->name && info_ext->ext)
+   {
+      /* also right for a file in an archive */
+      strlcpy(path, info_ext->name, sizeof(path));
+      strlcat(path, ".", sizeof(path));
+      strlcat(path, info_ext->ext, sizeof(path));
+   }
+   else if (info && info->path)
+      strlcpy(path, info->path, sizeof(path));
+   if (!path[0] || !environ_cb(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY,
+            &system_dir) || !system_dir)
+      return false;
+
+   log.log = NULL;
+   if (environ_cb(RETRO_ENVIRONMENT_GET_LOG_INTERFACE, &log))
+      log_cb = log.log;
+   hd_log_cb = hd_pack_log;
+
+   vfs.required_interface_version = 1;
+   vfs.iface                      = NULL;
+   if (environ_cb(RETRO_ENVIRONMENT_GET_VFS_INTERFACE, &vfs))
+      filestream_vfs_init(&vfs);
+
+   return HDNes_LoadPack(system_dir, path) != 0;
+}
+
+static void hd_pack_set_palette(void)
+{
+   unsigned i;
+   for (i = 0; i < 64; i++)
+      HDNes_SetPaletteColor(i, current_nes_colors[i].red,
+            current_nes_colors[i].green, current_nes_colors[i].blue);
+}
+
+/* The game is loaded: decode the pack's files and connect it. */
+static void hd_pack_start(void)
+{
+   HDNes_PostLoadInit(nes_emu_cart(emu)->chr,
+         (size_t)nes_emu_cart(emu)->chr_size);
+   if (!hdnes_active)
+      return;
+   emu->emu.ppu.record_lines = HDNes_RecordLines;
+   if (HDNes_HasAudio())
+   {
+      emu->emu.unmapped_write = HDNes_BusWrite;
+      emu->emu.unmapped_read  = HDNes_BusRead;
+   }
+   hd_pack_set_palette();
+}
+
+static void hd_pack_save_state(uint8_t *out)
+{
+   HDNes_AudioPreSave();
+   retro_set_unaligned_32le(out, HD_STATE_TAG);
+   retro_set_unaligned_32le(out + 4, *HDNes_FrameNumber());
+   out[8]  = hdnes_audio_ss.album;
+   out[9]  = hdnes_audio_ss.playback_options;
+   out[10] = hdnes_audio_ss.bgm_volume;
+   out[11] = hdnes_audio_ss.sfx_volume;
+   retro_set_unaligned_32le(out + 12, (uint32_t)hdnes_audio_ss.last_bgm_track);
+   retro_set_unaligned_32le(out + 16, (uint32_t)hdnes_audio_ss.bgm_offset);
+   memcpy(out + 20, hdnes_audio_voices, HDNES_VOICES_BYTES);
+}
+
+static void hd_pack_load_state(const uint8_t *in)
+{
+   /* made without a pack: the voices go on as they are */
+   if (retro_get_unaligned_32le(in) != HD_STATE_TAG)
+      return;
+   HDNes_AudioPreLoad();
+   *HDNes_FrameNumber()            = retro_get_unaligned_32le(in + 4);
+   hdnes_audio_ss.album            = in[8];
+   hdnes_audio_ss.playback_options = in[9];
+   hdnes_audio_ss.bgm_volume       = in[10];
+   hdnes_audio_ss.sfx_volume       = in[11];
+   hdnes_audio_ss.last_bgm_track   = (int32_t)retro_get_unaligned_32le(in + 12);
+   hdnes_audio_ss.bgm_offset       = (int32_t)retro_get_unaligned_32le(in + 16);
+   memcpy(hdnes_audio_voices, in + 20, HDNES_VOICES_BYTES);
+   HDNes_AudioPostLoad(1);
+}
+
+static void hd_pack_present(void)
+{
+   const unsigned scale  = HDNes_GetScale();
+   const unsigned left   = use_overscan_h ? 0 : 8;
+   const unsigned top    = use_overscan_v ? 0 : 8;
+   const unsigned width  = (nes_emu_image_width  - left * 2) * scale;
+   const unsigned height = (nes_emu_image_height - top  * 2) * scale;
+   size_t pitch          = (size_t)nes_emu_image_width * scale * sizeof(uint32_t);
+   uint32_t *lent        = NULL;
+   const uint32_t *out;
+
+   /* Whole lines are composed, and blended where they are. */
+   if (!left)
+   {
+      struct retro_framebuffer fb;
+      memset(&fb, 0, sizeof(fb));
+      fb.width        = width;
+      fb.height       = height;
+      fb.access_flags = RETRO_MEMORY_ACCESS_WRITE | RETRO_MEMORY_ACCESS_READ;
+      if (environ_cb(RETRO_ENVIRONMENT_GET_CURRENT_SOFTWARE_FRAMEBUFFER, &fb)
+            && fb.format == RETRO_PIXEL_FORMAT_XRGB8888
+            && fb.data
+            && (fb.memory_flags & RETRO_MEMORY_TYPE_CACHED)
+            && (fb.pitch % sizeof(uint32_t)) == 0)
+      {
+         lent  = (uint32_t*)fb.data;
+         pitch = fb.pitch;
+      }
+   }
+
+   out = HDNes_ComposeFrame(lent, pitch / sizeof(uint32_t),
+         (int)top, (int)(nes_emu_image_height - top * 2));
+   if (out)
+      video_cb(out + (size_t)left * scale, width, height, pitch);
+}
+
+#endif
+
 static void close_game(void)
 {
+#ifdef HAVE_HDPACK
+   HDNes_Unload();
+#endif
    if (emu)
       nes_emu_destroy(emu);
    emu        = NULL;
@@ -677,6 +839,17 @@ void retro_get_system_av_info(struct retro_system_av_info *info)
    info->geometry.max_width    = nes_emu_image_width;
    info->geometry.max_height   = nes_emu_image_height;
    info->geometry.aspect_ratio = get_aspect_ratio(width, height);
+
+#ifdef HAVE_HDPACK
+   if (hdnes_active)
+   {
+      const unsigned scale = HDNes_GetScale();
+      info->geometry.base_width  *= scale;
+      info->geometry.base_height *= scale;
+      info->geometry.max_width   *= scale;
+      info->geometry.max_height  *= scale;
+   }
+#endif
 }
 
 void retro_set_environment(retro_environment_t cb)
@@ -744,6 +917,11 @@ static void set_current_palette(void)
    }
 
    last_palette_index = palette_index;
+
+#ifdef HAVE_HDPACK
+   if (hdnes_active)
+      hd_pack_set_palette();
+#endif
 }
 
 /* Cached audio equalizer state. set_equalizer() recomputes the impulse
@@ -954,6 +1132,10 @@ static void check_variables(void)
       else
          nes_emu_set_sprite_mode(emu, nes_emu_sprites_visible);
    }
+#ifdef HAVE_HDPACK
+   if (HDNes_NoSpriteLimit())
+      nes_emu_set_sprite_mode(emu, nes_emu_sprites_enhanced);
+#endif
 
    var.key = "quicknes_aspect_ratio_par";
 
@@ -1428,12 +1610,30 @@ void retro_run(void)
    if (!video_disabled)
    {
       nes_emu_emulate_frame(emu, pads[0], pads[1]);
-      video_present(&emu->frame);
+#ifdef HAVE_HDPACK
+      if (hdnes_active)
+      {
+         HDNes_FrameEnd(&emu->emu);
+         hd_pack_present();
+      }
+      else
+#endif
+         video_present(&emu->frame);
    }
    else
+   {
       nes_emu_emulate_skip_frame(emu, pads[0], pads[1]);
+#ifdef HAVE_HDPACK
+      HDNes_FrameEnd(&emu->emu);
+#endif
+   }
 
+#ifdef HAVE_HDPACK
+   /* the pack's voices move on with what is mixed */
+   if (!audio_disabled || HDNes_HasAudio())
+#else
    if (!audio_disabled)
+#endif
    {
       /* The sound buffer writes interleaved stereo frames straight into the
        * block handed to the frontend. Sized for the highest supported
@@ -1443,7 +1643,12 @@ void retro_run(void)
       int16_t out_samples[8192];
       int32_t max_frames = 4096 / emu->sound_buf->samples_per_frame;
       int32_t frames     = nes_emu_read_frames(emu, out_samples, max_frames);
-      audio_batch_cb(out_samples, (size_t)frames);
+#ifdef HAVE_HDPACK
+      if (HDNes_HasAudio())
+         HDNes_MixAudio(out_samples, (size_t)frames, audio_sample_rate);
+      if (!audio_disabled)
+#endif
+         audio_batch_cb(out_samples, (size_t)frames);
    }
    else
       nes_emu_read_samples(emu, NULL, 4096);
@@ -1511,14 +1716,16 @@ bool retro_load_game(const struct retro_game_info *info)
    const void *rom_data = NULL;
    size_t rom_size      = 0;
    int rom_borrowed     = 0;
+   nes_err_t load_error;
+#ifdef HAVE_HDPACK
+   bool hd_pack         = false;
+   uint8_t *hd_rom      = NULL; /* the ROM as patched by the pack */
+#endif
 
    if (libretro_supports_set_variable)
       environ_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, (void*)desc_ps);
    else
       environ_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, (void*)desc);
-
-   if (!environ_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &fmt))
-      return false;
 
    /* Guard against a frontend that calls retro_load_game without a matching
     * retro_unload_game. The spec disallows it but well-behaved cores are
@@ -1532,8 +1739,9 @@ bool retro_load_game(const struct retro_game_info *info)
    }
 
    /* A ROM image that the frontend keeps alive for us is read in place */
-   if (environ_cb(RETRO_ENVIRONMENT_GET_GAME_INFO_EXT, &info_ext) &&
-         info_ext && info_ext->persistent_data && info_ext->data)
+   if (!environ_cb(RETRO_ENVIRONMENT_GET_GAME_INFO_EXT, &info_ext))
+      info_ext = NULL;
+   if (info_ext && info_ext->persistent_data && info_ext->data)
    {
       rom_data     = info_ext->data;
       rom_size     = info_ext->size;
@@ -1541,6 +1749,33 @@ bool retro_load_game(const struct retro_game_info *info)
    }
 
    if (!rom_data)
+      return false;
+
+#ifdef HAVE_HDPACK
+   if (hd_pack_find(info, info_ext))
+   {
+      fmt     = RETRO_PIXEL_FORMAT_XRGB8888;
+      hd_pack = environ_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &fmt);
+      if (hd_pack)
+      {
+         size_t size = 0;
+         if (HDNes_PatchRom((const uint8_t*)rom_data, rom_size, &hd_rom, &size))
+         {
+            rom_data     = hd_rom;
+            rom_size     = size;
+            rom_borrowed = 0;
+         }
+      }
+      else
+      {
+         hd_pack_log("the frontend has no XRGB8888 output");
+         HDNes_Unload();
+         fmt = RETRO_PIXEL_FORMAT_RGB565;
+      }
+   }
+   if (!hd_pack)
+#endif
+   if (!environ_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &fmt))
       return false;
 
    if (!sound_buffers_ready)
@@ -1579,7 +1814,18 @@ bool retro_load_game(const struct retro_game_info *info)
 
    environ_cb(RETRO_ENVIRONMENT_SET_MEMORY_MAPS, &retromap);
 
-   if (nes_emu_load_ines(emu, rom_data, rom_size, rom_borrowed))
+#ifdef HAVE_HDPACK
+   /* Packs are made with an emulator that clears video RAM, and know tiles by
+    * what is in it. */
+   if (hd_pack)
+      emu->emu.ppu.vram_fill = 0;
+#endif
+
+   load_error = nes_emu_load_ines(emu, rom_data, rom_size, rom_borrowed);
+#ifdef HAVE_HDPACK
+   free(hd_rom);
+#endif
+   if (load_error)
    {
       close_game();
       return false;
@@ -1588,6 +1834,26 @@ bool retro_load_game(const struct retro_game_info *info)
    /* The serialized size is determined by the loaded cart (mapper state
     * size varies per mapper), so it is measured once here. */
    state_size = nes_emu_save_state(emu, NULL, 0);
+#ifdef HAVE_HDPACK
+   if (hd_pack)
+   {
+      hd_pack_start();
+      if (hdnes_active)
+      {
+         state_size += HD_STATE_SIZE;
+         check_variables(); /* the pack can lift the sprite limit */
+      }
+      else
+      {
+         fmt = RETRO_PIXEL_FORMAT_RGB565;
+         if (!environ_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &fmt))
+         {
+            close_game();
+            return false;
+         }
+      }
+   }
+#endif
    flash_loaded = false;
    return true;
 }
@@ -1620,7 +1886,18 @@ bool retro_serialize(void *data, size_t size)
    /* The state is written straight into the frontend's block. A state can
     * come out shorter than the size reported at load; the rest of the block
     * is then cleared so that equal states give equal blocks. */
-   size_t written = emu ? nes_emu_save_state(emu, data, size) : 0;
+   size_t written;
+#ifdef HAVE_HDPACK
+   if (hdnes_active)
+   {
+      if (size < state_size)
+         return false;
+      hd_pack_save_state((uint8_t*)data + state_size - HD_STATE_SIZE);
+      memset((uint8_t*)data + state_size, 0, size - state_size);
+      size = state_size - HD_STATE_SIZE;
+   }
+#endif
+   written = emu ? nes_emu_save_state(emu, data, size) : 0;
    if (!written)
       return false;
    memset((uint8_t*)data + written, 0, size - written);
@@ -1643,6 +1920,10 @@ bool retro_unserialize(const void *data, size_t size)
       return false;
    /* The state is read in place from the frontend's block */
    okay = !nes_emu_load_state(emu, data, size);
+#ifdef HAVE_HDPACK
+   if (okay && hdnes_active && size >= state_size)
+      hd_pack_load_state((const uint8_t*)data + state_size - HD_STATE_SIZE);
+#endif
    nes_emu_restore_audio_buffer_state(emu);
    return okay;
 }

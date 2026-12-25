@@ -79,6 +79,12 @@ typedef struct nes_core
 	uint8_t const* cheat_source [nes_core_patchable_pages];
 	nes_cheat_t cheats [nes_core_max_cheats];
 	uint8_t cheat_page [nes_core_patchable_pages] [nes_cpu_page_size + 2];
+	
+	/* If set, called for registers that nothing answers to: writes to PPU
+	registers that can't be written and below $6000, reads from $4000 to
+	$5FFF. A read returns -1 to leave it at what is on the bus. */
+	void (*unmapped_write)( nes_addr_t, int data );
+	int (*unmapped_read)( nes_addr_t );
 } nes_core_t;
 
 void nes_core_init( nes_core_t* );

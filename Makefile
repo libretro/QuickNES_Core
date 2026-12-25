@@ -598,6 +598,17 @@ endif
 
 CORE_DIR := .
 
+# HD packs take a frontend with 32-bit video, and memory for the pictures
+HAVE_HDPACK ?= 1
+ifneq (,$(filter $(platform), ps2 psp1 ctr ngc wii))
+	HAVE_HDPACK = 0
+endif
+ifeq ($(HAVE_HDPACK),1)
+ifeq (,$(findstring msvc,$(platform)))
+	LIBS += -lm
+endif
+endif
+
 include Makefile.common
 
 OBJECTS := $(SOURCES_C:.c=.o)

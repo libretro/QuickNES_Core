@@ -453,6 +453,8 @@ void nes_ppu_draw_background( nes_ppu_t* ppu, int start, int count )
 	
 	if ( ppu->host_pixels )
 	{
+		if ( ppu->record_lines )
+			ppu->record_lines( ppu, start, count, 0 );
 		nes_ppu_draw_scanlines( ppu, start, count,
 				ppu->host_pixels + ppu->host_row_bytes * start, ppu->host_row_bytes, 1 );
 	}

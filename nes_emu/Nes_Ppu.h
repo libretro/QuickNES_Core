@@ -151,6 +151,12 @@ typedef struct nes_ppu
 	uint8_t* nt_reads [8];
 	uint8_t* nt_writes [8];    /* same, except where that is ROM */
 	uint8_t nt_unused [0x400]; /* takes writes to ROM */
+	
+	/* If set, called right before the background, or with 'sprites' set the
+	sprites, of 'count' scanlines are drawn. Must not change the PPU. */
+	void (*record_lines)( struct nes_ppu*, int start, int count, int sprites );
+	
+	int vram_fill; /* what CHR and nametable RAM hold after power-on */
 } nes_ppu_t;
 
 void nes_ppu_init( nes_ppu_t*, struct nes_core* );

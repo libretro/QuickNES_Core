@@ -351,6 +351,33 @@ typedef struct timer_mapper
 	nes_time_t last_time;
 } timer_mapper_t;
 
+/* J.Y. Company's ASIC */
+typedef struct jy_state
+{
+	uint16_t chr [8];
+	uint16_t nt [4];
+	uint8_t  mode [4];
+	uint8_t  prg [4];
+	uint8_t  factors [2];
+	uint8_t  sum;
+	uint8_t  test;
+	uint8_t  irq_control;
+	uint8_t  irq_enabled;
+	uint8_t  irq_prescaler;
+	uint8_t  irq_counter;
+	uint8_t  irq_xor;
+	uint8_t  irq_pending;
+} jy_state_t;
+
+NES_STATIC_ASSERT( jy_state_size_check, sizeof (jy_state_t) == 42 );
+
+typedef struct jy_mapper
+{
+	jy_state_t s;
+	uint8_t pads; /* kept over a reset */
+	nes_time_t last_time;
+} jy_mapper_t;
+
 typedef struct h3001_state
 {
 	uint16_t irq_latch;
@@ -537,6 +564,7 @@ struct nes_mapper
 		x1017_state_t x1017;
 		h3001_mapper_t h3001;
 		timer_mapper_t timer;
+		jy_mapper_t jy;
 		sunsoft3_mapper_t sunsoft3;
 		ss88006_mapper_t ss88006;
 		namco340_state_t namco340;

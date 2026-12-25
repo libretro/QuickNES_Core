@@ -272,7 +272,31 @@ static const case_t cases[] = {
       { X, X, X, X }, { 0x132, X, X, X, X, X, X, X }, 0, 0 },
    { "22: no PRG swap", 22, -1, 16, 16,
       { { 0x8000, 0x5 }, { 0x9001, 0x2 } },
-      { 5, X, 0x1E, 0x1F }, { X, X, X, X, X, X, X, X }, 0, 0 }
+      { 5, X, 0x1E, 0x1F }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "90: 32 KiB of PRG", 90, -1, 32, 64,
+      { { 0x8003, 0x5 }, { 0xD000, 0x4 } },
+      { 0x14, 0x15, 0x16, 0x17 }, { X, X, X, X, X, X, X, X }, 0, 0x00 },
+   { "90: 16 KiB of PRG, and some at $6000", 90, -1, 32, 64,
+      { { 0x8001, 0x3 }, { 0x8003, 0x6 }, { 0xD000, 0x81 } },
+      { 6, 7, 0x3E, 0x3F }, { X, X, X, X, X, X, X, X }, 0x7FF0, 0x0D },
+   { "90: reversed bank bits, in an outer bank", 90, -1, 64, 64,
+      { { 0x8000, 0x41 }, { 0x8001, 0x2 }, { 0xD000, 0x3 }, { 0xD003, 0x2 } },
+      { 0x41, 0x60, 0x40, 0x7F }, { X, X, X, X, X, X, X, X }, 0, 0x00 },
+   { "209: 1 KiB of CHR", 209, -1, 32, 128,
+      { { 0x9003, 0x45 }, { 0xA003, 0x1 }, { 0xD000, 0x18 }, { 0xD003, 0x28 } },
+      { X, X, X, X }, { 0x200, 0x200, 0x200, 0x345, X, X, X, X }, 0, 0x00 },
+   { "209: 4 KiB of CHR, in an outer bank", 209, -1, 32, 128,
+      { { 0x9004, 0x9 }, { 0xD000, 0x8 }, { 0xD003, 0x11 } },
+      { X, X, X, X }, { X, X, X, X, 0x124, 0x125, X, X }, 0, 0x00 },
+   { "211: a product", 211, -1, 32, 64,
+      { { 0x5800, 0x17 }, { 0x5801, 0xD3 } },
+      { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0x5801, 0x12 },
+   { "90: a sum", 90, -1, 32, 64,
+      { { 0x5803, 0x9 }, { 0x5802, 0x64 }, { 0x5802, 0xC8 } },
+      { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0x5802, 0x2C },
+   { "35: RAM", 35, -1, 32, 64,
+      { { 0x6000, 0x5A } },
+      { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0x6000, 0x5A }
 };
 
 /* The CHR register is not written by the game the state is loaded into. */
@@ -349,7 +373,22 @@ static const case_t irqs[] = {
       { 1, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
    { "253: an interrupt", 253, -1, 16, 64,
       { { 0xF000, 0x8 }, { 0xF008, 0x2 } },
-      { 1, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 }
+      { 1, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "90: counts cycles up", 90, -1, 32, 64,
+      { { 0xC001, 0x40 }, { 0xC005, 0xF8 }, { 0xC000, 0x1 } },
+      { 1, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0x00 },
+   { "90: counts scanlines down, by eights", 90, -1, 32, 64,
+      { { 0xC001, 0x85 }, { 0xC005, 0x20 }, { 0xC003, 0x0 } },
+      { 1, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0x00 },
+   { "90: counts what the PPU reads, inverted", 90, -1, 32, 64,
+      { { 0xC001, 0x42 }, { 0xC006, 0xFF }, { 0xC005, 0x8 }, { 0xC000, 0x1 } },
+      { 1, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0x00 },
+   { "90: none in neither direction", 90, -1, 32, 64,
+      { { 0xC001, 0xC0 }, { 0xC005, 0xFF }, { 0xC000, 0x1 } },
+      { 0, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0x00 },
+   { "90: none once off", 90, -1, 32, 64,
+      { { 0xC001, 0x44 }, { 0xC005, 0xFF }, { 0xC000, 0x1 }, { 0xC002, 0x0 } },
+      { 0, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0x00 }
 };
 
 /* ---- frontend ---- */

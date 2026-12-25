@@ -8492,6 +8492,377 @@ static void mapper222_init( nes_mapper_t* m )
 	m->next_irq  = mapper222_next_irq;
 }
 
+/* J.Y. Company's ASIC (35, 90, 209, 211). Its counter can also be clocked by
+the CPU's writes, which are not all seen here, so that isn't supported. */
+
+enum { jy_reads_per_scanline = 170 };
+
+/* How often the PPU clocked the counter in the frame by a time */
+static int32_t jy_ppu_clocks( int control, nes_time_t time )
+{
+	int32_t n;
+	if ( (control & 3) == 1 )
+		return timer_scanlines( time ) * 8;
+	n = time * ppu_overclock - 20 * nes_ppu_scanline_len;
+	if ( n <= 0 )
+		return 0;
+	if ( n >= 241 * nes_ppu_scanline_len )
+		return 241 * jy_reads_per_scanline;
+	return n / nes_ppu_scanline_len * jy_reads_per_scanline + n % nes_ppu_scanline_len / 2;
+}
+
+static void jy_run_until( nes_mapper_t* m, nes_time_t time )
+{
+	jy_state_t* const s = &m->u.jy.s;
+	int const mask    = (s->irq_control & 4) ? 0x07 : 0xFF;
+	int const fixed   = s->irq_control & 8; /* the counter is only compared */
+	int const source  = s->irq_control & 3;
+	int const before  = s->irq_prescaler & mask;
+	int32_t clocks    = time - m->u.jy.last_time;
+	int32_t steps;
+	
+	if ( source == 1 || source == 2 )
+		clocks = PPU_ENABLED( m ) ?
+				jy_ppu_clocks( source, time ) - jy_ppu_clocks( source, m->u.jy.last_time ) : 0;
+	m->u.jy.last_time = time;
+	if ( !s->irq_enabled || source == 3 || clocks <= 0 )
+		return;
+	
+	switch ( s->irq_control & 0xC0 )
+	{
+	case 0x40:
+		steps = (before + clocks) / (mask + 1);
+		s->irq_prescaler = (uint8_t) ((s->irq_prescaler & ~mask) | ((before + clocks) & mask));
+		if ( fixed ? steps && !s->irq_counter : s->irq_counter + steps >= 0x100 )
+			s->irq_pending = 1;
+		if ( !fixed )
+			s->irq_counter = (uint8_t) (s->irq_counter + steps);
+		break;
+	
+	case 0x80:
+		steps = (clocks > before) ? (clocks - before - 1) / (mask + 1) + 1 : 0;
+		s->irq_prescaler = (uint8_t) ((s->irq_prescaler & ~mask) | ((before - clocks) & mask));
+		if ( fixed ? steps && s->irq_counter == 0xFF : steps > s->irq_counter )
+			s->irq_pending = 1;
+		if ( !fixed )
+			s->irq_counter = (uint8_t) (s->irq_counter - steps);
+		break;
+	}
+}
+
+static nes_time_t jy_next_irq( nes_mapper_t* m, nes_time_t present )
+{
+	jy_state_t const* const s = &m->u.jy.s;
+	int const mask   = (s->irq_control & 4) ? 0x07 : 0xFF;
+	int const before = s->irq_prescaler & mask;
+	int const source = s->irq_control & 3;
+	int32_t clocks;
+	(void) present;
+	
+	if ( s->irq_pending )
+		return 0;
+	if ( !s->irq_enabled )
+		return NO_IRQ;
+	
+	switch ( s->irq_control & 0xC8 )
+	{
+	case 0x40: clocks = (0x100 - s->irq_counter) * (mask + 1) - before; break;
+	case 0x80: clocks = s->irq_counter * (mask + 1) + before + 1; break;
+	case 0x48:
+		if ( s->irq_counter )
+			return NO_IRQ;
+		clocks = mask + 1 - before;
+		break;
+	case 0x88:
+		if ( s->irq_counter != 0xFF )
+			return NO_IRQ;
+		clocks = before + 1;
+		break;
+	default: return NO_IRQ;
+	}
+	
+	if ( source == 0 )
+		return m->u.jy.last_time + (nes_time_t) clocks;
+	if ( source == 3 || !PPU_ENABLED( m ) )
+		return NO_IRQ;
+	
+	clocks += jy_ppu_clocks( source, m->u.jy.last_time );
+	if ( source == 1 )
+	{
+		int const line = (clocks + 7) / 8 - 1;
+		if ( line > 240 )
+			return NO_IRQ;
+		return (mmc3_first_scanline + line * nes_ppu_scanline_len) / ppu_overclock + 1;
+	}
+	if ( clocks > 241 * jy_reads_per_scanline )
+		return NO_IRQ;
+	clocks--;
+	return ((20 + clocks / jy_reads_per_scanline) * nes_ppu_scanline_len +
+			(clocks % jy_reads_per_scanline + 1) * 2 + ppu_overclock - 1) / ppu_overclock;
+}
+
+static void jy_end_frame( nes_mapper_t* m, nes_time_t time )
+{
+	CPU_IRQ_SYNC( m, &m->u.jy )
+	m->u.jy.last_time -= time;
+}
+
+/* 90 has a jumper that keeps nametables simple */
+#define JY_NT_ENABLED( m ) (nes_cart_mapper_code( (m)->cart ) != 90)
+
+static int jy_reversed( int bank )
+{
+	int out = 0;
+	int i;
+	for ( i = 0; i < 7; i++ )
+		out |= (bank >> i & 1) << (6 - i);
+	return out;
+}
+
+static void jy_apply_prg( nes_mapper_t* m )
+{
+	jy_state_t const* const s = &m->u.jy.s;
+	int const outer = s->mode [3] << 5 & 0xC0;
+	int const last  = (s->mode [0] & 4) ? s->prg [3] : 0xFF;
+	int bank_6000 = s->prg [3];
+	int i;
+	
+	switch ( s->mode [0] & 3 )
+	{
+	case 0:
+		set_prg_bank( m, 0x8000, bank_32k, (last & 0x0F) | outer >> 2 );
+		bank_6000 = bank_6000 << 2 | 3;
+		break;
+	
+	case 1:
+		set_prg_bank( m, 0x8000, bank_16k, (s->prg [1] & 0x1F) | outer >> 1 );
+		set_prg_bank( m, 0xC000, bank_16k, (last & 0x1F) | outer >> 1 );
+		bank_6000 = bank_6000 << 1 | 1;
+		break;
+	
+	default:
+		for ( i = 0; i < 4; i++ )
+		{
+			int bank = (i < 3) ? s->prg [i] : last;
+			if ( s->mode [0] & 1 )
+				bank = jy_reversed( bank );
+			set_prg_bank( m, 0x8000 + i * 0x2000, bank_8k, (bank & 0x3F) | outer );
+		}
+		if ( s->mode [0] & 1 )
+			bank_6000 = jy_reversed( bank_6000 );
+		break;
+	}
+	
+	if ( s->mode [0] & 0x80 )
+	{
+		set_prg_bank( m, 0x6000, bank_8k, (bank_6000 & 0x3F) | outer );
+	}
+	else
+	{
+		int const has_ram = (nes_cart_mapper_code( m->cart ) == 35);
+		m->emu->lrom_readable = 0;
+		ENABLE_SRAM( m, has_ram, 0 );
+	}
+}
+
+static void jy_apply_chr( nes_mapper_t* m )
+{
+	jy_state_t const* const s = &m->u.jy.s;
+	nes_ppu_t* const ppu = &m->emu->ppu;
+	int const shift = 3 - (s->mode [0] >> 3 & 3); /* of the bank size, from 1K */
+	int const mask  = ((s->mode [3] & 0x20) ? 0x1FF : 0xFF) >> shift;
+	int outer = s->mode [3] << 6 & 0x600;
+	int i;
+	
+	if ( !(s->mode [3] & 0x20) )
+		outer |= s->mode [3] << 8 & 0x100;
+	for ( i = 0; i < 8; i += 1 << shift )
+		set_chr_bank( m, i * 0x400, bank_1k + shift, (s->chr [i] & mask) | outer >> shift );
+	
+	/* like an MMC4, with the banks of the second tile in the registers between */
+	ppu->mmc24_enabled = 0;
+	if ( shift == 2 && (s->mode [3] & 0x80) )
+	{
+		for ( i = 0; i < 8; i += 4 )
+			set_chr_bank_ex( m, i * 0x400, bank_4k, (s->chr [i + 2] & mask) | outer >> 2 );
+	}
+	protect_chr_ram( m, !(s->mode [2] & 0x40) );
+}
+
+static void jy_apply_nt( nes_mapper_t* m )
+{
+	jy_state_t const* const s = &m->u.jy.s;
+	int const enabled = JY_NT_ENABLED( m );
+	int const rom     = enabled && (s->mode [0] & 0x20);
+	int i;
+	
+	if ( rom || (enabled && (s->mode [1] & 8)) )
+		mirror_manual( m, s->nt [0] & 1, s->nt [1] & 1, s->nt [2] & 1, s->nt [3] & 1 );
+	else switch ( s->mode [1] & 3 )
+	{
+	case 0: mirror_vert( m );      break;
+	case 1: mirror_horiz( m );     break;
+	case 2: mirror_single( m, 0 ); break;
+	case 3: mirror_single( m, 1 ); break;
+	}
+	
+	if ( rom )
+	{
+		int const mask  = (s->mode [3] & 0x20) ? 0x1FF : 0xFF;
+		int const outer = (s->mode [3] << 6 & 0x600) | (s->mode [3] << 8 & 0x1FF & ~mask);
+		for ( i = 0; i < 8; i++ )
+		{
+			int const nt = s->nt [i & 3];
+			if ( (s->mode [0] & 0x40) || ((nt ^ s->mode [2]) & 0x80) )
+				set_nt_chr( m, i, (nt & mask) | outer );
+		}
+	}
+}
+
+static void jy_apply_mapping( nes_mapper_t* m )
+{
+	jy_apply_prg( m );
+	jy_apply_chr( m );
+	jy_apply_nt( m );
+}
+
+static void jy_write_irq( nes_mapper_t* m, nes_time_t time, int reg, int data )
+{
+	jy_state_t* const s = &m->u.jy.s;
+	CPU_IRQ_SYNC( m, &m->u.jy )
+	if ( reg == 0 )
+		reg = (data & 1) ? 3 : 2;
+	switch ( reg )
+	{
+	case 1: s->irq_control = (uint8_t) data; break;
+	case 2:
+		s->irq_enabled   = 0;
+		s->irq_prescaler = 0;
+		s->irq_pending   = 0;
+		break;
+	case 3: s->irq_enabled   = 1; break;
+	case 4: s->irq_prescaler = (uint8_t) (data ^ s->irq_xor); break;
+	case 5: s->irq_counter   = (uint8_t) (data ^ s->irq_xor); break;
+	case 6: s->irq_xor       = (uint8_t) data; break;
+	}
+	IRQ_CHANGED( m );
+}
+
+static void jy_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	jy_state_t* const s = &m->u.jy.s;
+	int const reg = addr & 7;
+	if ( (addr & 0xF000) == 0xC000 )
+	{
+		jy_write_irq( m, time, reg, data );
+		return;
+	}
+	switch ( addr & 0xF800 )
+	{
+	case 0x8000:
+		s->prg [reg & 3] = (uint8_t) data;
+		jy_apply_prg( m );
+		break;
+	case 0x9000:
+		s->chr [reg] = (uint16_t) ((s->chr [reg] & 0xFF00) | data);
+		jy_apply_chr( m );
+		break;
+	case 0xA000:
+		s->chr [reg] = (uint16_t) ((s->chr [reg] & 0x00FF) | data << 8);
+		jy_apply_chr( m );
+		break;
+	case 0xB000:
+		if ( reg & 4 )
+			s->nt [reg & 3] = (uint16_t) ((s->nt [reg & 3] & 0x00FF) | data << 8);
+		else
+			s->nt [reg] = (uint16_t) ((s->nt [reg] & 0xFF00) | data);
+		jy_apply_nt( m );
+		break;
+	case 0xD000:
+		s->mode [reg & 3] = (uint8_t) data;
+		jy_apply_mapping( m );
+		break;
+	}
+}
+
+static int jy_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	jy_state_t* const s = &m->u.jy.s;
+	(void) time;
+	if ( (addr & 0xF000) != 0x5000 )
+		return 0;
+	if ( addr & 0x800 ) switch ( addr & 3 )
+	{
+	case 0:
+	case 1: s->factors [addr & 1] = (uint8_t) data; break;
+	case 2: s->sum = (uint8_t) (s->sum + data); break;
+	case 3:
+		s->test = (uint8_t) data;
+		s->sum  = 0;
+		break;
+	}
+	return 1;
+}
+
+static int jy_read( nes_mapper_t* m, nes_time_t time, nes_addr_t addr )
+{
+	jy_state_t const* const s = &m->u.jy.s;
+	int const product = s->factors [0] * s->factors [1];
+	(void) time;
+	if ( (addr & 0xF000) != 0x5000 )
+		return -1;
+	if ( !(addr & 0x3FF) && addr != 0x5800 )
+		return m->u.jy.pads | (addr >> 8 & 0x3F);
+	if ( addr & 0x800 ) switch ( addr & 3 )
+	{
+	case 0: return product & 0xFF;
+	case 1: return product >> 8;
+	case 2: return s->sum;
+	case 3: return s->test;
+	}
+	return -1;
+}
+
+/* Some games let the solder pads choose what they are. Each reset takes the
+next, as there is nothing else to set them with. */
+static void jy_reset_state( nes_mapper_t* m )
+{
+	m->u.jy.pads      = m->full_reset ? 0 : (uint8_t) (m->u.jy.pads + 0x40);
+	m->u.jy.last_time = 0;
+	memset( m->emu->ppu.mmc24_latched, 0, sizeof m->emu->ppu.mmc24_latched );
+	INTERCEPT_WRITES( m, 0x5000, 0x1000 );
+	INTERCEPT_READS( m, 0x5000, 0x1000 );
+}
+
+static void jy_save_state( nes_mapper_t* m, uint8_t* out )
+{
+	memcpy( out, &m->u.jy.s, sizeof m->u.jy.s );
+	STATE_OUT_LE16( out, jy_state_t, chr );
+	STATE_OUT_LE16( out, jy_state_t, nt );
+}
+
+static void jy_state_loaded( nes_mapper_t* m )
+{
+	STATE_IN_LE16( m->u.jy.s.chr );
+	STATE_IN_LE16( m->u.jy.s.nt );
+	m->u.jy.last_time = 0;
+}
+
+static void jy_init( nes_mapper_t* m )
+{
+	REGISTER_STATE( m, &m->u.jy.s, sizeof m->u.jy.s );
+	m->reset_state       = jy_reset_state;
+	m->apply_mapping     = jy_apply_mapping;
+	m->write             = jy_write;
+	m->write_intercepted = jy_write_intercepted;
+	m->read              = jy_read;
+	m->run_until         = jy_run_until;
+	m->next_irq          = jy_next_irq;
+	m->end_frame         = jy_end_frame;
+	m->save_state        = jy_save_state;
+	m->state_loaded      = jy_state_loaded;
+}
+
 /* Irem H3001 (65) */
 
 static void h3001_apply_mapping( nes_mapper_t* m )
@@ -9563,6 +9934,7 @@ int nes_mapper_create( nes_mapper_t* m, nes_cart_t const* cart, struct nes_core*
 		case  32: init = mapper032_init; break;
 		case  33: init = mapper033_init; break;
 		case  34: init = mapper034_init; break;
+		case  35: init = jy_init; break;
 		case  36: init = txc_init; break;
 		case  37: init = mmc3_multicart_init; break;
 		case  38: init = mapper038_init; break;
@@ -9613,6 +9985,7 @@ int nes_mapper_create( nes_mapper_t* m, nes_cart_t const* cart, struct nes_core*
 		case  87: init = mapper087_init; break;
 		case  88: init = mapper088_init; break;
 		case  89: init = mapper089_init; break;
+		case  90: init = jy_init; break;
 		case  91: init = mapper091_init; break;
 		case  92: init = jaleco_jf17_init; break;
 		case  93: init = mapper093_init; break;
@@ -9698,7 +10071,9 @@ int nes_mapper_create( nes_mapper_t* m, nes_cart_t const* cart, struct nes_core*
 		case 206: init = mapper206_init; break;
 		case 207: init = mapper207_init; break;
 		case 208: init = mapper208_init; break;
+		case 209: init = jy_init; break;
 		case 210: init = mapper210_init; break;
+		case 211: init = jy_init; break;
 		case 212: init = mapper212_init; break;
 		case 213: init = mapper058_init; break;
 		case 214: init = mapper214_init; break;

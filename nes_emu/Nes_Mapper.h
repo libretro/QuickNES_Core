@@ -188,10 +188,13 @@ typedef struct vrc3_state
 	uint16_t irq_latch;
 	uint16_t irq_counter;
 	uint8_t  irq_pending;
+	uint8_t  irq_mode;   /* 0 or 1 */
 	uint16_t next_time;
+	uint8_t  prg_bank;
+	uint8_t  unused;
 } vrc3_state_t;
 
-NES_STATIC_ASSERT( vrc3_state_size_check, sizeof (vrc3_state_t) == 10 );
+NES_STATIC_ASSERT( vrc3_state_size_check, sizeof (vrc3_state_t) == 12 );
 
 typedef struct vrc1_state
 {

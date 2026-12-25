@@ -1151,7 +1151,7 @@ static void mapper015_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, 
 		for ( i = 0; i < sizeof s->prg_bank; i++ )
 		{
 			if ( i >= 2 && !( addr & 2 ) )
-				bank = 0x7E;
+				bank |= 0x0E; /* last 16K of the 128K selected */
 			s->prg_bank [ i ] = bank + ( i & 1 );
 		}
 		mapper015_apply_mapping( m );
@@ -1854,11 +1854,7 @@ static void mapper032_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, 
 	case 0x9000:
 		s->mirr = data & 1;
 		s->prg_mode = ( data >> 1 ) & 1;
-		switch ( data & 1 )
-		{
-		case 0: mirror_vert( m ); break;
-		case 1: mirror_horiz( m ); break;
-		}
+		mapper032_apply_mapping( m );
 		break;
 	case 0xA000:
 		s->prg_bank [ 1 ] = (uint8_t) data;
@@ -1910,7 +1906,7 @@ static void mapper033_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, 
 	{
 	case 0x8000:
 		s->preg [ 0 ] = data & 0x3F;
-		s->mirr = (uint8_t) (data >> 6);
+		s->mirr = data >> 6 & 1;
 		set_prg_bank( m, 0x8000, bank_8k, s->preg [ 0 ] );
 		TC0190_MIRROR( m, s->mirr )
 		break;
@@ -2205,7 +2201,10 @@ static void mapper070_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, 
 	bank = m->u.bank;
 	set_prg_bank( m, 0x8000, bank_16k, ( bank >> 4 ) & 0x07 );
 	set_chr_bank( m, 0x0000, bank_8k, bank & 0x0F );
-	mirror_single( m, ( bank >> 7 ) & 0x01 );
+	/* only mapper 152 controls mirroring; older dumps of it are marked as
+	mapper 70 with four-screen mirroring */
+	if ( nes_cart_mapper_code( m->cart ) == 152 || ( nes_cart_mirroring( m->cart ) & 8 ) )
+		mirror_single( m, ( bank >> 7 ) & 0x01 );
 }
 
 static void mapper070_apply_mapping( nes_mapper_t* m )
@@ -2292,24 +2291,28 @@ static void mapper071_init( nes_mapper_t* m )
 static void mapper073_apply_mapping( nes_mapper_t* m )
 {
 	ENABLE_SRAM( m, 1, 0 );
-	mirror_vert( m );
+	set_prg_bank( m, 0x8000, bank_16k, m->u.vrc3.prg_bank );
 }
+
+/* The counter counts up, as 16 bits or, with irq_mode set, as 8 */
+#define VRC3_IRQ_MASK( s ) ((s)->irq_mode ? 0xFF : 0xFFFF)
 
 static void mapper073_run_until( nes_mapper_t* m, nes_time_t end_time )
 {
 	vrc3_state_t* const s = &m->u.vrc3;
 	if ( s->irq_enable )
 	{
-		int32_t counter = s->irq_counter + ( end_time - s->next_time );
+		int const mask = VRC3_IRQ_MASK( s );
+		int32_t const counter = ( s->irq_counter & mask ) + ( end_time - s->next_time );
 		
-		if ( counter > 0xFFFF )
+		if ( counter > mask )
 		{
 			s->irq_pending = 1;
 			s->irq_enable  = s->irq_awk;
-			s->irq_counter = s->irq_latch;
+			s->irq_counter = (uint16_t) (( s->irq_counter & ~mask ) | ( s->irq_latch & mask ));
 		}
 		else
-			s->irq_counter = (uint16_t) counter;
+			s->irq_counter = (uint16_t) (( s->irq_counter & ~mask ) | counter);
 	}
 	
 	s->next_time = (uint16_t) end_time;
@@ -2333,7 +2336,7 @@ static nes_time_t mapper073_next_irq( nes_mapper_t* m, nes_time_t present )
 	if ( !s->irq_enable )
 		return NO_IRQ;
 	
-	return 0x10000 - s->irq_counter + s->next_time;
+	return VRC3_IRQ_MASK( s ) + 1 - ( s->irq_counter & VRC3_IRQ_MASK( s ) ) + s->next_time;
 }
 
 #define VRC3_WRITE_IRQ_COUNTER( s, shift, data ) {\
@@ -2343,13 +2346,17 @@ static nes_time_t mapper073_next_irq( nes_mapper_t* m, nes_time_t present )
 static void mapper073_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
 {
 	vrc3_state_t* const s = &m->u.vrc3;
-	(void) time;
 	
 	data &= 0xF;
+	if ( time > s->next_time )
+		mapper073_run_until( m, time );
 	
 	switch ( addr >> 12 )
 	{
-		case 0xF: set_prg_bank( m, 0x8000, bank_16k, data ); break;
+		case 0xF:
+			s->prg_bank = (uint8_t) data;
+			set_prg_bank( m, 0x8000, bank_16k, data );
+			break;
 		case 0x8: VRC3_WRITE_IRQ_COUNTER( s,  0, data ) break;
 		case 0x9: VRC3_WRITE_IRQ_COUNTER( s,  4, data ) break;
 		case 0xA: VRC3_WRITE_IRQ_COUNTER( s,  8, data ) break;
@@ -2358,6 +2365,7 @@ static void mapper073_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, 
 			s->irq_pending = 0;
 			s->irq_awk     = ( data & 1 ) != 0;
 			s->irq_enable  = ( data & 2 ) != 0;
+			s->irq_mode    = ( data & 4 ) != 0;
 			
 			if ( s->irq_enable )
 				s->irq_counter = s->irq_latch;
@@ -2847,17 +2855,19 @@ static void mapper085_init( nes_mapper_t* m )
 static int mapper087_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
 {
 	(void) time;
-	if ( addr != 0x6000 )
+	if ( addr < 0x6000 || addr > 0x7FFF )
 		return 0;
 	
 	m->u.bank = (uint8_t) data;
-	set_chr_bank( m, 0, bank_8k, data >> 1 );
+	/* the two bits are wired in reverse order */
+	set_chr_bank( m, 0, bank_8k, ( data >> 1 & 1 ) | ( data << 1 & 2 ) );
 	return 1;
 }
 
 static void mapper087_apply_mapping( nes_mapper_t* m )
 {
-	INTERCEPT_WRITES( m, 0x6000, 1 );
+	mapper087_write_intercepted( m, 0, 0x6000, m->u.bank );
+	INTERCEPT_WRITES( m, 0x6000, 0x2000 );
 }
 
 static void mapper087_init( nes_mapper_t* m )
@@ -3064,15 +3074,12 @@ static void mapper097_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, 
 	m->u.bank = (uint8_t) data;
 	bank = m->u.bank;
 	set_prg_bank( m, 0x8000, bank_16k, ~0 );
-	set_prg_bank( m, 0xC000, bank_16k, bank & 0x0F );
+	set_prg_bank( m, 0xC000, bank_16k, bank & 0x1F );
 	
-	switch ( ( bank >> 6 ) & 0x03 )
-	{
-	case 1: mirror_horiz( m ); break;
-	case 2: mirror_vert( m ); break;
-	case 0:
-	case 3: mirror_single( m, bank & 0x01 ); break;
-	}
+	if ( bank & 0x80 )
+		mirror_vert( m );
+	else
+		mirror_horiz( m );
 }
 
 static void mapper097_reset_state( nes_mapper_t* m )
@@ -3350,6 +3357,9 @@ static int mapper207_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_ad
 		set_chr_bank( m, 0x1000 | ( ( addr - 0x7EF2 ) << 10 ), bank_1k, s->creg [ addr & 0x07 ] );
 		return 1;
 	}
+	
+	if ( addr < 0x7EFA )
+		return 1; /* RAM enable and the like */
 	
 	addr = ( addr - 0x7EFA ) >> 1;
 	s->preg [ addr ] = (uint8_t) data;

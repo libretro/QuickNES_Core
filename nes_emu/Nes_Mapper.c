@@ -5126,6 +5126,562 @@ static void mapper080_init( nes_mapper_t* m )
 	m->write_intercepted = mapper080_write_intercepted;
 }
 
+/* Serial EEPROM, 256 bytes (X24C02) or 128 (X24C01), kept in save RAM. The
+smaller one takes its address in place of the device address. A write takes
+no time here, and addresses aren't confined to a page of a few bytes. */
+
+enum { eeprom_idle, eeprom_device, eeprom_address, eeprom_write_data, eeprom_read_data };
+
+static void eeprom_write( eeprom_state_t* s, uint8_t* data, int size, int scl, int sda )
+{
+	int const old_scl = s->scl;
+	int const old_sda = s->sda;
+	s->scl = (uint8_t) scl;
+	s->sda = (uint8_t) sda;
+	
+	if ( scl && old_scl )
+	{
+		if ( sda != old_sda ) /* start or stop */
+		{
+			s->mode = sda ? eeprom_idle : eeprom_device;
+			s->bits = 0;
+			s->shift = 0;
+			s->out = 1;
+		}
+	}
+	else if ( s->mode == eeprom_idle || scl == old_scl )
+	{
+	}
+	else if ( scl )
+	{
+		/* bits 0 to 7, then the clock of the acknowledge */
+		if ( s->bits < 8 && s->mode != eeprom_read_data )
+			s->shift = (uint8_t) (s->shift << 1 | sda);
+		s->bits++;
+	}
+	else
+	{
+		if ( s->bits == 8 )
+		{
+			int const byte = s->shift;
+			s->out = 0; /* acknowledge */
+			switch ( s->mode )
+			{
+			case eeprom_device:
+				if ( size == 0x80 )
+					s->address = (uint8_t) (byte >> 1);
+				s->mode = (byte & 1) ? eeprom_read_data :
+						(size == 0x80) ? eeprom_write_data : eeprom_address;
+				break;
+			
+			case eeprom_address:
+				s->address = (uint8_t) byte;
+				s->mode = eeprom_write_data;
+				break;
+			
+			case eeprom_write_data:
+				data [s->address++ & (size - 1)] = (uint8_t) byte;
+				break;
+			
+			default:
+				s->out = 1; /* the reader acknowledges */
+				break;
+			}
+			return;
+		}
+		
+		if ( s->bits > 8 )
+		{
+			s->bits = 0;
+			s->shift = 0;
+			s->out = 1;
+			if ( s->mode == eeprom_read_data )
+				s->shift = data [s->address++ & (size - 1)];
+		}
+		
+		if ( s->mode == eeprom_read_data )
+		{
+			s->out = s->shift >> 7;
+			s->shift = (uint8_t) (s->shift << 1);
+		}
+	}
+}
+
+/* Bandai FCG and LZ93D50 (16, 153, 159). The first is at $6000 and writes to
+its counter directly; the other is at $8000, writes to a latch, and has an
+EEPROM (16, 159) or RAM and a second 256K of PRG (153). */
+
+#define BANDAI_HAS_FCG( m ) \
+	(nes_cart_mapper_code( (m)->cart ) == 16 && (m)->cart->submapper != 5)
+#define BANDAI_HAS_LZ( m ) \
+	(nes_cart_mapper_code( (m)->cart ) != 16 || (m)->cart->submapper != 4)
+
+static void bandai_apply_mapping( nes_mapper_t* m )
+{
+	bandai_state_t const* const s = &m->u.bandai.s;
+	if ( nes_cart_mapper_code( m->cart ) == 153 )
+	{
+		int const outer = (s->chr [0] & 1) << 4;
+		ENABLE_SRAM( m, s->control >> 5 & 1, 0 );
+		set_prg_bank( m, 0x8000, bank_16k, outer | (s->prg & 0x0F) );
+		set_prg_bank( m, 0xC000, bank_16k, outer | 0x0F );
+	}
+	else
+	{
+		int i;
+		set_prg_bank( m, 0x8000, bank_16k, s->prg & 0x0F );
+		for ( i = 0; i < 8; i++ )
+			set_chr_bank( m, i * 0x400, bank_1k, s->chr [i] );
+	}
+	switch ( s->mirroring & 3 )
+	{
+	case 0: mirror_vert( m );      break;
+	case 1: mirror_horiz( m );     break;
+	case 2: mirror_single( m, 0 ); break;
+	case 3: mirror_single( m, 1 ); break;
+	}
+}
+
+static void bandai_run_until( nes_mapper_t* m, nes_time_t time )
+{
+	bandai_mapper_t* const h = &m->u.bandai;
+	int32_t const elapsed = time - h->last_time;
+	h->last_time = time;
+	if ( h->s.irq_enabled )
+	{
+		if ( elapsed > h->s.irq_count )
+			h->s.irq_pending = 1;
+		h->s.irq_count = (uint16_t) (h->s.irq_count - elapsed);
+	}
+}
+
+static nes_time_t bandai_next_irq( nes_mapper_t* m, nes_time_t present )
+{
+	bandai_mapper_t const* const h = &m->u.bandai;
+	(void) present;
+	if ( h->s.irq_pending )
+		return 0;
+	if ( h->s.irq_enabled )
+		return h->last_time + h->s.irq_count + 1;
+	return NO_IRQ;
+}
+
+static void bandai_end_frame( nes_mapper_t* m, nes_time_t time )
+{
+	CPU_IRQ_SYNC( m, &m->u.bandai )
+	m->u.bandai.last_time -= time;
+}
+
+static void bandai_register( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	bandai_state_t* const s = &m->u.bandai.s;
+	int const reg = addr & 0x0F;
+	int const fcg = addr < 0x8000;
+	
+	if ( reg < 8 )
+	{
+		/* the outer PRG bank of 153 is in any of the first four */
+		if ( nes_cart_mapper_code( m->cart ) != 153 )
+			s->chr [reg] = (uint8_t) data;
+		else if ( reg < 4 )
+			s->chr [0] = (uint8_t) data;
+		else
+			return;
+	}
+	else switch ( reg )
+	{
+	case 0x08: s->prg = (uint8_t) data; break;
+	case 0x09: s->mirroring = (uint8_t) data; break;
+	
+	case 0x0A:
+		CPU_IRQ_SYNC( m, &m->u.bandai )
+		s->irq_enabled = data & 1;
+		s->irq_pending = 0;
+		if ( !fcg )
+			s->irq_count = s->irq_latch;
+		IRQ_CHANGED( m );
+		return;
+	
+	case 0x0B:
+	case 0x0C: {
+		uint16_t* const word = fcg ? &s->irq_count : &s->irq_latch;
+		CPU_IRQ_SYNC( m, &m->u.bandai )
+		if ( reg == 0x0B )
+			*word = (uint16_t) ((*word & 0xFF00) | data);
+		else
+			*word = (uint16_t) ((*word & 0x00FF) | data << 8);
+		if ( fcg )
+			IRQ_CHANGED( m );
+		return;
+	}
+	
+	case 0x0D:
+		if ( fcg )
+			return;
+		s->control = (uint8_t) data;
+		if ( nes_cart_mapper_code( m->cart ) == 153 )
+			break;
+		eeprom_write( &s->eeprom, m->emu->sram, nes_cart_eeprom_size( m->cart ),
+				data >> 5 & 1, data >> 6 & 1 );
+		return;
+	
+	default:
+		return;
+	}
+	bandai_apply_mapping( m );
+}
+
+static void bandai_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	if ( BANDAI_HAS_LZ( m ) )
+		bandai_register( m, time, addr, data );
+}
+
+static int bandai_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	if ( addr < 0x6000 || addr > 0x7FFF )
+		return 0;
+	bandai_register( m, time, addr, data );
+	return 1;
+}
+
+static int bandai_read( nes_mapper_t* m, nes_time_t time, nes_addr_t addr )
+{
+	(void) time;
+	if ( addr < 0x6000 || addr > 0x7FFF )
+		return -1;
+	return (int) (addr >> 8 & 0xEF) | m->u.bandai.s.eeprom.out << 4;
+}
+
+static void bandai_reset_state( nes_mapper_t* m )
+{
+	m->u.bandai.last_time = 0;
+	if ( BANDAI_HAS_FCG( m ) )
+		INTERCEPT_WRITES( m, 0x6000, 0x2000 );
+	if ( nes_cart_eeprom_size( m->cart ) )
+	{
+		/* have it filled and saved, but not mapped */
+		ENABLE_SRAM( m, 1, 0 );
+		ENABLE_SRAM( m, 0, 0 );
+		m->u.bandai.s.eeprom.out = 1;
+		INTERCEPT_READS( m, 0x6000, 0x2000 );
+	}
+}
+
+static void bandai_save_state( nes_mapper_t* m, uint8_t* out )
+{
+	memcpy( out, &m->u.bandai.s, sizeof m->u.bandai.s );
+	STATE_OUT_LE16( out, bandai_state_t, irq_latch );
+	STATE_OUT_LE16( out, bandai_state_t, irq_count );
+}
+
+static void bandai_state_loaded( nes_mapper_t* m )
+{
+	STATE_IN_LE16( m->u.bandai.s.irq_latch );
+	STATE_IN_LE16( m->u.bandai.s.irq_count );
+	m->u.bandai.s.eeprom.out &= 1;
+	if ( nes_cart_eeprom_size( m->cart ) )
+		ENABLE_SRAM( m, 0, 0 ); /* loading mapped it */
+	m->u.bandai.last_time = 0;
+}
+
+static void bandai_init( nes_mapper_t* m )
+{
+	REGISTER_STATE( m, &m->u.bandai.s, sizeof m->u.bandai.s );
+	m->reset_state   = bandai_reset_state;
+	m->apply_mapping = bandai_apply_mapping;
+	m->write         = bandai_write;
+	m->next_irq      = bandai_next_irq;
+	m->run_until     = bandai_run_until;
+	m->end_frame     = bandai_end_frame;
+	m->save_state    = bandai_save_state;
+	m->state_loaded  = bandai_state_loaded;
+	if ( nes_cart_eeprom_size( m->cart ) )
+		m->read = bandai_read;
+	if ( BANDAI_HAS_FCG( m ) )
+		m->write_intercepted = bandai_write_intercepted;
+}
+
+/* Tengen RAMBO-1 (64), and with nametables selected by the CHR banks (158).
+Like an MMC3 with more banks, and a counter that can also be clocked by the
+CPU, every four cycles. */
+
+static void rambo1_apply_mapping( nes_mapper_t* m )
+{
+	rambo1_state_t const* const s = &m->u.rambo1.s;
+	int const prg_xor = (s->select & 0x40) ? 0x4000 : 0;
+	int const chr_xor = (s->select & 0x80) ? 4 : 0;
+	uint8_t page_bank [8];
+	int i;
+	
+	if ( s->select & 0x20 )
+	{
+		page_bank [0] = s->banks [0];
+		page_bank [1] = s->banks [8];
+		page_bank [2] = s->banks [1];
+		page_bank [3] = s->banks [9];
+	}
+	else
+	{
+		for ( i = 0; i < 4; i++ )
+			page_bank [i] = (uint8_t) ((s->banks [i >> 1] & ~1) | (i & 1));
+	}
+	memcpy( page_bank + 4, s->banks + 2, 4 );
+	
+	for ( i = 0; i < 8; i++ )
+		set_chr_bank( m, (i ^ chr_xor) * 0x400, bank_1k, page_bank [i] );
+	
+	set_prg_bank( m, 0x8000 ^ prg_xor, bank_8k, s->banks [6] );
+	set_prg_bank( m, 0xA000,           bank_8k, s->banks [7] );
+	set_prg_bank( m, 0xC000 ^ prg_xor, bank_8k, s->banks [15] );
+	set_prg_bank( m, 0xE000,           bank_8k, last_bank );
+	
+	if ( nes_cart_mapper_code( m->cart ) == 158 )
+	{
+		uint8_t const* const p = page_bank + chr_xor;
+		mirror_manual( m, p [0] >> 7, p [1] >> 7, p [2] >> 7, p [3] >> 7 );
+	}
+	else if ( !(nes_cart_mirroring( m->cart ) & 8) )
+	{
+		if ( s->mirroring & 1 )
+			mirror_horiz( m );
+		else
+			mirror_vert( m );
+	}
+}
+
+/* Clocks until the counter gets to 0 */
+static int rambo1_clocks_left( rambo1_state_t const* s )
+{
+	if ( s->irq_reload )
+		return 1 + (s->irq_latch ? s->irq_latch | 1 : 0);
+	return s->irq_count ? s->irq_count : 1 + s->irq_latch;
+}
+
+enum { rambo1_scanline_delay = 4 };
+enum { rambo1_cycle_delay = 1 };
+
+static void rambo1_clock( rambo1_mapper_t* h, nes_time_t irq_time )
+{
+	rambo1_state_t* const s = &h->s;
+	if ( s->irq_reload )
+		s->irq_count = s->irq_latch ? s->irq_latch | 1 : 0;
+	else if ( !s->irq_count )
+		s->irq_count = s->irq_latch;
+	else
+		s->irq_count--;
+	s->irq_reload = 0;
+	
+	if ( !s->irq_count && s->irq_enabled && !s->irq_pending )
+	{
+		s->irq_pending = 1;
+		h->irq_time = irq_time;
+	}
+}
+
+static int rambo1_scanlines_clock( nes_mapper_t* m )
+{
+	/* see mmc3_run_until */
+	int const ctrl = m->emu->ppu.st.w2000;
+	return PPU_ENABLED( m ) && ((ctrl & 0x20) || (ctrl >> 3 & 1) != (ctrl >> 4 & 1));
+}
+
+static void rambo1_run_until( nes_mapper_t* m, nes_time_t end_time )
+{
+	rambo1_mapper_t* const h = &m->u.rambo1;
+	int const clocked = !(h->s.irq_mode & 1) && rambo1_scanlines_clock( m );
+	
+	while ( h->next_scanline < end_time * ppu_overclock && h->next_scanline <= mmc3_last_scanline )
+	{
+		if ( clocked )
+			rambo1_clock( h, h->next_scanline / ppu_overclock + 1 + rambo1_scanline_delay );
+		h->next_scanline += nes_ppu_scanline_len;
+	}
+	
+	if ( h->s.irq_mode & 1 )
+	{
+		while ( h->last_time + 4 <= end_time )
+		{
+			h->last_time += 4;
+			rambo1_clock( h, h->last_time + rambo1_cycle_delay );
+		}
+	}
+	else if ( end_time > h->last_time )
+	{
+		h->last_time = end_time;
+	}
+}
+
+static nes_time_t rambo1_next_irq( nes_mapper_t* m, nes_time_t present )
+{
+	rambo1_mapper_t* const h = &m->u.rambo1;
+	int clocks;
+	int32_t time;
+	
+	rambo1_run_until( m, present );
+	
+	if ( h->s.irq_pending )
+		return h->irq_time;
+	if ( !h->s.irq_enabled )
+		return NO_IRQ;
+	
+	clocks = rambo1_clocks_left( &h->s );
+	if ( h->s.irq_mode & 1 )
+		return h->last_time + clocks * 4 + rambo1_cycle_delay;
+	
+	time = h->next_scanline + (clocks - 1) * nes_ppu_scanline_len;
+	if ( !rambo1_scanlines_clock( m ) || time > mmc3_last_scanline )
+		return NO_IRQ;
+	return time / ppu_overclock + 1 + rambo1_scanline_delay;
+}
+
+static void rambo1_a12_clocked( nes_mapper_t* m )
+{
+	rambo1_mapper_t* const h = &m->u.rambo1;
+	if ( !(h->s.irq_mode & 1) )
+	{
+		rambo1_clock( h, nes_core_clock( m->emu ) + rambo1_scanline_delay );
+		if ( h->s.irq_enabled )
+			IRQ_CHANGED( m );
+	}
+}
+
+static void rambo1_end_frame( nes_mapper_t* m, nes_time_t end_time )
+{
+	rambo1_mapper_t* const h = &m->u.rambo1;
+	rambo1_run_until( m, end_time );
+	h->next_scanline = mmc3_first_scanline;
+	h->last_time -= end_time;
+	h->irq_time = NES_MAX( h->irq_time - end_time, 0 );
+}
+
+static void rambo1_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	rambo1_mapper_t* const h = &m->u.rambo1;
+	rambo1_state_t* const s = &h->s;
+	switch ( addr & 0xE001 )
+	{
+	case 0x8000:
+		s->select = (uint8_t) data;
+		rambo1_apply_mapping( m );
+		return;
+	case 0x8001:
+		s->banks [s->select & 0x0F] = (uint8_t) data;
+		rambo1_apply_mapping( m );
+		return;
+	case 0xA000:
+		s->mirroring = (uint8_t) data;
+		rambo1_apply_mapping( m );
+		return;
+	case 0xA001:
+		return;
+	}
+	
+	rambo1_run_until( m, time );
+	switch ( addr & 0xE001 )
+	{
+	case 0xC000:
+		s->irq_latch = (uint8_t) data;
+		break;
+	case 0xC001:
+		s->irq_mode = data & 1;
+		s->irq_reload = 1;
+		h->last_time = time;
+		break;
+	case 0xE000:
+		s->irq_enabled = 0;
+		s->irq_pending = 0;
+		break;
+	case 0xE001:
+		s->irq_enabled = 1;
+		break;
+	}
+	IRQ_CHANGED( m );
+}
+
+static void rambo1_state_loaded( nes_mapper_t* m )
+{
+	rambo1_mapper_t* const h = &m->u.rambo1;
+	h->next_scanline = mmc3_first_scanline;
+	h->last_time = 0;
+	h->irq_time = 0;
+}
+
+static void rambo1_reset_state( nes_mapper_t* m )
+{
+	static uint8_t const banks [16] = { 0,2,4,5,6,7,0,1,1,3,0,0,0,0,0,0xFE };
+	memcpy( m->u.rambo1.s.banks, banks, sizeof banks );
+	m->u.rambo1.s.mirroring = !(nes_cart_mirroring( m->cart ) & 1);
+	rambo1_state_loaded( m );
+}
+
+static void rambo1_init( nes_mapper_t* m )
+{
+	REGISTER_STATE( m, &m->u.rambo1.s, sizeof m->u.rambo1.s );
+	m->reset_state   = rambo1_reset_state;
+	m->apply_mapping = rambo1_apply_mapping;
+	m->write         = rambo1_write;
+	m->next_irq      = rambo1_next_irq;
+	m->run_until     = rambo1_run_until;
+	m->end_frame     = rambo1_end_frame;
+	m->a12_clocked   = rambo1_a12_clocked;
+	m->state_loaded  = rambo1_state_loaded;
+}
+
+/* Taito X1-017 (82). Its RAM is always enabled here, and its interrupt
+counter, which no game is known to use, is missing. */
+
+static void x1017_apply_mapping( nes_mapper_t* m )
+{
+	x1017_state_t const* const s = &m->u.x1017;
+	int const chr_xor = (s->control & 2) ? 0x1000 : 0;
+	int i;
+	ENABLE_SRAM( m, 1, 0 );
+	for ( i = 0; i < 2; i++ )
+		set_chr_bank( m, (i * 0x800) ^ chr_xor, bank_2k, s->chr [i] >> 1 );
+	for ( i = 0; i < 4; i++ )
+		set_chr_bank( m, (0x1000 + i * 0x400) ^ chr_xor, bank_1k, s->chr [2 + i] );
+	for ( i = 0; i < 3; i++ )
+		set_prg_bank( m, 0x8000 + i * 0x2000, bank_8k, s->prg [i] >> 2 );
+	set_prg_bank( m, 0xE000, bank_8k, last_bank );
+	if ( s->control & 1 )
+		mirror_vert( m );
+	else
+		mirror_horiz( m );
+}
+
+static int x1017_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	x1017_state_t* const s = &m->u.x1017;
+	int const reg = addr & 0x0F;
+	(void) time;
+	if ( addr < 0x7EF0 || addr > 0x7EFF )
+		return 0;
+	if ( reg < 6 )
+		s->chr [reg] = (uint8_t) data;
+	else if ( reg == 6 )
+		s->control = (uint8_t) data;
+	else if ( reg >= 10 && reg < 13 )
+		s->prg [reg - 10] = (uint8_t) data;
+	else
+		return 1;
+	x1017_apply_mapping( m );
+	return 1;
+}
+
+static void x1017_reset_state( nes_mapper_t* m )
+{
+	INTERCEPT_WRITES( m, 0x7EF0, 0x10 );
+}
+
+static void x1017_init( nes_mapper_t* m )
+{
+	REGISTER_STATE( m, &m->u.x1017, sizeof m->u.x1017 );
+	m->reset_state       = x1017_reset_state;
+	m->apply_mapping     = x1017_apply_mapping;
+	m->write_intercepted = x1017_write_intercepted;
+}
+
 /* Creation */
 
 static uint8_t no_state;
@@ -5148,6 +5704,7 @@ int nes_mapper_create( nes_mapper_t* m, nes_cart_t const* cart, struct nes_core*
 		case  11: init = mapper011_init; break;
 		case  13: init = mapper013_init; break;
 		case  15: init = mapper015_init; break;
+		case  16: init = bandai_init; break;
 		case  18: init = mapper018_init; break;
 		case  19: init = mapper019_init; break;
 		case  21: init = mapper021_init; break;
@@ -5171,6 +5728,7 @@ int nes_mapper_create( nes_mapper_t* m, nes_cart_t const* cart, struct nes_core*
 		case  48: init = mapper048_init; break;
 		case  58: init = mapper058_init; break;
 		case  60: init = mapper060_init; break;
+		case  64: init = rambo1_init; break;
 		case  65: init = mapper065_init; break;
 		case  66: init = mapper066_init; break;
 		case  67: init = mapper067_init; break;
@@ -5187,6 +5745,7 @@ int nes_mapper_create( nes_mapper_t* m, nes_cart_t const* cart, struct nes_core*
 		case  78: init = mapper078_init; break;
 		case  79: init = mapper079_init; break;
 		case  80: init = mapper080_init; break;
+		case  82: init = x1017_init; break;
 		case  85: init = mapper085_init; break;
 		case  86: init = mapper086_init; break;
 		case  87: init = mapper087_init; break;
@@ -5203,9 +5762,12 @@ int nes_mapper_create( nes_mapper_t* m, nes_cart_t const* cart, struct nes_core*
 		case 119: init = mmc3_board_init; break;
 		case 140: init = mapper140_init; break;
 		case 152: init = mapper070_init; break;
+		case 153: init = bandai_init; break;
 		case 154: init = mapper154_init; break;
 		case 155: init = mapper001_init; break;
 		case 156: init = mapper156_init; break;
+		case 158: init = rambo1_init; break;
+		case 159: init = bandai_init; break;
 		case 180: init = mapper180_init; break;
 		case 184: init = mapper184_init; break;
 		case 185: init = mapper185_init; break;

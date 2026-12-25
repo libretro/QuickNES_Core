@@ -58,6 +58,10 @@ void nes_cart_write_flash( nes_cart_t const*, int32_t addr, int data );
 /* True if cartridge claims to have battery-backed memory */
 #define nes_cart_has_battery_ram( c ) (((c)->mapper & 0x02) != 0)
 
+/* Size of the serial EEPROM, 0 if it has none. Its contents are at the start of
+save RAM. */
+int nes_cart_eeprom_size( nes_cart_t const* );
+
 /* Initial mirroring setup */
 #define nes_cart_mirroring( c ) ((int) ((c)->mapper & 0x09))
 

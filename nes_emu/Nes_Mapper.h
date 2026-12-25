@@ -262,6 +262,72 @@ typedef struct action53_state
 
 NES_STATIC_ASSERT( action53_state_size_check, sizeof (action53_state_t) == 5 );
 
+typedef struct eeprom_state
+{
+	uint8_t mode;
+	uint8_t bits;    /* how many of the current byte were clocked */
+	uint8_t shift;
+	uint8_t address;
+	uint8_t scl;     /* the lines as last written, 0 or 1 */
+	uint8_t sda;
+	uint8_t out;     /* what the chip puts on sda, 0 or 1 */
+	uint8_t unused;
+} eeprom_state_t;
+
+typedef struct bandai_state
+{
+	uint16_t irq_latch;
+	uint16_t irq_count;
+	uint8_t chr [8];
+	uint8_t prg;
+	uint8_t mirroring;
+	uint8_t control;     /* $800D */
+	uint8_t irq_enabled; /* 0 or 1 */
+	uint8_t irq_pending; /* 0 or 1 */
+	uint8_t unused;
+	eeprom_state_t eeprom;
+} bandai_state_t;
+
+NES_STATIC_ASSERT( bandai_state_size_check, sizeof (bandai_state_t) == 26 );
+
+typedef struct bandai_mapper
+{
+	bandai_state_t s;
+	nes_time_t last_time;
+} bandai_mapper_t;
+
+typedef struct rambo1_state
+{
+	uint8_t banks [16];
+	uint8_t select;      /* $8000 */
+	uint8_t mirroring;   /* $A000 */
+	uint8_t irq_latch;
+	uint8_t irq_count;
+	uint8_t irq_mode;    /* 0: clocked by scanlines, 1: by the CPU */
+	uint8_t irq_reload;  /* 0 or 1 */
+	uint8_t irq_enabled; /* 0 or 1 */
+	uint8_t irq_pending; /* 0 or 1 */
+} rambo1_state_t;
+
+NES_STATIC_ASSERT( rambo1_state_size_check, sizeof (rambo1_state_t) == 24 );
+
+typedef struct rambo1_mapper
+{
+	rambo1_state_t s;
+	int32_t next_scanline; /* in PPU clocks */
+	nes_time_t last_time;  /* latest clock by the CPU */
+	nes_time_t irq_time;   /* when the pending interrupt starts */
+} rambo1_mapper_t;
+
+typedef struct x1017_state
+{
+	uint8_t chr [6];
+	uint8_t control; /* $7EF6 */
+	uint8_t prg [3];
+} x1017_state_t;
+
+NES_STATIC_ASSERT( x1017_state_size_check, sizeof (x1017_state_t) == 10 );
+
 typedef struct h3001_state
 {
 	uint16_t irq_latch;
@@ -442,6 +508,9 @@ struct nes_mapper
 		namco_34x3_state_t namco_34x3;
 		unrom512_state_t unrom512;
 		action53_state_t action53;
+		bandai_mapper_t bandai;
+		rambo1_mapper_t rambo1;
+		x1017_state_t x1017;
 		h3001_mapper_t h3001;
 		sunsoft3_mapper_t sunsoft3;
 		ss88006_mapper_t ss88006;

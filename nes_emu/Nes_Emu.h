@@ -206,6 +206,9 @@ bytes), NULL if it doesn't. Call nes_emu_flash_loaded after changing it. */
 #define nes_emu_flash_size( e ) ((size_t) (e)->emu.cart->flash_counts_size + nes_flash_prg_size)
 #define nes_emu_flash_loaded( e ) nes_cart_restore_flash( (e)->emu.cart )
 
+/* Size of the EEPROM that takes the place of battery RAM, or 0 */
+#define nes_emu_eeprom_size( e ) (nes_cart_eeprom_size( nes_emu_cart( e ) ))
+
 /* Copy current battery RAM to 'out', which holds nes_emu_high_mem_size bytes */
 void nes_emu_save_battery_ram( const nes_emu_t*, void* out );
 

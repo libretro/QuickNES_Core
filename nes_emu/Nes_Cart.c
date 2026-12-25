@@ -89,6 +89,16 @@ static int32_t chr_ram_size( nes_cart_t const* cart, uint8_t const* in )
 	return 0x2000;
 }
 
+int nes_cart_eeprom_size( nes_cart_t const* cart )
+{
+	switch ( nes_cart_mapper_code( cart ) )
+	{
+	case 16:  return (cart->submapper == 4) ? 0 : 0x100;
+	case 159: return 0x80;
+	}
+	return 0;
+}
+
 /* Boards with a battery bit that write to their own PRG */
 static nes_err_t open_flash( nes_cart_t* cart )
 {

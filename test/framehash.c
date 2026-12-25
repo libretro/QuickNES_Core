@@ -67,6 +67,28 @@ static unsigned long fnv(unsigned long h, const void *data, size_t len)
    return h;
 }
 
+/* Numbers are hashed low byte first, whatever the host's byte order and
+ * word size, so that a hash means the same on every platform. */
+static unsigned long fnv_num(unsigned long h, unsigned long v, int bytes)
+{
+   while (bytes--)
+   {
+      h   = ((h ^ (v & 0xFF)) * 16777619UL) & 0xFFFFFFFFUL;
+      v >>= 8;
+   }
+   return h;
+}
+
+static unsigned long fnv16(unsigned long h, const uint16_t *p, size_t n)
+{
+   for (; n; n--, p++)
+   {
+      h = ((h ^ (*p & 0xFF)) * 16777619UL) & 0xFFFFFFFFUL;
+      h = ((h ^ (*p >> 8))   * 16777619UL) & 0xFFFFFFFFUL;
+   }
+   return h;
+}
+
 static bool env_cb(unsigned cmd, void *data)
 {
    switch (cmd)
@@ -117,10 +139,11 @@ static void video_cb(const void *data, unsigned width, unsigned height,
    unsigned y;
    if (!data || no_hash)
       return;
-   video_hash = fnv(video_hash, &width, sizeof(width));
-   video_hash = fnv(video_hash, &height, sizeof(height));
+   video_hash = fnv_num(video_hash, width, 4);
+   video_hash = fnv_num(video_hash, height, 4);
    for (y = 0; y < height; y++)
-      video_hash = fnv(video_hash, (const char*)data + y * pitch, width * 2);
+      video_hash = fnv16(video_hash,
+            (const uint16_t*)((const char*)data + y * pitch), width);
 }
 
 static void audio_sample_cb(int16_t l, int16_t r)
@@ -128,7 +151,7 @@ static void audio_sample_cb(int16_t l, int16_t r)
    int16_t s[2];
    s[0] = l;
    s[1] = r;
-   audio_hash = fnv(audio_hash, s, sizeof(s));
+   audio_hash = fnv16(audio_hash, (const uint16_t*)s, 2);
    audio_frames++;
 }
 
@@ -136,7 +159,7 @@ static size_t audio_batch_cb(const int16_t *data, size_t frames)
 {
    audio_frames += (unsigned long)frames;
    if (!no_hash)
-      audio_hash = fnv(audio_hash, data, frames * 4);
+      audio_hash = fnv16(audio_hash, (const uint16_t*)data, frames * 2);
    return frames;
 }
 
@@ -333,7 +356,7 @@ int main(int argc, char **argv)
       {
          state_sz = c_serialize_size();
          state    = realloc(state, state_sz ? state_sz : 1);
-         state_hash = fnv(state_hash, &state_sz, sizeof(state_sz));
+         state_hash = fnv_num(state_hash, (unsigned long)state_sz, 8);
       }
 
       t0 = clock();

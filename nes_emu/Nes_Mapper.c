@@ -1539,6 +1539,18 @@ static void vrc24_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int 
 	}
 }
 
+static void vrc24_save_state( nes_mapper_t* m, uint8_t* out )
+{
+	memcpy( out, &m->u.vrc2.s, sizeof m->u.vrc2.s );
+	STATE_OUT_LE16( out, vrc2_state_t, next_time );
+}
+
+static void vrc24_state_loaded( nes_mapper_t* m )
+{
+	STATE_IN_LE16( m->u.vrc2.s.next_time );
+	(void) m;
+}
+
 static void vrc24_init( nes_mapper_t* m, unsigned is22, unsigned reg1mask, unsigned reg2mask )
 {
 	m->u.vrc2.is22 = is22;
@@ -1550,6 +1562,8 @@ static void vrc24_init( nes_mapper_t* m, unsigned is22, unsigned reg1mask, unsig
 	m->next_irq      = vrc24_next_irq;
 	m->run_until     = vrc24_run_until;
 	m->end_frame     = vrc24_end_frame;
+	m->save_state    = vrc24_save_state;
+	m->state_loaded  = vrc24_state_loaded;
 }
 
 static void mapper021_init( nes_mapper_t* m ) { vrc24_init( m, 0, 0x42, 0x84 ); }
@@ -2356,6 +2370,22 @@ static void mapper073_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, 
 	IRQ_CHANGED( m );
 }
 
+static void mapper073_save_state( nes_mapper_t* m, uint8_t* out )
+{
+	memcpy( out, &m->u.vrc3, sizeof m->u.vrc3 );
+	STATE_OUT_LE16( out, vrc3_state_t, irq_latch );
+	STATE_OUT_LE16( out, vrc3_state_t, irq_counter );
+	STATE_OUT_LE16( out, vrc3_state_t, next_time );
+}
+
+static void mapper073_state_loaded( nes_mapper_t* m )
+{
+	STATE_IN_LE16( m->u.vrc3.irq_latch );
+	STATE_IN_LE16( m->u.vrc3.irq_counter );
+	STATE_IN_LE16( m->u.vrc3.next_time );
+	(void) m;
+}
+
 static void mapper073_init( nes_mapper_t* m )
 {
 	REGISTER_STATE( m, &m->u.vrc3, sizeof m->u.vrc3 );
@@ -2364,6 +2394,8 @@ static void mapper073_init( nes_mapper_t* m )
 	m->next_irq      = mapper073_next_irq;
 	m->run_until     = mapper073_run_until;
 	m->end_frame     = mapper073_end_frame;
+	m->save_state    = mapper073_save_state;
+	m->state_loaded  = mapper073_state_loaded;
 }
 
 /* VRC-1 Konami */
@@ -2508,12 +2540,25 @@ static void mapper078_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, 
 	}
 }
 
+static void mapper078_save_state( nes_mapper_t* m, uint8_t* out )
+{
+	retro_set_unaligned_32le( out, (uint32_t) m->u.reg32 );
+}
+
+static void mapper078_read_state( nes_mapper_t* m, const void* data, unsigned size )
+{
+	m->u.reg32 = (size >= 4) ? (int32_t) (retro_get_unaligned_32le( data ) & 0x3FF) : 0;
+	mapper078_apply_mapping( m );
+}
+
 static void mapper078_init( nes_mapper_t* m )
 {
 	REGISTER_STATE( m, &m->u.reg32, 4 );
 	m->reset_state   = mapper078_reset_state;
 	m->apply_mapping = mapper078_apply_mapping;
 	m->write         = mapper078_write;
+	m->save_state    = mapper078_save_state;
+	m->read_state    = mapper078_read_state;
 }
 
 /* Nina-03 / Nina-06: mappers 79 and 113 */

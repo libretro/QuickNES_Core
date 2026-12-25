@@ -146,6 +146,17 @@ static void set_nt_chr( nes_mapper_t* m, int page, int bank )
 	nes_ppu_set_nt_chr( ppu, page, (int32_t) bank * 0x400 );
 }
 
+/* Have the row of the nametable select which tiles are shown */
+static void set_tiles_by_row( nes_mapper_t* m, int mode )
+{
+	nes_ppu_t* const ppu = &m->emu->ppu;
+	if ( ppu->tiles_by_row != mode )
+	{
+		nes_ppu_render_until( ppu, nes_core_clock( m->emu ) )
+		ppu->tiles_by_row = mode;
+	}
+}
+
 #define mirror_horiz_page( m, p ) mirror_manual( m, p, p, (p) ^ 1, (p) ^ 1 )
 #define mirror_vert_page( m, p )  mirror_manual( m, p, (p) ^ 1, p, (p) ^ 1 )
 #define mirror_horiz( m )         mirror_manual( m, 0, 0, 1, 1 )
@@ -179,6 +190,7 @@ static void default_reset_state( nes_mapper_t* m )
 	INTERCEPT_WRITES( m, 0x8000, 0x8000 );
 	
 	m->emu->extra_ram_size      = 0;
+	m->emu->ppu.tiles_by_row    = 0;
 	m->emu->ppu.chr_rom_written = NULL;
 	m->emu->ppu.chr_write_start = m->emu->ppu.chr_ram_start;
 	
@@ -8863,6 +8875,445 @@ static void jy_init( nes_mapper_t* m )
 	m->state_loaded      = jy_state_loaded;
 }
 
+/* Nanjing's boards (162, 163). Every line of 8K of CHR RAM can be shown at once:
+its halves are for the nametable rows of the upper and of the lower half. */
+
+static void nanjing_apply_mapping( nes_mapper_t* m )
+{
+	uint8_t const* const regs = m->u.regs;
+	int const mode = regs [3];
+	int bank = regs [2] << 4;
+	if ( nes_cart_mapper_code( m->cart ) == 163 )
+	{
+		bank |= (regs [0] & 0x0F) | ((mode & 4) ? 0 : 3);
+	}
+	else
+	{
+		int const a15 = !(mode & 1) ? regs [1] >> 1 & 1 : (mode & 4) ? regs [0] & 1 : 1;
+		bank |= (regs [0] & 0x0C) | ((mode & 4) ? regs [0] & 2 : 2) | a15;
+	}
+	set_prg_bank( m, 0x8000, bank_32k, bank );
+	ENABLE_SRAM( m, 1, 0 );
+	set_tiles_by_row( m, (regs [0] & 0x80) ? nes_ppu_rows_select_chr : 0 );
+}
+
+static int nanjing_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	uint8_t* const regs = m->u.regs;
+	int const i = addr >> 8 & 3;
+	(void) time;
+	if ( (addr & 0xF800) != 0x5000 )
+		return 0;
+	if ( nes_cart_mapper_code( m->cart ) == 163 )
+	{
+		/* the two low data lines can be swapped */
+		if ( (regs [3] & 1) && i <= ((m->cart->prg_size == 0x100000) ? 1 : 2) )
+			data = (data & ~3) | (data >> 1 & 1) | (data << 1 & 2);
+		if ( addr & 1 )
+		{
+			/* what is read back changes when bit 0 falls */
+			if ( regs [1] & ~data & 1 )
+				regs [1] ^= 4;
+			return 1;
+		}
+	}
+	regs [i] = (uint8_t) data;
+	nanjing_apply_mapping( m );
+	return 1;
+}
+
+static int nanjing_read( nes_mapper_t* m, nes_time_t time, nes_addr_t addr )
+{
+	(void) time;
+	if ( (addr & 0xF800) != 0x5000 )
+		return -1;
+	return (nes_cart_mapper_code( m->cart ) == 163) ? ~m->u.regs [1] & 4 : 0;
+}
+
+static void nanjing_reset_state( nes_mapper_t* m )
+{
+	INTERCEPT_WRITES( m, 0x5000, 0x0800 );
+	INTERCEPT_READS( m, 0x5000, 0x0800 );
+}
+
+static void nanjing_init( nes_mapper_t* m )
+{
+	REGISTER_STATE( m, m->u.regs, 4 );
+	m->reset_state       = nanjing_reset_state;
+	m->apply_mapping     = nanjing_apply_mapping;
+	m->write_intercepted = nanjing_write_intercepted;
+	m->read              = nanjing_read;
+}
+
+/* Serial EEPROM of 512 bytes with a clock, a select and separate data lines
+(93C66). It needs no time to write. */
+
+enum { microwire_idle, microwire_command, microwire_read, microwire_write };
+
+static void microwire_write_lines( microwire_state_t* s, uint8_t* bytes, int select, int clock, int in )
+{
+	int const rises = clock && !s->clock;
+	int address;
+	s->clock = (uint8_t) clock;
+	if ( !select )
+		s->mode = microwire_idle;
+	if ( !select || !rises )
+		return;
+	
+	s->bits++;
+	switch ( s->mode )
+	{
+	case microwire_idle:
+		s->out = 1; /* ready */
+		s->bits = 0;
+		s->command [0] = 0;
+		s->command [1] = 0;
+		if ( in )
+			s->mode = microwire_command;
+		return;
+	
+	case microwire_read:
+		s->out = s->data >> 7;
+		s->data = (uint8_t) (s->data << 1);
+		if ( s->bits < 8 )
+			return;
+		s->bits = 0;
+		if ( !++s->command [0] )
+			s->command [1] ^= 1;
+		s->data = bytes [(s->command [1] & 1) << 8 | s->command [0]];
+		return;
+	
+	case microwire_command: /* two bits, then nine of address */
+		s->command [1] = (uint8_t) (s->command [1] << 1 | s->command [0] >> 7);
+		s->command [0] = (uint8_t) (s->command [0] << 1 | in);
+		if ( s->bits < 11 )
+			return;
+		s->bits = 0;
+		s->out = 0;
+		address = (s->command [1] & 1) << 8 | s->command [0];
+		switch ( s->command [1] >> 1 & 3 )
+		{
+		case 1:
+			s->mode = microwire_write;
+			return;
+		
+		case 2:
+			s->mode = microwire_read;
+			s->data = bytes [address];
+			return;
+		
+		case 3:
+			if ( s->enabled )
+				bytes [address] = 0xFF;
+			break;
+		
+		default: /* the two high bits of the address say what */
+			switch ( address >> 7 )
+			{
+			case 0: s->enabled = 0; break;
+			case 1: s->mode = microwire_write; return; /* to all */
+			case 2:
+				if ( s->enabled )
+					memset( bytes, 0xFF, 0x200 );
+				break;
+			case 3: s->enabled = 1; break;
+			}
+			break;
+		}
+		s->mode = microwire_idle;
+		return;
+	
+	default:
+		s->data = (uint8_t) (s->data << 1 | in);
+		if ( s->bits < 8 )
+			return;
+		s->mode = microwire_idle;
+		s->out = 0;
+		if ( !s->enabled )
+			return;
+		if ( s->command [1] & 6 )
+			bytes [(s->command [1] & 1) << 8 | s->command [0]] = s->data;
+		else
+			memset( bytes, s->data, 0x200 );
+		return;
+	}
+}
+
+/* 164, computers with a keyboard and an EEPROM, which is what is saved. Its
+8K of RAM isn't. One mode shows tiles of one bit per pixel: a tile is then
+two, the left one for even columns. */
+
+static void mapper164_apply_mapping( nes_mapper_t* m )
+{
+	m164_state_t* const s = &m->u.m164;
+	int const mode = s->regs [0];
+	int const low  = (mode & 0x0F) | (mode >> 1 & 0x10);
+	int const high = s->regs [1] << 5 & 0xFF; /* in 16K */
+	switch ( mode >> 4 & 5 )
+	{
+	case 0:
+		s->prg [0] = (uint8_t) (high | low);
+		s->prg [1] = (uint8_t) (high | 0x1F);
+		break;
+	case 1: /* a second cartridge; none is there, so leave them as they were */
+		break;
+	case 4:
+		s->prg [0] = (uint8_t) (high | low);
+		s->prg [1] = (uint8_t) (high | ((low >= 0x1C) ? 0x1C : 0x1E));
+		break;
+	default:
+		if ( low & 0x10 )
+		{
+			int const bank = high | (low << 1 & 0x10);
+			s->prg [0] = (uint8_t) (bank | (low & 0x0F));
+			s->prg [1] = (uint8_t) (bank | 0x0F);
+		}
+		else
+		{
+			s->prg [0] = (uint8_t) (high | low << 1);
+			s->prg [1] = (uint8_t) (s->prg [0] | 1);
+		}
+		break;
+	}
+	set_prg_bank( m, 0x8000, bank_16k, s->prg [0] );
+	set_prg_bank( m, 0xC000, bank_16k, s->prg [1] );
+	MIRROR_HV( m, (mode & 0x10) && !(s->regs [3] & 0x80) )
+	ENABLE_SRAM( m, 1, 0 );
+	set_tiles_by_row( m, (mode & 0x80) ? nes_ppu_one_plane : 0 );
+}
+
+static int mapper164_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	m164_state_t* const s = &m->u.m164;
+	int const i = addr >> 8 & 7;
+	(void) time;
+	if ( (addr & 0xF800) != 0x5000 )
+		return 0;
+	s->regs [i] = (uint8_t) data;
+	if ( i == 2 )
+		microwire_write_lines( &s->eeprom, m->emu->extra_ram, data >> 4 & 1, data >> 2 & 1, data & 1 );
+	else
+		mapper164_apply_mapping( m );
+	return 1;
+}
+
+static int mapper164_read( nes_mapper_t* m, nes_time_t time, nes_addr_t addr )
+{
+	(void) time;
+	return ((addr & 0xFC00) == 0x5400) ? (m->u.m164.eeprom.out ? 0 : 4) : -1;
+}
+
+static void mapper164_reset_state( nes_mapper_t* m )
+{
+	m->emu->extra_ram_size = nes_core_eeprom_size;
+	INTERCEPT_WRITES( m, 0x5000, 0x0800 );
+	INTERCEPT_READS( m, 0x5000, 0x0800 );
+}
+
+static void mapper164_init( nes_mapper_t* m )
+{
+	REGISTER_STATE( m, &m->u.m164, sizeof m->u.m164 );
+	m->reset_state       = mapper164_reset_state;
+	m->apply_mapping     = mapper164_apply_mapping;
+	m->write_intercepted = mapper164_write_intercepted;
+	m->read              = mapper164_read;
+}
+
+/* 178: some carts have 32K of RAM, some solder pads to read in place of the two
+low bits of PRG, and some a decoder of 4-bit ADPCM */
+
+static void mapper178_apply_mapping( nes_mapper_t* m )
+{
+	uint8_t const* const regs = m->u.m178.s.regs;
+	int const high = regs [2] << 3;
+	int const bank = high | (regs [1] & 7);
+	switch ( regs [0] >> 1 & 3 )
+	{
+	case 0: set_prg_bank( m, 0x8000, bank_32k, bank >> 1 ); break;
+	case 2: SET_PRG_16K_TWICE( m, bank ) break;
+	default:
+		set_prg_bank( m, 0x8000, bank_16k, bank );
+		set_prg_bank( m, 0xC000, bank_16k, (regs [0] & 4) ? bank | 6 : high | 7 );
+		break;
+	}
+	MIRROR_HV( m, regs [0] & 1 )
+	if ( m->cart->submapper != 3 )
+	{
+		nes_core_enable_prg_6000( m->emu );
+		nes_cpu_map_code( &m->emu->cpu, 0x6000, 0x2000, m->emu->extra_ram + (regs [3] & 3) * 0x2000 );
+	}
+	else if ( m->u.m178.s.read_pads )
+	{
+		uint8_t* const image = m->emu->extra_ram;
+		int i;
+		for ( i = 0; i < 0x8000; i++ )
+			image [i] = nes_cpu_get_code( &m->emu->cpu, 0x8000 + ((i & ~3) | m->u.m178.pads) ) [0];
+		map_prg_image( m );
+	}
+}
+
+/* Adds a code to the 12-bit level, which wraps, and returns it as the DAC of
+the DMC takes it: 0 to 127, with silence in the middle */
+static int mapper178_decode( m178_state_t* s, int code )
+{
+	static uint16_t const steps [49] = {
+		  16,   17,   19,   21,   23,   25,   28,   31,   34,   37,
+		  41,   45,   50,   55,   60,   66,   73,   80,   88,   97,
+		 107,  118,  130,  143,  157,  173,  190,  209,  230,  253,
+		 279,  307,  337,  371,  408,  449,  494,  544,  598,  658,
+		 724,  796,  876,  963, 1060, 1166, 1282, 1411, 1552
+	};
+	static uint8_t const faster [4] = { 2, 5, 7, 9 };
+	int const change = (2 * (code & 7) + 1) * steps [s->step] / 8;
+	int level = (s->level [0] | s->level [1] << 8) + ((code & 8) ? -change : change);
+	int step  = s->step;
+	level &= 0xFFF;
+	s->level [0] = (uint8_t) level;
+	s->level [1] = (uint8_t) (level >> 8);
+	step += (code & 4) ? faster [code & 3] : -1;
+	s->step = (uint8_t) ((step < 0) ? 0 : (step > 48) ? 48 : step);
+	return (level ^ 0x800) >> 5;
+}
+
+static int mapper178_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	m178_mapper_t* const s = &m->u.m178;
+	if ( addr >= 0x6000 )
+	{
+		if ( addr > 0x7FFF )
+			return 0;
+		if ( m->cart->submapper != 3 )
+		{
+			m->emu->extra_ram [(s->s.regs [3] & 3) * 0x2000 + (addr & 0x1FFF)] = (uint8_t) data;
+			return 1;
+		}
+		s->s.read_pads = (uint8_t) (data & 1);
+	}
+	else if ( addr == 0x5800 )
+	{
+		/* it is busy for the time a code is played */
+		if ( !(data & 0xF0) )
+		{
+			s->busy_until = time;
+			return 1;
+		}
+		if ( time >= s->busy_until )
+			s->busy_until = time + 0x3F6;
+		nes_apu_write_register( &m->emu->apu, time, 0x4011, mapper178_decode( &s->s, data & 0x0F ) );
+		return 1;
+	}
+	else if ( (addr & 0xF800) == 0x4800 )
+	{
+		s->s.regs [addr & 3] = (uint8_t) data;
+	}
+	else
+	{
+		return 0;
+	}
+	mapper178_apply_mapping( m );
+	return 1;
+}
+
+static int mapper178_read( nes_mapper_t* m, nes_time_t time, nes_addr_t addr )
+{
+	return (addr == 0x5800) ? 0x18 | (time >= m->u.m178.busy_until) << 6 : -1;
+}
+
+static void mapper178_end_frame( nes_mapper_t* m, nes_time_t time )
+{
+	m178_mapper_t* const s = &m->u.m178;
+	s->busy_until = (s->busy_until > time) ? s->busy_until - time : 0;
+}
+
+static void mapper178_reset_state( nes_mapper_t* m )
+{
+	m->u.m178.busy_until = 0;
+	m->u.m178.pads = m->full_reset ? 0 : (uint8_t) ((m->u.m178.pads + 1) & 3);
+	INTERCEPT_WRITES( m, 0x4800, 0x0800 );
+	INTERCEPT_WRITES( m, 0x5800, 0x2800 );
+	INTERCEPT_READS( m, 0x5800, 0x0800 );
+	if ( m->cart->submapper != 3 )
+		m->emu->extra_ram_size = sizeof m->emu->extra_ram;
+}
+
+static void mapper178_state_loaded( nes_mapper_t* m )
+{
+	m->u.m178.busy_until = 0;
+	m->u.m178.s.level [1] &= 0x0F;
+	if ( m->u.m178.s.step > 48 )
+		m->u.m178.s.step = 48;
+}
+
+static void mapper178_init( nes_mapper_t* m )
+{
+	REGISTER_STATE( m, &m->u.m178.s, sizeof m->u.m178.s );
+	m->reset_state       = mapper178_reset_state;
+	m->apply_mapping     = mapper178_apply_mapping;
+	m->write_intercepted = mapper178_write_intercepted;
+	m->read              = mapper178_read;
+	m->end_frame         = mapper178_end_frame;
+	m->state_loaded      = mapper178_state_loaded;
+}
+
+/* 186, a tape player with a cartridge port. Without the tape only its own
+program runs. Its 3K of RAM is where others have 8K. */
+
+static void mapper186_apply_mapping( nes_mapper_t* m )
+{
+	ENABLE_SRAM( m, 1, 0 ); /* have it saved, but not mapped */
+	nes_core_enable_prg_6000( m->emu );
+	nes_cpu_map_code( &m->emu->cpu, 0x6000, 0x2000, m->emu->extra_ram + (m->u.regs [0] >> 6) * 0x2000 );
+	set_prg_bank( m, 0x8000, bank_16k, m->u.regs [1] );
+	set_prg_bank( m, 0xC000, bank_16k, 0 );
+}
+
+static int mapper186_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	(void) time;
+	if ( addr < 0x4200 || addr > 0x7FFF || (addr & 0xF000) == 0x5000 )
+		return 0;
+	if ( addr >= 0x6000 )
+	{
+		m->emu->extra_ram [(m->u.regs [0] >> 6) * 0x2000 + (addr & 0x1FFF)] = (uint8_t) data;
+	}
+	else if ( addr >= 0x4400 )
+	{
+		m->emu->sram [addr - 0x4400] = (uint8_t) data;
+	}
+	else
+	{
+		m->u.regs [addr & 3] = (uint8_t) data;
+		mapper186_apply_mapping( m );
+	}
+	return 1;
+}
+
+static int mapper186_read( nes_mapper_t* m, nes_time_t time, nes_addr_t addr )
+{
+	(void) time;
+	if ( addr < 0x4200 || addr > 0x4FFF )
+		return -1;
+	if ( addr >= 0x4400 )
+		return m->emu->sram [addr - 0x4400];
+	return (addr > 0x4203) ? 0xFF : (addr == 0x4202) ? 0x40 : 0;
+}
+
+static void mapper186_reset_state( nes_mapper_t* m )
+{
+	m->emu->extra_ram_size = sizeof m->emu->extra_ram;
+	INTERCEPT_WRITES( m, 0x4000, 0x1000 );
+	INTERCEPT_WRITES( m, 0x6000, 0x2000 );
+	INTERCEPT_READS( m, 0x4000, 0x1000 );
+}
+
+static void mapper186_init( nes_mapper_t* m )
+{
+	regs_board_init( m, 4, mapper186_apply_mapping, NULL );
+	m->reset_state       = mapper186_reset_state;
+	m->write_intercepted = mapper186_write_intercepted;
+	m->read              = mapper186_read;
+}
+
 /* Irem H3001 (65) */
 
 static void h3001_apply_mapping( nes_mapper_t* m )
@@ -10035,6 +10486,9 @@ int nes_mapper_create( nes_mapper_t* m, nes_cart_t const* cart, struct nes_core*
 		case 158: init = rambo1_init; break;
 		case 159: init = bandai_init; break;
 		case 160: init = sachen_register_init; break;
+		case 162: init = nanjing_init; break;
+		case 163: init = nanjing_init; break;
+		case 164: init = mapper164_init; break;
 		case 166: init = mapper166_init; break;
 		case 167: init = mapper166_init; break;
 		case 170: init = mapper170_init; break;
@@ -10043,12 +10497,14 @@ int nes_mapper_create( nes_mapper_t* m, nes_cart_t const* cart, struct nes_core*
 		case 174: init = mapper174_init; break;
 		case 176: init = mapper176_init; break;
 		case 177: init = register_board_init; break;
+		case 178: init = mapper178_init; break;
 		case 180: init = mapper180_init; break;
 		case 181: init = mapper185_init; break;
 		case 182: init = mapper182_init; break;
 		case 183: init = mapper183_init; break;
 		case 184: init = mapper184_init; break;
 		case 185: init = mapper185_init; break;
+		case 186: init = mapper186_init; break;
 		case 187: init = mapper187_init; break;
 		case 188: init = mapper188_init; break;
 		case 189: init = mapper189_init; break;

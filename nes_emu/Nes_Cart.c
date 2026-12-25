@@ -111,6 +111,7 @@ int nes_cart_eeprom_size( nes_cart_t const* cart )
 	{
 	case 16:  return (cart->submapper == 4) ? 0 : 0x100;
 	case 159: return 0x80;
+	case 164: return 0x200;
 	}
 	return 0;
 }

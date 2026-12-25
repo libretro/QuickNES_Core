@@ -119,7 +119,8 @@ static void draw_background_( nes_ppu_t* ppu, int remain )
 	uint32_t const palette_offset = ppu->palette_offset;
 	uint32_t const mask = 0x03030303;
 	uint32_t const attrib_factor = 0x04040404;
-	int const bg_bank = (ppu->st.w2000 << 4) & 0x100;
+	int const tiles_by_row = ppu->tiles_by_row;
+	int bg_bank = (ppu->st.w2000 << 4) & 0x100;
 	
 	do
 	{
@@ -166,6 +167,8 @@ static void draw_background_( nes_ppu_t* ppu, int remain )
 		
 		attr_table = &nametable [0x3c0 | (addr >> 4 & 0x38)];
 		addr += left_clip;
+		if ( tiles_by_row )
+			bg_bank = addr >> 1 & 0x100;
 		
 		/* output pixels */
 		pixels = row_pixels;
@@ -181,6 +184,12 @@ static void draw_background_( nes_ppu_t* ppu, int remain )
 				#define BG_EXGRAFIX
 				#include "Nes_Ppu_Bg.h"
 				#undef BG_EXGRAFIX
+			}
+			else if ( tiles_by_row == nes_ppu_one_plane )
+			{
+				#define BG_ONE_PLANE
+				#include "Nes_Ppu_Bg.h"
+				#undef BG_ONE_PLANE
 			}
 			else
 			{
@@ -200,6 +209,12 @@ static void draw_background_( nes_ppu_t* ppu, int remain )
 				#define BG_EXGRAFIX
 				#include "Nes_Ppu_Bg.h"
 				#undef BG_EXGRAFIX
+			}
+			else if ( tiles_by_row == nes_ppu_one_plane )
+			{
+				#define BG_ONE_PLANE
+				#include "Nes_Ppu_Bg.h"
+				#undef BG_ONE_PLANE
 			}
 			else
 			{
@@ -285,6 +300,8 @@ static void check_sprite_hit( nes_ppu_t* ppu, int begin, int end )
 	int top = spr_ram [0] + 1;
 	int skip = begin - top;
 	int visible;
+	if ( ppu->sprite_hit_found )
+		return; /* in the other half of the screen */
 	if ( skip < 0 )
 		skip = 0;
 	top += skip;
@@ -375,6 +392,34 @@ static void check_sprite_hit( nes_ppu_t* ppu, int begin, int end )
 	while ( skip != final );
 }
 
+/* Calls draw with the pattern tables that are for each half of the screen */
+static void draw_halves( nes_ppu_t* ppu, int begin, int end, void (*draw)( nes_ppu_t*, int, int ) )
+{
+	enum { pages = nes_ppu_chr_addr_size / nes_ppu_chr_page_size };
+	enum { middle = 128 };
+	uint8_t* const pixels = ppu->scanline_pixels;
+	ptrdiff_t saved [pages];
+	int half;
+	memcpy( saved, ppu->chr_pages, sizeof saved );
+	for ( half = 0; half < 2; half++ )
+	{
+		int const first = (half && begin < middle) ? middle : begin;
+		int const last  = (!half && end > middle) ? middle : end;
+		int i;
+		if ( first >= last )
+			continue;
+		for ( i = 0; i < pages; i++ )
+		{
+			int const from = (i & (pages / 2 - 1)) + half * (pages / 2);
+			ppu->chr_pages [i] = saved [from] + (from - i) * nes_ppu_chr_page_size;
+		}
+		ppu->scanline_pixels = pixels + (first - begin) * ppu->scanline_row_bytes;
+		draw( ppu, first, last );
+	}
+	ppu->scanline_pixels = pixels;
+	memcpy( ppu->chr_pages, saved, sizeof saved );
+}
+
 /* Draw scanlines */
 
 #define SPRITE_HIT_POSSIBLE( ppu, scanline ) \
@@ -420,7 +465,12 @@ void nes_ppu_draw_scanlines( nes_ppu_t* ppu, int start, int count,
 				clip_left( ppu, count );
 			
 			if ( SPRITE_HIT_POSSIBLE( ppu, start + count ) )
-				check_sprite_hit( ppu, start, start + count );
+			{
+				if ( ppu->tiles_by_row == nes_ppu_rows_select_chr )
+					draw_halves( ppu, start, start + count, check_sprite_hit );
+				else
+					check_sprite_hit( ppu, start, start + count );
+			}
 		}
 		
 		if ( draw_mode & obj_mask )
@@ -429,7 +479,10 @@ void nes_ppu_draw_scanlines( nes_ppu_t* ppu, int start, int count,
 			if ( clip_mode == obj_mask )
 				save_left( ppu, count );
 			
-			draw_sprites_( ppu, start, start + count );
+			if ( ppu->tiles_by_row == nes_ppu_rows_select_chr )
+				draw_halves( ppu, start, start + count, draw_sprites_ );
+			else
+				draw_sprites_( ppu, start, start + count );
 			
 			if ( clip_mode == obj_mask )
 				restore_left( ppu, count );

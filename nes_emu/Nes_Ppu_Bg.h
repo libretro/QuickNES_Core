@@ -1,6 +1,13 @@
 /* Background tile row drawing, included by Nes_Ppu_Rendering.c once per
-combination of CLIPPED and BG_EXGRAFIX. Draws 'count' tiles from 'nametable'
-starting at 'addr', then 'count2' tiles from 'nametable2'. */
+combination of CLIPPED and BG_EXGRAFIX or BG_ONE_PLANE. Draws 'count' tiles
+from 'nametable' starting at 'addr', then 'count2' tiles from 'nametable2'. */
+
+#ifdef BG_ONE_PLANE
+/* pixels are 3 where the plane has a 1 */
+#define BG_LINE( line ) (((line) >> plane & 0x55555555) * 3)
+#else
+#define BG_LINE( line ) (line)
+#endif
 
 for ( ;; )
 {
@@ -20,12 +27,18 @@ for ( ;; )
 		ptrdiff_t tile_offset;
 #endif
 		ppu_cache_t const* lines;
+#ifdef BG_ONE_PLANE
+		int plane;
+#endif
 		uint8_t* p = pixels;
 		
 #ifndef BG_EXGRAFIX
 		NES_PPU_MAP_CHR_ADDR( ppu, (nametable [addr] + bg_bank) * nes_ppu_bytes_per_tile, tile_offset )
 #endif
 		lines = (ppu_cache_t const*) (ppu->tile_cache + tile_offset);
+#ifdef BG_ONE_PLANE
+		plane = addr & 1;
+#endif
 		addr++;
 		pixels += 8; /* next tile */
 		
@@ -35,7 +48,7 @@ for ( ;; )
 			int n;
 			for ( n = 4; n--; )
 			{
-				uint32_t line = *lines++;
+				uint32_t line = BG_LINE( *lines++ );
 				retro_unaligned32( p     ) = (line >> 4 & mask) + offset;
 				retro_unaligned32( p + 4 ) = (line      & mask) + offset;
 				p += row_bytes;
@@ -51,7 +64,7 @@ for ( ;; )
 			
 			if ( fine_y & 1 )
 			{
-				uint32_t line = *lines++;
+				uint32_t line = BG_LINE( *lines++ );
 				retro_unaligned32( p     ) = (line >> 6 & mask) + offset;
 				retro_unaligned32( p + 4 ) = (line >> 2 & mask) + offset;
 				p += row_bytes;
@@ -59,7 +72,7 @@ for ( ;; )
 			
 			for ( n = height >> 1; n--; )
 			{
-				uint32_t line = *lines++;
+				uint32_t line = BG_LINE( *lines++ );
 				retro_unaligned32( p     ) = (line >> 4 & mask) + offset;
 				retro_unaligned32( p + 4 ) = (line      & mask) + offset;
 				p += row_bytes;
@@ -70,7 +83,7 @@ for ( ;; )
 			
 			if ( height & 1 )
 			{
-				uint32_t line = *lines;
+				uint32_t line = BG_LINE( *lines );
 				retro_unaligned32( p     ) = (line >> 4 & mask) + offset;
 				retro_unaligned32( p + 4 ) = (line      & mask) + offset;
 			}
@@ -86,3 +99,5 @@ for ( ;; )
 	if ( !count )
 		break;
 }
+
+#undef BG_LINE

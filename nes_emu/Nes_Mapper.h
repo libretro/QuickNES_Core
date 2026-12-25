@@ -473,6 +473,43 @@ typedef struct mapper244_state
 
 NES_STATIC_ASSERT( mapper244_state_size_check, sizeof (mapper244_state_t) == 2 );
 
+typedef struct microwire_state
+{
+	uint8_t mode;
+	uint8_t bits;        /* how many of the current part were clocked */
+	uint8_t command [2]; /* low byte, high byte */
+	uint8_t data;
+	uint8_t clock;       /* as last written, 0 or 1 */
+	uint8_t out;         /* 0 or 1 */
+	uint8_t enabled;     /* whether it can be written, 0 or 1 */
+} microwire_state_t;
+
+typedef struct m164_state
+{
+	uint8_t regs [8];
+	uint8_t prg [2];     /* 16K banks */
+	microwire_state_t eeprom;
+} m164_state_t;
+
+NES_STATIC_ASSERT( m164_state_size_check, sizeof (m164_state_t) == 18 );
+
+typedef struct m178_state
+{
+	uint8_t regs [4];
+	uint8_t read_pads;   /* 0 or 1 */
+	uint8_t step;        /* of the ADPCM decoder */
+	uint8_t level [2];   /* low byte, high byte */
+} m178_state_t;
+
+NES_STATIC_ASSERT( m178_state_size_check, sizeof (m178_state_t) == 8 );
+
+typedef struct m178_mapper
+{
+	m178_state_t s;
+	uint8_t pads;        /* kept over a reset */
+	nes_time_t busy_until;
+} m178_mapper_t;
+
 struct nes_mapper
 {
 	/* Operations. Any left NULL take the default behaviour described. */
@@ -547,6 +584,8 @@ struct nes_mapper
 		mmc3_mapper_t mmc3;
 		mmc5_mapper_t mmc5;
 		mapper015_state_t m015;
+		m164_state_t m164;
+		m178_mapper_t m178;
 		namco106_mapper_t namco106;
 		vrc2_mapper_t vrc2;
 		vrc6_mapper_t vrc6;

@@ -92,7 +92,11 @@ typedef struct nes_core
 	int (*unmapped_read)( nes_addr_t );
 } nes_core_t;
 
-#define nes_core_saves_extra_ram( core ) ((core)->extra_ram_size == sizeof (core)->extra_ram)
+/* An EEPROM is there if a board also has the usual 8K */
+enum { nes_core_eeprom_size = 0x200 };
+
+#define nes_core_saves_extra_ram( core ) \
+	((core)->extra_ram_size == sizeof (core)->extra_ram || (core)->extra_ram_size == nes_core_eeprom_size)
 
 void nes_core_init( nes_core_t* );
 nes_err_t nes_core_open( nes_core_t*, nes_cart_t const* );

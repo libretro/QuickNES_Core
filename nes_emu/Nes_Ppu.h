@@ -41,6 +41,10 @@ two rows share each 32-bit word. A cached tile is the same size as a native
 tile, so CHR addresses index the cache directly. */
 typedef uint32_t ppu_cache_t;
 
+/* What tiles_by_row can be */
+enum { nes_ppu_rows_select_chr = 1 }; /* for sprites it's the half of the screen */
+enum { nes_ppu_one_plane = 2 }; /* tiles use one plane, the second in odd columns */
+
 typedef struct nes_ppu
 {
 	ppu_state_t st;
@@ -61,6 +65,10 @@ typedef struct nes_ppu
 	uint8_t const* exgrafix_exram; /* 1 KiB ExRAM, indexed by nametable offset */
 	int32_t exgrafix_chr_base;     /* $5130 upper CHR bits, pre-shifted to bytes */
 	int32_t exgrafix_chr_mask;     /* (chr_size - 1), for wrapping the bank */
+	
+	/* If not 0, the background's pattern table is the one of the nametable row
+	rather than of $2000. See below. */
+	int tiles_by_row;
 	
 	int addr_inc; /* pre-calculated $2007 increment (based on w2000 & 0x04) */
 	

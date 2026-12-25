@@ -1,393 +1,290 @@
+/* Band-limited sound synthesis and buffering */
 
-// Band-limited sound synthesis and buffering
-
-// Blip_Buffer 0.4.0
+/* Blip_Buffer 0.4.0 */
 
 #ifndef BLIP_BUFFER_H
 #define BLIP_BUFFER_H
 
-// Time unit at source clock rate
-typedef long blip_time_t;
+#include "blargg_common.h"
 
-// Output samples are 16-bit signed, with a range of -32768 to 32767
-typedef short blip_sample_t;
-enum { blip_sample_max = 32767 };
+/* Time unit at source clock rate */
+typedef int32_t blip_time_t;
 
-class Blip_Buffer {
-public:
-	// Set output sample rate and buffer length in milliseconds (1/1000 sec, defaults
-	// to 1/4 second), then clear buffer. Returns NULL on success, otherwise if there
-	// isn't enough memory, returns error without affecting current buffer setup.
-	const char *set_sample_rate( long samples_per_sec, int msec_length = 1000 / 4 );
-	
-	// Set number of source time units per second
-	void clock_rate( long );
-	
-	// End current time frame of specified duration and make its samples available
-	// (along with any still-unread samples) for reading with read_samples(). Begins
-	// a new time frame at the end of the current frame.
-	void end_frame( blip_time_t time );
-	
-	// Read at most 'max_samples' out of buffer into 'dest', removing them from from
-	// the buffer. Returns number of samples actually read and removed. If stereo is
-	// true, increments 'dest' one extra time after writing each sample, to allow
-	// easy interleving of two channels into a stereo output buffer.
-	long read_samples( blip_sample_t* dest, long max_samples, int stereo = 0 );
-	
-// Additional optional features
+/* Output samples are 16-bit signed, with a range of -32768 to 32767 */
+typedef int16_t blip_sample_t;
 
-	// Current output sample rate
-	long sample_rate() const;
-	
-	// Length of buffer, in milliseconds
-	int length() const;
-	
-	// Number of source time units per second
-	long clock_rate() const;
-	
-	// Set frequency high-pass filter frequency, where higher values reduce bass more
-	void bass_freq( int frequency );
-	
-	// Number of samples delay from synthesis to samples read out
-	int output_latency() const;
-	
-	// Remove all available samples and clear buffer to silence. If 'entire_buffer' is
-	// false, just clears out any samples waiting rather than the entire buffer.
-	void clear( int entire_buffer = 1 );
-	
-	// Number of samples available for reading with read_samples()
-	long samples_avail() const;
-	
-	// Remove 'count' samples from those waiting to be read
-	void remove_samples( long count );
-	
-// Experimental features
-	
-	// Number of raw samples that can be mixed within frame of specified duration.
-	long count_samples( blip_time_t duration ) const;
-	
-	// Mix 'count' samples from 'buf' into buffer.
-	void mix_samples( blip_sample_t const* buf, long count );
-	
-	// Count number of clocks needed until 'count' samples will be available.
-	// If buffer can't even hold 'count' samples, returns number of clocks until
-	// buffer becomes full.
-	blip_time_t count_clocks( long count ) const;
-	
-	// not documented yet
-	typedef unsigned long blip_resampled_time_t;
-	void remove_silence( long count );
-	blip_resampled_time_t resampled_duration( int t ) const     { return t * factor_; }
-	blip_resampled_time_t resampled_time( blip_time_t t ) const { return t * factor_ + offset_; }
-	blip_resampled_time_t clock_rate_factor( long clock_rate ) const;
-public:
-	Blip_Buffer();
-	~Blip_Buffer();
-	
-	// Deprecated
-	typedef blip_resampled_time_t resampled_time_t;
-	const char *sample_rate( long r ) { return set_sample_rate( r ); }
-	const char *sample_rate( long r, int msec ) { return set_sample_rate( r, msec ); }
-private:
-	// noncopyable
-	Blip_Buffer( const Blip_Buffer& );
-	Blip_Buffer& operator = ( const Blip_Buffer& );
-public:
-	typedef long buf_t_;
-	unsigned long factor_;
-	blip_resampled_time_t offset_;
-	buf_t_* buffer_;
-	long buffer_size_;
-private:
-	long reader_accum;
+/* Time in output samples, with BLIP_BUFFER_ACCURACY fraction bits */
+typedef uint32_t blip_resampled_time_t;
+
+typedef int32_t blip_buf_t;
+
+/* Number of bits in resample ratio fraction. Higher values give a more
+accurate ratio but reduce maximum buffer size. */
+#define BLIP_BUFFER_ACCURACY 16
+
+/* Number bits in phase offset. Fewer than 6 bits (64 phase offsets) results
+in noticeable broadband noise when synthesizing high frequency square waves. */
+#define BLIP_PHASE_BITS 6
+#define BLIP_RES (1 << BLIP_PHASE_BITS)
+
+#define BLIP_WIDEST_IMPULSE 16
+#define BLIP_BUFFER_EXTRA   (BLIP_WIDEST_IMPULSE + 2)
+#define BLIP_SAMPLE_BITS    30
+#define BLIP_OUTPUT_LATENCY (BLIP_WIDEST_IMPULSE / 2)
+#define BLIP_DEFAULT_LENGTH 250
+
+/* Synthesis quality (impulse width) */
+#define BLIP_MED_QUALITY  8
+#define BLIP_GOOD_QUALITY 12
+
+/* Snapshot area size. Between a save and a restore the worst case has the
+previous frame's audio still in flight plus the impulse tail; at 44.1 kHz
+and 60 fps that is ~735 + 18 entries. */
+#define BLIP_EXTRA_BUFFER_SIZE 1024
+
+typedef struct blip_buffer
+{
+	blip_buf_t* buffer;
+	blip_resampled_time_t factor;
+	blip_resampled_time_t offset;
+	int32_t buffer_size;
+	int32_t reader_accum;
+	int32_t sample_rate;
+	int32_t clock_rate;
 	int bass_shift;
-	long sample_rate_;
-	long clock_rate_;
-	int bass_freq_;
-	int length_;
-	friend class Blip_Reader;
-
-private:
-	//extra information necessary to load state to an exact sample.
-	// Size rationale: between Save and Restore the worst case has the
-	// entire previous frame's audio still in flight plus the
-	// impulse-response tail (buffer_extra). At 44.1 kHz/60 fps that's
-	// ~735 + 18 longs. 1024 leaves comfortable headroom and is still
-	// only ~8 KB per Blip_Buffer.
-	enum { extra_buffer_size = 1024 };
-	buf_t_ extra_buffer[extra_buffer_size];
-	int extra_length;
-	long extra_reader_accum;
+	int bass_freq;
+	int length;
+	
+	/* state needed to return to an exact sample after a state load */
 	blip_resampled_time_t extra_offset;
-	// True iff SaveAudioBufferState has been called since construction.
-	// RestoreAudioBufferState is a no-op until then so that a fresh
-	// Blip_Buffer (e.g. after retro_load_game) isn't silently zeroed by
-	// a frontend that calls retro_unserialize without a matching
-	// retro_serialize earlier in the same session.
-	bool extra_valid;
-public:
-	void SaveAudioBufferState();
-	void RestoreAudioBufferState();
-};
+	int32_t extra_reader_accum;
+	int32_t extra_live;  /* entries of extra_buffer holding saved samples */
+	int extra_length;
+	int extra_valid;     /* set once a snapshot has been taken */
+	blip_buf_t extra_buffer [BLIP_EXTRA_BUFFER_SIZE];
+} blip_buffer_t;
 
-#ifdef HAVE_CONFIG_H
-	#include "config.h"
-#endif
+void blip_buffer_init( blip_buffer_t* );
+void blip_buffer_free( blip_buffer_t* );
 
-// Number of bits in resample ratio fraction. Higher values give a more accurate ratio
-// but reduce maximum buffer size.
-#ifndef BLIP_BUFFER_ACCURACY
-	#define BLIP_BUFFER_ACCURACY 16
-#endif
+/* Set output sample rate and buffer length in milliseconds, then clear
+buffer. Returns NULL on success, otherwise if there isn't enough memory,
+returns error without affecting current buffer setup. */
+nes_err_t blip_buffer_set_sample_rate( blip_buffer_t*, int32_t samples_per_sec, int msec_length );
 
-// Number bits in phase offset. Fewer than 6 bits (64 phase offsets) results in
-// noticeable broadband noise when synthesizing high frequency square waves.
-// Affects size of Blip_Synth objects since they store the waveform directly.
-#ifndef BLIP_PHASE_BITS
-	#define BLIP_PHASE_BITS 6
-#endif
+/* Set number of source time units per second */
+void blip_buffer_set_clock_rate( blip_buffer_t*, int32_t );
 
-	// Internal
-	typedef unsigned long blip_resampled_time_t;
-	int const blip_widest_impulse_ = 16;
-	int const blip_res = 1 << BLIP_PHASE_BITS;
-	class blip_eq_t;
-	
-	class Blip_Synth_ {
-		long long volume_unit_q30_; // current volume, Q30 fixed (1.0 == 1<<30)
-		short* const impulses;
-		int const width;
-		long kernel_unit;
-		int impulses_size() const { return blip_res / 2 * width + 1; }
-		void adjust_impulse();
-		// Loads a deterministic baked base kernel for a known (width, treble,
-		// rolloff, sample_rate) combo. Returns true on a hit, false on an
-		// off-menu combo (the caller then uses the canonical fallback kernel).
-		bool load_baked_kernel( blip_eq_t const& );
-	public:
-#ifdef BLIP_KERNEL_TEST
-		// Read-only kernel access for tools/verify_blip_kernels.cpp only.
-		short const* regen_impulses() const { return impulses; }
-		int          regen_size()     const { return impulses_size(); }
-#endif
-		Blip_Buffer* buf;
-		int last_amp;
-		int delta_factor;
-		
-		Blip_Synth_( short* impulses, int width );
-		void treble_eq( blip_eq_t const& );
-		// Set volume as a Q30 fixed-point unit (already divided by range).
-		void volume_unit_fixed( long long unit_q30 );
-	};
+/* Set frequency high-pass filter frequency, where higher values reduce bass more */
+void blip_buffer_bass_freq( blip_buffer_t*, int frequency );
 
-// Quality level. Start with blip_good_quality.
-const int blip_med_quality  = 8;
-const int blip_good_quality = 12;
-const int blip_high_quality = 16;
+/* Remove all available samples and clear buffer to silence. If
+'entire_buffer' is false, just clears out any samples waiting rather than
+the entire buffer. */
+void blip_buffer_clear( blip_buffer_t*, int entire_buffer );
 
-// Fixed-point volume unit: 1.0 == BLIP_Q30_ONE. Chip volumes are passed as
-// exact Q30 integer constants (see blip_synth_volume() call sites), so the
-// whole volume path is integer and deterministic.
-#define BLIP_Q30_ONE (1LL << 30)
+/* Remove 'count' samples from those waiting to be read */
+void blip_buffer_remove_samples( blip_buffer_t*, int32_t count );
 
-// Range specifies the greatest expected change in amplitude. Calculate it
-// by finding the difference between the maximum and minimum expected
-// amplitudes (max - min).
-template<int quality,int range>
-class Blip_Synth {
-public:
-	// Set overall volume of waveform. v is a Q30 fixed-point scalar
-	// (BLIP_Q30_ONE == 1.0); the /range division is exact integer.
-	void volume( long long v_q30 ) { impl.volume_unit_fixed( v_q30 / (range < 0 ? -range : range) ); }
-	
-	// Configure low-pass filter (see notes.txt)
-	void treble_eq( blip_eq_t const& eq )       { impl.treble_eq( eq ); }
-	
-#ifdef BLIP_KERNEL_TEST
-	short const* regen_impulses() const { return impl.regen_impulses(); }
-	int          regen_size()     const { return impl.regen_size(); }
-	int          regen_delta_factor() const { return impl.delta_factor; }
-#endif
-	
-	// Get/set Blip_Buffer used for output
-	Blip_Buffer* output() const                 { return impl.buf; }
-	void output( Blip_Buffer* b )               { impl.buf = b; impl.last_amp = 0; }
-	
-	// Update amplitude of waveform at given time. Using this requires a separate
-	// Blip_Synth for each waveform.
-	void update( blip_time_t time, int amplitude );
+/* Read at most 'max_samples' out of buffer into 'dest', removing them from
+the buffer. Returns number of samples actually read and removed. 'step' is
+the distance between written samples: 1 for mono, 2 to fill one channel of an
+interleaved stereo buffer. A NULL 'dest' discards the samples. */
+int32_t blip_buffer_read_samples( blip_buffer_t*, blip_sample_t* dest, int32_t max_samples, int step );
 
-// Low-level interface
+/* Same, but writes every sample to both channels of an interleaved stereo
+buffer. */
+int32_t blip_buffer_read_samples_dup( blip_buffer_t*, blip_sample_t* dest, int32_t max_samples );
 
-	// Add an amplitude transition of specified delta, optionally into specified buffer
-	// rather than the one set with output(). Delta can be positive or negative.
-	// The actual change in amplitude is delta * (volume / range)
-	void offset( blip_time_t, int delta, Blip_Buffer* ) const;
-	void offset( blip_time_t t, int delta ) const { offset( t, delta, impl.buf ); }
-	
-	// Works directly in terms of fractional output samples. Contact author for more.
-	void offset_resampled( blip_resampled_time_t, int delta, Blip_Buffer* ) const;
-	
-	// Same as offset(), except code is inlined for higher performance
-	void offset_inline( blip_time_t t, int delta, Blip_Buffer* buf ) const {
-		offset_resampled( t * buf->factor_ + buf->offset_, delta, buf );
-	}
-	void offset_inline( blip_time_t t, int delta ) const {
-		offset_resampled( t * impl.buf->factor_ + impl.buf->offset_, delta, impl.buf );
-	}
-	
-public:
-	Blip_Synth() : impl( impulses, quality ) { }
-private:
-	typedef short imp_t;
-	imp_t impulses [blip_res * (quality / 2) + 1];
-	Blip_Synth_ impl;
-};
+/* Number of raw samples that can be mixed within frame of specified duration. */
+int32_t blip_buffer_count_samples( const blip_buffer_t*, blip_time_t duration );
 
-// Low-pass equalization parameters
-class blip_eq_t {
-public:
-	// Logarithmic rolloff to treble dB at half sampling rate. Negative values reduce
-	// treble, small positive values (0 to 5) increase treble. Integer dB: every
-	// QuickNES preset uses whole-dB values, and the kernels are baked, so treble
-	// is a plain int (no float in the default audio path).
-	blip_eq_t( int treble_db = 0 );
-	
-	// See notes.txt
-	blip_eq_t( int treble, long rolloff_freq, long sample_rate, long cutoff_freq = 0 );
-	
-private:
+/* Mix 'count' samples from 'buf' into buffer. */
+void blip_buffer_mix_samples( blip_buffer_t*, blip_sample_t const* buf, int32_t count );
+
+/* Count number of clocks needed until 'count' samples will be available.
+If buffer can't even hold 'count' samples, returns number of clocks until
+buffer becomes full. */
+blip_time_t blip_buffer_count_clocks( const blip_buffer_t*, int32_t count );
+
+void blip_buffer_save_audio_state( blip_buffer_t* );
+void blip_buffer_restore_audio_state( blip_buffer_t* );
+
+/* End current time frame of specified duration and make its samples
+available (along with any still-unread samples) for reading. Begins a new
+time frame at the end of the current frame. */
+#define blip_buffer_end_frame( b, t ) \
+	((void) ((b)->offset += (blip_resampled_time_t) (t) * (b)->factor))
+
+/* Number of samples available for reading */
+#define blip_buffer_samples_avail( b ) \
+	((int32_t) ((b)->offset >> BLIP_BUFFER_ACCURACY))
+
+/* Remove 'count' samples of silence without touching the buffer */
+#define blip_buffer_remove_silence( b, count ) \
+	((void) ((b)->offset -= (blip_resampled_time_t) (count) << BLIP_BUFFER_ACCURACY))
+
+#define blip_buffer_resampled_duration( b, t ) \
+	((blip_resampled_time_t) (t) * (b)->factor)
+
+#define blip_buffer_resampled_time( b, t ) \
+	((blip_resampled_time_t) (t) * (b)->factor + (b)->offset)
+
+/* Low-pass equalization parameters */
+typedef struct blip_eq
+{
+	/* Logarithmic rolloff to treble dB at half sampling rate. Negative values
+	reduce treble, small positive values (0 to 5) increase treble. */
 	int treble;
-	long rolloff_freq;
-	long sample_rate;
-	long cutoff_freq;
-	friend class Blip_Synth_;
-};
+	int32_t rolloff_freq;
+	int32_t sample_rate;
+	int32_t cutoff_freq;
+} blip_eq_t;
 
-int const blip_sample_bits = 30;
+/* Fixed-point volume unit: 1.0 == BLIP_Q30_ONE. Chip volumes are passed as
+exact Q30 integer constants, so the whole volume path is integer and
+deterministic. */
+#define BLIP_Q30_ONE ((int64_t) 1 << 30)
 
-// Optimized inline sample reader for custom sample formats and mixing of Blip_Buffer samples
-class Blip_Reader {
-public:
-	// Begin reading samples from buffer. Returns value to pass to next() (can
-	// be ignored if default bass_freq is acceptable).
-	int begin( Blip_Buffer& );
-	
-	// Current sample
-	long read() const               { return accum >> (blip_sample_bits - 16); }
-	
-	// Current raw sample in full internal resolution
-	long read_raw() const           { return accum; }
-	
-	// Advance to next sample
-	void next( int bass_shift = 9 )         { accum += *buf++ - (accum >> bass_shift); }
-	
-	// End reading samples from buffer. The number of samples read must now be removed
-	// using Blip_Buffer::remove_samples().
-	void end( Blip_Buffer& b )              { b.reader_accum = accum; }
-	
-private:
-	const Blip_Buffer::buf_t_* buf;
-	long accum;
-};
+#define BLIP_IMPULSES_MAX (BLIP_RES * (BLIP_GOOD_QUALITY / 2) + 1)
 
+typedef struct blip_synth
+{
+	blip_buffer_t* buf;
+	/* Impulse kernel in use. Borrowed from the baked kernel table unless the
+	volume is small enough to need an attenuated copy, kept in 'attenuated'. */
+	const int16_t* impulses;
+	int64_t volume_unit_q30; /* current volume, Q30 fixed (1.0 == 1<<30) */
+	int32_t kernel_unit;
+	int last_amp;
+	int delta_factor;
+	int width;               /* BLIP_MED_QUALITY or BLIP_GOOD_QUALITY */
+	int16_t attenuated [BLIP_IMPULSES_MAX];
+} blip_synth_t;
 
-// End of public interface
+void blip_synth_init( blip_synth_t*, int quality );
 
+/* Set overall volume of waveform. v is a Q30 fixed-point scalar and range
+the greatest expected change in amplitude (max - min). */
+void blip_synth_volume( blip_synth_t*, int64_t v_q30, int range );
 
-// Compatibility with older version
-const long blip_unscaled = 65535;
-const int blip_low_quality  = blip_med_quality;
-const int blip_best_quality = blip_high_quality;
+/* Configure low-pass filter */
+void blip_synth_treble_eq( blip_synth_t*, blip_eq_t const* );
 
-#define BLIP_FWD( i ) {                     \
-	long t0 = i0 * delta + buf [fwd + i];   \
-	long t1 = imp [blip_res * (i + 1)] * delta + buf [fwd + 1 + i]; \
-	i0 = imp [blip_res * (i + 2)];          \
-	buf [fwd + i] = t0;                     \
+#define blip_synth_output( s, b ) \
+	((void) ((s)->buf = (b), (s)->last_amp = 0))
+
+/* Add an amplitude transition through the kernel 'impulses' into the samples
+of 'buffer', at a position given in fractional output samples. 'delta' is
+already multiplied by the synth's delta_factor. One variant per impulse
+width.
+
+An oscillator's inner loop copies synth->impulses, synth->delta_factor and
+the buffer's sample pointer to locals and calls these directly: the samples
+written are of the same type as those fields, so going through the synth
+would reload them after every transition. */
+#define BLIP_FWD( i ) {\
+	int32_t t0 = i0 * delta + buf [fwd + i];\
+	int32_t t1 = imp [BLIP_RES * (i + 1)] * delta + buf [fwd + 1 + i];\
+	i0 = imp [BLIP_RES * (i + 2)];\
+	buf [fwd + i] = t0;\
 	buf [fwd + 1 + i] = t1; }
 
-#define BLIP_REV( r ) {                     \
-	long t0 = i0 * delta + buf [rev - r];   \
-	long t1 = imp [blip_res * r] * delta + buf [rev + 1 - r];   \
-	i0 = imp [blip_res * (r - 1)];          \
-	buf [rev - r] = t0;                     \
+#define BLIP_REV( r ) {\
+	int32_t t0 = i0 * delta + buf [rev - r];\
+	int32_t t1 = imp [BLIP_RES * r] * delta + buf [rev + 1 - r];\
+	i0 = imp [BLIP_RES * (r - 1)];\
+	buf [rev - r] = t0;\
 	buf [rev + 1 - r] = t1; }
 
-template<int quality,int range>
-inline void Blip_Synth<quality,range>::offset_resampled( blip_resampled_time_t time,
-		int delta, Blip_Buffer* blip_buf ) const
+#define BLIP_MID( mid ) {\
+	int32_t t0 = i0 * delta + buf [fwd + mid - 1];\
+	int32_t t1 = imp [BLIP_RES * mid] * delta + buf [fwd + mid];\
+	imp = impulses + phase;\
+	i0 = imp [BLIP_RES * mid];\
+	buf [fwd + mid - 1] = t0;\
+	buf [fwd + mid] = t1; }
+
+#define BLIP_END() {\
+	int32_t t0 = i0 * delta + buf [rev];\
+	int32_t t1 = *imp * delta + buf [rev + 1];\
+	buf [rev] = t0;\
+	buf [rev + 1] = t1; }
+
+static INLINE void blip_add_med( const int16_t* impulses, blip_buf_t* buffer,
+		blip_resampled_time_t time, int32_t delta )
 {
-	// Fails if time is beyond end of Blip_Buffer, due to a bug in caller code or the
-	// need for a longer buffer as set by set_sample_rate().
-	delta *= impl.delta_factor;
-	int phase = (int) (time >> (BLIP_BUFFER_ACCURACY - BLIP_PHASE_BITS) & (blip_res - 1));
-	imp_t const* imp = impulses + blip_res - phase;
-	long* buf = blip_buf->buffer_ + (time >> BLIP_BUFFER_ACCURACY);
-	long i0 = *imp;
-	
-	int const fwd = (blip_widest_impulse_ - quality) / 2;
-	int const rev = fwd + quality - 2;
+	enum { fwd = (BLIP_WIDEST_IMPULSE - BLIP_MED_QUALITY) / 2 };
+	enum { rev = fwd + BLIP_MED_QUALITY - 2 };
+	int phase = (int) (time >> (BLIP_BUFFER_ACCURACY - BLIP_PHASE_BITS) & (BLIP_RES - 1));
+	const int16_t* imp = impulses + BLIP_RES - phase;
+	blip_buf_t* buf = buffer + (time >> BLIP_BUFFER_ACCURACY);
+	int32_t i0 = *imp;
 	
 	BLIP_FWD( 0 )
-	if ( quality > 8  ) BLIP_FWD( 2 )
-	if ( quality > 12 ) BLIP_FWD( 4 )
-	{
-		int const mid = quality / 2 - 1;
-		long t0 = i0 * delta + buf [fwd + mid - 1];
-		long t1 = imp [blip_res * mid] * delta + buf [fwd + mid];
-		imp = impulses + phase;
-		i0 = imp [blip_res * mid];
-		buf [fwd + mid - 1] = t0;
-		buf [fwd + mid] = t1;
-	}
-	if ( quality > 12 ) BLIP_REV( 6 )
-	if ( quality > 8  ) BLIP_REV( 4 )
+	BLIP_MID( 3 )
 	BLIP_REV( 2 )
+	BLIP_END()
+}
+
+static INLINE void blip_add_good( const int16_t* impulses, blip_buf_t* buffer,
+		blip_resampled_time_t time, int32_t delta )
+{
+	enum { fwd = (BLIP_WIDEST_IMPULSE - BLIP_GOOD_QUALITY) / 2 };
+	enum { rev = fwd + BLIP_GOOD_QUALITY - 2 };
+	int phase = (int) (time >> (BLIP_BUFFER_ACCURACY - BLIP_PHASE_BITS) & (BLIP_RES - 1));
+	const int16_t* imp = impulses + BLIP_RES - phase;
+	blip_buf_t* buf = buffer + (time >> BLIP_BUFFER_ACCURACY);
+	int32_t i0 = *imp;
 	
-	long t0 = i0 * delta + buf [rev];
-	long t1 = *imp * delta + buf [rev + 1];
-	buf [rev] = t0;
-	buf [rev + 1] = t1;
+	BLIP_FWD( 0 )
+	BLIP_FWD( 2 )
+	BLIP_MID( 5 )
+	BLIP_REV( 4 )
+	BLIP_REV( 2 )
+	BLIP_END()
 }
 
 #undef BLIP_FWD
 #undef BLIP_REV
+#undef BLIP_MID
+#undef BLIP_END
 
-template<int quality,int range>
-void Blip_Synth<quality,range>::offset( blip_time_t t, int delta, Blip_Buffer* buf ) const
-{
-	offset_resampled( t * buf->factor_ + buf->offset_, delta, buf );
-}
+/* Add an amplitude transition of specified delta into specified buffer at a
+position given in fractional output samples. The actual change in amplitude
+is delta * (volume / range). The buffer must be long enough to hold the
+time. The synth must have been initialized with the matching quality. */
+#define blip_synth_offset_resampled_med( s, t, delta, b ) \
+	blip_add_med( (s)->impulses, (b)->buffer, t, (delta) * (s)->delta_factor )
 
-template<int quality,int range>
-void Blip_Synth<quality,range>::update( blip_time_t t, int amp )
-{
-	int delta = amp - impl.last_amp;
-	impl.last_amp = amp;
-	offset_resampled( t * impl.buf->factor_ + impl.buf->offset_, delta, impl.buf );
-}
+#define blip_synth_offset_resampled_good( s, t, delta, b ) \
+	blip_add_good( (s)->impulses, (b)->buffer, t, (delta) * (s)->delta_factor )
 
-inline blip_eq_t::blip_eq_t( int t ) :
-		treble( t ), rolloff_freq( 0 ), sample_rate( 44100 ), cutoff_freq( 0 ) { }
-inline blip_eq_t::blip_eq_t( int t, long rf, long sr, long cf ) :
-		treble( t ), rolloff_freq( rf ), sample_rate( sr ), cutoff_freq( cf ) { }
+/* Same, with the time given in source clocks */
+#define blip_synth_offset_med( s, t, delta, b ) \
+	blip_synth_offset_resampled_med( s, blip_buffer_resampled_time( b, t ), delta, b )
 
-inline int  Blip_Buffer::length() const         { return length_; }
-inline long Blip_Buffer::samples_avail() const  { return (long) (offset_ >> BLIP_BUFFER_ACCURACY); }
-inline long Blip_Buffer::sample_rate() const    { return sample_rate_; }
-inline int  Blip_Buffer::output_latency() const { return blip_widest_impulse_ / 2; }
-inline long Blip_Buffer::clock_rate() const     { return clock_rate_; }
-inline void Blip_Buffer::clock_rate( long cps ) { factor_ = clock_rate_factor( clock_rate_ = cps ); }
+#define blip_synth_offset_good( s, t, delta, b ) \
+	blip_synth_offset_resampled_good( s, blip_buffer_resampled_time( b, t ), delta, b )
 
-inline int Blip_Reader::begin( Blip_Buffer& blip_buf )
-{
-	buf = blip_buf.buffer_;
-	accum = blip_buf.reader_accum;
-	return blip_buf.bass_shift;
-}
+/* Sample reader for mixing several buffers. 'accum' is an int32_t local and
+'in' a const blip_buf_t* local. */
+#define BLIP_READER_BEGIN( accum, in, b ) \
+	((void) ((in) = (b)->buffer, (accum) = (b)->reader_accum))
 
-int const blip_max_length = 0;
-int const blip_default_length = 250;
+#define BLIP_READER_READ( accum ) ((accum) >> (BLIP_SAMPLE_BITS - 16))
+
+/* Done in unsigned arithmetic, so that a sum which runs out of range wraps
+instead of being undefined; samples that large only come from a damaged
+state. */
+#define BLIP_READER_NEXT( accum, in, bass ) \
+	((void) ((accum) = (int32_t) ((uint32_t) (accum) + (uint32_t) *(in)++ - \
+			(uint32_t) ((accum) >> (bass)))))
+
+#define BLIP_READER_END( accum, b ) ((void) ((b)->reader_accum = (accum)))
+
+/* Clamp a mixed sample held in an int to 16 bits */
+#define BLIP_CLAMP( s ) \
+	{ if ( (int16_t) (s) != (s) ) (s) = 0x7FFF - ((s) >> 24); }
 
 #endif

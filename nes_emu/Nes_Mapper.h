@@ -1,224 +1,378 @@
+/* NES mapper interface */
 
-// NES mapper interface
+/* Nes_Emu 0.7.0 */
 
-// Nes_Emu 0.7.0
+#ifndef NES_MAPPER_H
+#define NES_MAPPER_H
 
-#ifndef NES_MAPPER
-#define NES_MAPPER
-
+#include "blargg_common.h"
+#include "Blip_Buffer.h"
 #include "Nes_Cart.h"
-#include "Nes_Cpu.h"
 #include "nes_data.h"
-#include "Nes_Core.h"
-#include <assert.h>
-class Blip_Buffer;
-class blip_eq_t;
-class Nes_Core;
+#include "Nes_Vrc6_Apu.h"
+#include "Nes_Fme7_Apu.h"
+#include "Nes_Namco_Apu.h"
+#include "Nes_Vrc7.h"
 
-class Nes_Mapper {
-public:
-	// Register function that creates mapper for given code.
-	typedef Nes_Mapper* (*creator_func_t)();
-	static void register_mapper( int code, creator_func_t );
-	
-	// Register optional mappers included with Nes_Emu
-	void register_optional_mappers();
-	
-	// Create mapper appropriate for cartridge. Returns NULL if it uses unsupported mapper.
-	static Nes_Mapper* create( Nes_Cart const*, Nes_Core* );
-	
-	virtual ~Nes_Mapper();
-	
-	// Reset mapper to power-up state.
-	virtual void reset();
-	
-	// Save snapshot of mapper state. Default saves registered state.
-	virtual void save_state( mapper_state_t& );
-	
-	// Resets mapper, loads state, then applies it
-	virtual void load_state( mapper_state_t const& );
+struct nes_core;
 
-// I/O
+typedef struct nes_mapper nes_mapper_t;
 
-	// Read from memory
-	virtual int read( nes_time_t, nes_addr_t );
-	
-	// Write to memory
-	virtual void write( nes_time_t, nes_addr_t, int data ) = 0;
-	
-	// Write to memory below 0x8000 (returns false if mapper didn't handle write)
-	virtual bool write_intercepted( nes_time_t, nes_addr_t, int data );
-	
-// Timing
-	
-	// Time returned when current mapper state won't ever cause an IRQ
-	enum { no_irq = LONG_MAX / 2 };
-	
-	// Time next IRQ will occur at
-	virtual nes_time_t next_irq( nes_time_t present );
-	
-	// Run mapper until given time
-	virtual void run_until( nes_time_t );
-	
-	// End video frame of given length
-	virtual void end_frame( nes_time_t length );
-	
-// Sound
-	
-	// Number of sound channels
-	virtual int channel_count() const;
-	
-	// Set sound buffer for channel to output to, or NULL to silence channel.
-	virtual void set_channel_buf( int index, Blip_Buffer* );
-	
-	// Set treble equalization
-	virtual void set_treble( blip_eq_t const& );
-	
-// Misc
-	
-	// Called when bit 12 of PPU's VRAM address changes from 0 to 1 due to
-	// $2006 and $2007 accesses (but not due to PPU scanline rendering).
-	virtual void a12_clocked();
-	
-protected:
-	// Services provided for derived mapper classes
-	Nes_Mapper();
-	
-	// Register state data to automatically save and load. Be sure the binary
-	// layout is suitable for use in a file, including any byte-order issues.
-	// Automatically cleared to zero by default reset().
-	void register_state( void*, unsigned );
-	
-	// Enable 8K of RAM at 0x6000-0x7FFF, optionally read-only.
-	void enable_sram( bool enabled = true, bool read_only = false );
-	
-	// Cause CPU writes within given address range to call mapper's write() function.
-	// Might map a larger address range, which the mapper can ignore and pass to
-	// Nes_Mapper::write(). The range 0x8000-0xffff is always intercepted by the mapper.
-	void intercept_writes( nes_addr_t addr, unsigned size );
-	
-	// Cause CPU reads within given address range to call mapper's read() function.
-	// Might map a larger address range, which the mapper can ignore and pass to
-	// Nes_Mapper::read(). CPU opcode/operand reads and low-memory reads always
-	// go directly to memory and cannot be intercepted.
-	void intercept_reads( nes_addr_t addr, unsigned size );
-	
-	// Bank sizes for mapping
-	enum bank_size_t { // 1 << bank_Xk = X * 1024
-		bank_1k  = 10,
-		bank_2k  = 11,
-		bank_4k  = 12,
-		bank_8k  = 13,
-		bank_16k = 14,
-		bank_32k = 15
-	};
-	
-	// Index of last PRG/CHR bank. Last_bank selects last bank, last_bank - 1
-	// selects next-to-last bank, etc.
-	enum { last_bank = -1 };
-	
-	// Map 'size' bytes from 'PRG + bank * size' to CPU address space starting at 'addr'
-	void set_prg_bank( nes_addr_t addr, bank_size_t size, int bank );
-	
-	// Map 'size' bytes from 'CHR + bank * size' to PPU address space starting at 'addr'
-	void set_chr_bank( nes_addr_t addr, bank_size_t size, int bank );
-	void set_chr_bank_ex( nes_addr_t addr, bank_size_t size, int bank );
+/* Time returned when current mapper state won't ever cause an IRQ */
+#define NES_MAPPER_NO_IRQ ((nes_time_t) 0x3FFFFFFF)
 
-	// Enable/disable MMC5 ExGrafix background rendering (flushes pending
-	// rendering first, so mid-frame mode changes are honoured).
-	void set_exgrafix( uint8_t const* exram, int chr_high );
+/* Mapper-specific state. A mapper lives inside the emulator, so loading a
+cartridge allocates nothing. */
+
+typedef struct mmc3_mapper
+{
+	mmc3_state_t s;
+	nes_time_t next_time;
+	int counter_just_clocked; /* used only for debugging */
+} mmc3_mapper_t;
+
+/* Registered (savestated) MMC5 state. All bytes, so no padding. ExRAM is
+deliberately NOT part of this struct: at 1 KiB it would blow the state
+budget. */
+typedef struct mmc5_state
+{
+	uint8_t prg_mode;         /* $5100 & 3 */
+	uint8_t chr_mode;         /* $5101 & 3 */
+	uint8_t ram_protect1;     /* $5102 & 3 */
+	uint8_t ram_protect2;     /* $5103 & 3 */
+	uint8_t exram_mode;       /* $5104 & 3 */
+	uint8_t nametable_mode;   /* $5105 */
+	uint8_t fill_tile;        /* $5106 */
+	uint8_t fill_attr;        /* $5107 & 3 */
+	uint8_t prg_banks [5];    /* $5113-$5117 */
+	uint8_t chr_banks [12];   /* $5120-$512B */
+	uint8_t chr_upper;        /* $5130 & 3 */
+	uint8_t mul_a;            /* $5205 */
+	uint8_t mul_b;            /* $5206 */
+	uint8_t irq_enabled;      /* $5204 */
+	uint8_t irq_scanline;     /* $5203 */
+} mmc5_state_t;
+
+NES_STATIC_ASSERT( mmc5_state_size_check, sizeof (mmc5_state_t) == 30 );
+
+typedef struct mmc5_mapper
+{
+	mmc5_state_t s;
+	nes_time_t irq_time;
+	uint8_t exram [0x400]; /* 1 KiB extended RAM (not savestated; see above) */
+} mmc5_mapper_t;
+
+typedef struct mapper015_state
+{
+	uint8_t prg_bank [4];
+	uint8_t mirroring;
+} mapper015_state_t;
+
+NES_STATIC_ASSERT( mapper015_state_size_check, sizeof (mapper015_state_t) == 5 );
+
+typedef struct namco106_state
+{
+	uint8_t regs [16];
+	uint16_t irq_ctr;
+	uint8_t irq_pending;
+	uint8_t unused1 [1];
+	namco_state_t sound_state;
+} namco106_state_t;
+
+NES_STATIC_ASSERT( namco106_state_size_check, sizeof (namco106_state_t) == 20 + sizeof (namco_state_t) );
+
+typedef struct namco106_mapper
+{
+	namco106_state_t s;
+	nes_time_t last_time;
+	nes_namco_apu_t sound;
+} namco106_mapper_t;
+
+typedef struct vrc2_state
+{
+	uint8_t prg_banks [2];
+	uint8_t chr_banks [8];
+	uint8_t mirroring;
+	uint8_t prg_swap;
+	uint8_t irq_latch;
+	uint8_t irq_control;
 	
-	// Set PPU mirroring. All mappings implemented using mirror_manual().
-	void mirror_manual( int page0, int page1, int page2, int page3 );
-	void mirror_single( int page );
-	void mirror_horiz( int page = 0 );
-	void mirror_vert( int page = 0 );
-	void mirror_full();
+	/* internal state */
+	uint16_t next_time;
+	uint8_t irq_pending;
+} vrc2_state_t;
+
+NES_STATIC_ASSERT( vrc2_state_size_check, sizeof (vrc2_state_t) == 18 );
+
+typedef struct vrc2_mapper
+{
+	vrc2_state_t s;
+	unsigned is22, reg1mask, reg2mask;
+} vrc2_mapper_t;
+
+typedef struct vrc6_state
+{
+	/* written registers */
+	uint8_t prg_16k_bank;
+	/* could move sound regs int and out of vrc6_apu_state_t for state saving,
+	allowing them to be stored here */
+	uint8_t old_sound_regs [3] [3]; /* to do: eliminate this duplicate */
+	uint8_t mirroring;
+	uint8_t prg_8k_bank;
+	uint8_t chr_banks [8];
+	uint8_t irq_reload;
+	uint8_t irq_mode;
 	
-	// True if PPU rendering is enabled. Some mappers watch PPU memory accesses to determine
-	// when scanlines occur, and can only do this when rendering is enabled.
-	bool ppu_enabled() const;
+	/* internal state */
+	uint16_t next_time;
+	uint8_t irq_pending;
+	uint8_t unused;
 	
-	// Cartridge being emulated
-	Nes_Cart const& cart() const { return *cart_; }
+	vrc6_apu_state_t sound_state;
+} vrc6_state_t;
+
+NES_STATIC_ASSERT( vrc6_state_size_check, sizeof (vrc6_state_t) == 26 + sizeof (vrc6_apu_state_t) );
+
+typedef struct vrc6_mapper
+{
+	vrc6_state_t s;
+	int swap_mask;
+	nes_vrc6_apu_t sound;
+} vrc6_mapper_t;
+
+typedef struct mapper32_state
+{
+	uint8_t chr_bank [8];
+	uint8_t prg_bank [2];
+	uint8_t prg_mode;
+	uint8_t mirr;
+} mapper32_state_t;
+
+NES_STATIC_ASSERT( mapper32_state_size_check, sizeof (mapper32_state_t) == 12 );
+
+typedef struct tc0190_state
+{
+	uint8_t preg [2];
+	uint8_t creg [6];
+	uint8_t mirr;
+} tc0190_state_t;
+
+NES_STATIC_ASSERT( tc0190_state_size_check, sizeof (tc0190_state_t) == 9 );
+
+typedef struct fme7_state
+{
+	/* first 16 bytes in register order */
+	uint8_t regs [13];
+	uint8_t irq_mode;
+	uint16_t irq_count;
 	
-	// Must be called when next_irq()'s return value is earlier than previous,
-	// current CPU run can be stopped earlier. Best to call whenever time may
-	// have changed (no performance impact if called even when time didn't change).
-	void irq_changed();
+	uint8_t command;
+	uint8_t irq_pending;
+	fme7_apu_state_t sound_state; /* only used when saving/restoring state */
+} fme7_state_t;
+
+NES_STATIC_ASSERT( fme7_state_size_check, sizeof (fme7_state_t) == 18 + sizeof (fme7_apu_state_t) );
+
+typedef struct fme7_mapper
+{
+	fme7_state_t s;
+	nes_time_t last_time;
+	nes_fme7_apu_t sound;
+} fme7_mapper_t;
+
+typedef struct vrc3_state
+{
+	uint8_t  irq_enable; /* 0 or 1 */
+	uint8_t  irq_awk;    /* 0 or 1 */
+	uint16_t irq_latch;
+	uint16_t irq_counter;
+	uint8_t  irq_pending;
+	uint16_t next_time;
+} vrc3_state_t;
+
+NES_STATIC_ASSERT( vrc3_state_size_check, sizeof (vrc3_state_t) == 10 );
+
+typedef struct vrc1_state
+{
+	uint8_t prg_banks [3];
+	uint8_t chr_banks [2];
+	uint8_t chr_banks_hi [2];
+	uint8_t mirroring;
+} vrc1_state_t;
+
+NES_STATIC_ASSERT( vrc1_state_size_check, sizeof (vrc1_state_t) == 8 );
+
+typedef struct vrc7_state
+{
+	/* written registers */
+	uint8_t mirroring;
+	uint8_t prg_banks [3];
+	uint8_t chr_banks [8];
+	uint8_t irq_reload;
+	uint8_t irq_mode;
 	
-	// Handle data written to mapper that doesn't handle bus conflict arising due to
-	// PRG also reading data. Returns data that mapper should act as if were
-	// written. Currently always returns 'data' and just checks that data written is
-	// the same as byte in PRG at same address and writes debug message if it doesn't.
-	int handle_bus_conflict( nes_addr_t addr, int data );
+	/* internal state */
+	uint16_t next_time;
+	uint8_t irq_pending;
+	uint8_t unused;
 	
-	// Reference to emulator that uses this mapper.
-	Nes_Core& emu() const { return *emu_; }
+	vrc7_snapshot_t sound_state;
+} vrc7_state_t;
+
+NES_STATIC_ASSERT( vrc7_state_size_check, sizeof (vrc7_state_t) == 20 + sizeof (vrc7_snapshot_t) );
+
+typedef struct vrc7_mapper
+{
+	vrc7_state_t s;
+	nes_vrc7_t sound;
+} vrc7_mapper_t;
+
+typedef struct namco_34x3_state
+{
+	uint8_t bank [8];
+	uint8_t mirr;
+	uint8_t mode;
+} namco_34x3_state_t;
+
+NES_STATIC_ASSERT( namco_34x3_state_size_check, sizeof (namco_34x3_state_t) == 10 );
+
+typedef struct m156_state
+{
+	uint8_t prg_bank;
+	uint8_t chr_banks [8];
+} m156_state_t;
+
+NES_STATIC_ASSERT( m156_state_size_check, sizeof (m156_state_t) == 9 );
+
+typedef struct taito_x1005_state
+{
+	uint8_t preg [3];
+	uint8_t creg [6];
+	uint8_t nametable [2];
+} taito_x1005_state_t;
+
+NES_STATIC_ASSERT( taito_x1005_state_size_check, sizeof (taito_x1005_state_t) == 11 );
+
+typedef struct mapper244_state
+{
+	uint8_t preg;
+	uint8_t creg;
+} mapper244_state_t;
+
+NES_STATIC_ASSERT( mapper244_state_size_check, sizeof (mapper244_state_t) == 2 );
+
+struct nes_mapper
+{
+	/* Operations. Any left NULL take the default behaviour described. */
 	
-protected:
-	// Services derived classes provide
+	/* Called by reset before apply_mapping is called. */
+	void (*reset_state)( nes_mapper_t* );
 	
-	// Read state from snapshot. Default reads data into registered state, then calls
-	// apply_mapping().
-	virtual void read_state( mapper_state_t const& );
+	/* Apply current mapping state to hardware. Called after reading mapper
+	state from a snapshot. */
+	void (*apply_mapping)( nes_mapper_t* );
 	
-	// Apply current mapping state to hardware. Called after reading mapper state
-	// from a snapshot.
-	virtual void apply_mapping() = 0;
+	/* Write to memory at 0x8000 and above. Default ignores the write. */
+	void (*write)( nes_mapper_t*, nes_time_t, nes_addr_t, int data );
 	
-	// Called by default reset() before apply_mapping() is called.
-	virtual void reset_state() { }
+	/* Read from intercepted memory; a negative result passes the read on.
+	Default passes every read on. */
+	int (*read)( nes_mapper_t*, nes_time_t, nes_addr_t );
 	
-	// End of general interface
-private:
-	Nes_Core* emu_;
+	/* Write to intercepted memory below 0x8000 (returns false if mapper
+	didn't handle write). Default handles none. */
+	int (*write_intercepted)( nes_mapper_t*, nes_time_t, nes_addr_t, int data );
+	
+	/* Time next IRQ will occur at. Default is NES_MAPPER_NO_IRQ. */
+	nes_time_t (*next_irq)( nes_mapper_t*, nes_time_t present );
+	
+	/* Run mapper until given time */
+	void (*run_until)( nes_mapper_t*, nes_time_t );
+	
+	/* End video frame of given length */
+	void (*end_frame)( nes_mapper_t*, nes_time_t length );
+	
+	/* Called when bit 12 of PPU's VRAM address changes from 0 to 1 due to
+	$2006 and $2007 accesses (but not due to PPU scanline rendering). */
+	void (*a12_clocked)( nes_mapper_t* );
+	
+	/* Set sound buffer for channel to output to, or NULL to silence channel. */
+	void (*set_channel_buf)( nes_mapper_t*, int index, blip_buffer_t* );
+	
+	/* Set treble equalization */
+	void (*set_treble)( nes_mapper_t*, blip_eq_t const* );
+	
+	/* Write the state_size bytes of the snapshot to out. Default writes the
+	registered state. */
+	void (*save_state)( nes_mapper_t*, uint8_t* out );
+	
+	/* Read state from snapshot. Default reads data into registered state,
+	then calls apply_mapping. */
+	void (*read_state)( nes_mapper_t*, const void* data, unsigned size );
+	
+	/* Called last when a snapshot is loaded. */
+	void (*state_loaded)( nes_mapper_t* );
+	
+	struct nes_core* emu;
+	nes_cart_t const* cart;
+	
+	/* State data automatically saved and loaded, cleared to zero by reset.
+	The binary layout must be suitable for use in a file. */
 	void* state;
 	unsigned state_size;
-	Nes_Cart const* cart_;
 	
-	void default_reset_state();
+	int channel_count; /* number of sound channels */
+	
+	union
+	{
+		uint64_t align;
+		uint8_t bank;
+		uint8_t regs [8];
+		int32_t reg32;
+		struct { uint8_t game_sel, last_game; } m060;
+		mmc1_state_t mmc1;
+		mmc3_mapper_t mmc3;
+		mmc5_mapper_t mmc5;
+		mapper015_state_t m015;
+		namco106_mapper_t namco106;
+		vrc2_mapper_t vrc2;
+		vrc6_mapper_t vrc6;
+		mapper32_state_t m032;
+		tc0190_state_t tc0190;
+		fme7_mapper_t fme7;
+		vrc3_state_t vrc3;
+		vrc1_state_t vrc1;
+		vrc7_mapper_t vrc7;
+		namco_34x3_state_t namco_34x3;
+		m156_state_t m156;
+		taito_x1005_state_t x1005;
+		mapper244_state_t m244;
+	} u;
 };
 
+/* Set up mapper appropriate for cartridge. Returns false if it uses
+unsupported mapper. */
+int nes_mapper_create( nes_mapper_t*, nes_cart_t const*, struct nes_core* );
 
-#ifdef NDEBUG
-inline int Nes_Mapper::handle_bus_conflict( nes_addr_t addr, int data ) { return data; }
-#endif
+/* Reset mapper to power-up state. */
+void nes_mapper_reset( nes_mapper_t* );
 
-inline void Nes_Mapper::mirror_horiz(  int p ) { mirror_manual( p, p, p ^ 1, p ^ 1 ); }
-inline void Nes_Mapper::mirror_vert(   int p ) { mirror_manual( p, p ^ 1, p, p ^ 1 ); }
-inline void Nes_Mapper::mirror_single( int p ) { mirror_manual( p, p, p, p ); }
-inline void Nes_Mapper::mirror_full()          { mirror_manual( 0, 1, 2, 3 ); }
+/* Resets mapper, loads state, then applies it */
+void nes_mapper_load_state( nes_mapper_t*, const void* data, unsigned size );
 
-inline void Nes_Mapper::register_state( void* p, unsigned s )
+/* Bank sizes for mapping: 1 << bank_Xk = X * 1024 */
+enum
 {
-	// max_mapper_state_size (currently 512) bounds the per-cart mapper-state
-	// payload written into mapper_state_t. If a new mapper ever registers a
-	// larger struct, save_state silently truncates it; catch that at the
-	// earliest possible point. assert is compiled out under -DNDEBUG, so
-	// shipping builds pay nothing.
-	assert( s <= max_mapper_state_size );
-	state = p;
-	state_size = s;
-}
+	bank_1k  = 10,
+	bank_2k  = 11,
+	bank_4k  = 12,
+	bank_8k  = 13,
+	bank_16k = 14,
+	bank_32k = 15
+};
 
-inline bool Nes_Mapper::write_intercepted( nes_time_t, nes_addr_t, int ) { return false; }
-
-inline int Nes_Mapper::read( nes_time_t, nes_addr_t ) { return -1; } // signal to caller
-
-inline void Nes_Mapper::intercept_reads( nes_addr_t addr, unsigned size )
-{
-	emu().add_mapper_intercept( addr, size, true, false );
-}
-
-inline void Nes_Mapper::intercept_writes( nes_addr_t addr, unsigned size )
-{
-	emu().add_mapper_intercept( addr, size, false, true );
-}
-
-inline void Nes_Mapper::enable_sram( bool enabled, bool read_only )
-{
-	emu_->enable_sram( enabled, read_only );
-}
+/* Index of last PRG/CHR bank. Last_bank selects last bank, last_bank - 1
+selects next-to-last bank, etc. */
+enum { last_bank = -1 };
 
 #endif

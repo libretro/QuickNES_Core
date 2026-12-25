@@ -1,7 +1,6 @@
+/* Multi-channel sound buffer interface, and basic mono and stereo buffers */
 
-// Multi-channel sound buffer interface, and basic mono and stereo buffers
-
-// Blip_Buffer 0.4.0
+/* Blip_Buffer 0.4.0 */
 
 #ifndef MULTI_BUFFER_H
 #define MULTI_BUFFER_H
@@ -9,182 +8,101 @@
 #include "blargg_common.h"
 #include "Blip_Buffer.h"
 
-// Interface to one or more Blip_Buffers mapped to one or more channels
-// consisting of left, center, and right buffers.
-class Multi_Buffer {
-public:
-	Multi_Buffer( int samples_per_frame );
-	virtual ~Multi_Buffer() { }
-	
-	// Set the number of channels available
-	virtual const char* set_channel_count( int );
-	
-	// Get indexed channel, from 0 to channel count - 1
-	struct channel_t {
-		Blip_Buffer* center;
-		Blip_Buffer* left;
-		Blip_Buffer* right;
-	};
-	virtual channel_t channel( int index ) = 0;
-	
-	// See Blip_Buffer.h
-	virtual const char* set_sample_rate( long rate, int msec = blip_default_length ) = 0;
-	virtual void clock_rate( long ) = 0;
-	virtual void bass_freq( int ) = 0;
-	virtual void clear() = 0;
-	long sample_rate() const;
-	
-	// Length of buffer, in milliseconds
-	int length() const;
-	
-	// See Blip_Buffer.h. For optimal operation, pass false for 'added_stereo'
-	// if nothing was added to the left and right buffers of any channel for
-	// this time frame.
-	virtual void end_frame( blip_time_t, bool added_stereo = true ) = 0;
-	
-	// Number of samples per output frame (1 = mono, 2 = stereo)
-	int samples_per_frame() const;
-	
-	// Count of changes to channel configuration. Incremented whenever
-	// a change is made to any of the Blip_Buffers for any channel.
-	unsigned channels_changed_count() { return channels_changed_count_; }
-	
-	// See Blip_Buffer.h
-	virtual long read_samples( blip_sample_t*, long ) = 0;
-	virtual long samples_avail() const = 0;
-	
-protected:
-	void channels_changed() { channels_changed_count_++; }
-private:
-	// noncopyable
-	Multi_Buffer( const Multi_Buffer& );
-	Multi_Buffer& operator = ( const Multi_Buffer& );
-	
-	unsigned channels_changed_count_;
-	long sample_rate_;
-	int length_;
-	int const samples_per_frame_;
-	unsigned channels_changed_count_save_;
-protected:
-	void SaveAudioBufferStatePrivate();
-	void RestoreAudioBufferStatePrivate();
-public:
-	virtual void SaveAudioBufferState() = 0;
-	virtual void RestoreAudioBufferState() = 0;
-};
+struct nes_apu;
 
-// Uses a single buffer and outputs mono samples.
-class Mono_Buffer : public Multi_Buffer {
-	Blip_Buffer buf;
-public:
-	Mono_Buffer();
-	~Mono_Buffer();
-	
-	// Buffer used for all channels
-	Blip_Buffer* center() { return &buf; }
-	
-	// See Multi_Buffer
-	const char* set_sample_rate( long rate, int msec = blip_default_length );
-	void clock_rate( long );
-	void bass_freq( int );
-	void clear();
-	channel_t channel( int );
-	void end_frame( blip_time_t, bool unused = true );
-	long samples_avail() const;
-	long read_samples( blip_sample_t*, long );
+typedef struct multi_buffer multi_buffer_t;
 
-	virtual void SaveAudioBufferState();
-	virtual void RestoreAudioBufferState();
-};
-
-// Uses three buffers (one for center) and outputs stereo sample pairs.
-class Stereo_Buffer : public Multi_Buffer {
-public:
-	Stereo_Buffer();
-	~Stereo_Buffer();
-	
-	// Buffers used for all channels
-	Blip_Buffer* center()       { return &bufs [0]; }
-	Blip_Buffer* left()         { return &bufs [1]; }
-	Blip_Buffer* right()        { return &bufs [2]; }
-	
-	// See Multi_Buffer
-	const char* set_sample_rate( long, int msec = blip_default_length );
-	void clock_rate( long );
-	void bass_freq( int );
-	void clear();
-	channel_t channel( int index );
-	void end_frame( blip_time_t, bool added_stereo = true );
-	
-	long samples_avail() const;
-	long read_samples( blip_sample_t*, long );
-	
-private:
-	enum { buf_count = 3 };
-	Blip_Buffer bufs [buf_count];
-	channel_t chan;
-	bool stereo_added;
-	bool was_stereo;
-	
-	void mix_stereo( blip_sample_t*, long );
-	void mix_mono( blip_sample_t*, long );
-
-	virtual void SaveAudioBufferState();
-	virtual void RestoreAudioBufferState();
-};
-
-// Silent_Buffer generates no samples, useful where no sound is wanted
-class Silent_Buffer : public Multi_Buffer {
-	channel_t chan;
-public:
-	Silent_Buffer();
-	
-	const char* set_sample_rate( long rate, int msec = blip_default_length );
-	void clock_rate( long ) { }
-	void bass_freq( int ) { }
-	void clear() { }
-	channel_t channel( int ) { return chan; }
-	void end_frame( blip_time_t, bool unused = true ) { }
-	long samples_avail() const { return 0; }
-	long read_samples( blip_sample_t*, long ) { return 0; }
-
-	virtual void SaveAudioBufferState();
-	virtual void RestoreAudioBufferState();
-};
-
-
-// End of public interface
-
-inline const char* Multi_Buffer::set_sample_rate( long rate, int msec )
+typedef struct multi_channel
 {
-	sample_rate_ = rate;
-	length_ = msec;
-	return 0;
-}
+	blip_buffer_t* center;
+	blip_buffer_t* left;
+	blip_buffer_t* right;
+} multi_channel_t;
 
-inline const char* Silent_Buffer::set_sample_rate( long rate, int msec )
+/* Operations every buffer type provides */
+typedef struct multi_buffer_vt
 {
-	return Multi_Buffer::set_sample_rate( rate, msec );
-}
+	/* See Blip_Buffer.h */
+	nes_err_t (*set_sample_rate)( multi_buffer_t*, int32_t rate, int msec );
+	void (*clock_rate)( multi_buffer_t*, int32_t );
+	void (*bass_freq)( multi_buffer_t*, int );
+	void (*clear)( multi_buffer_t* );
+	
+	/* Get indexed channel, from 0 to channel count - 1 */
+	void (*channel)( multi_buffer_t*, int index, multi_channel_t* out );
+	
+	/* See Blip_Buffer.h. For optimal operation, pass false for
+	'added_stereo' if nothing was added to the left and right buffers of any
+	channel for this time frame. */
+	void (*end_frame)( multi_buffer_t*, blip_time_t, int added_stereo );
+	
+	/* Read at most 'max_samples' samples in the buffer's native layout
+	(samples_per_frame values per output frame) and return the number of
+	samples read. A NULL 'out' discards them. */
+	int32_t (*read_samples)( multi_buffer_t*, blip_sample_t* out, int32_t max_samples );
+	
+	/* Read at most 'max_frames' interleaved stereo frames straight into
+	'out' and return the number of frames read. A mono buffer writes each
+	sample to both channels. */
+	int32_t (*read_frames)( multi_buffer_t*, blip_sample_t* out, int32_t max_frames );
+	
+	int32_t (*samples_avail)( const multi_buffer_t* );
+	
+	void (*save_audio_state)( multi_buffer_t* );
+	void (*restore_audio_state)( multi_buffer_t* );
+	
+	/* Attach the APU whose output the buffer shapes; NULL for buffers that
+	don't need it */
+	void (*set_apu)( multi_buffer_t*, struct nes_apu* );
+	
+	/* Release memory owned by the buffer */
+	void (*destroy)( multi_buffer_t* );
+} multi_buffer_vt_t;
 
-inline int Multi_Buffer::samples_per_frame() const { return samples_per_frame_; }
+/* Interface to one or more Blip_Buffers mapped to one or more channels
+consisting of left, center, and right buffers. Embedded as the first member
+of every buffer type. */
+struct multi_buffer
+{
+	const multi_buffer_vt_t* vt;
+	
+	/* Count of changes to channel configuration. Incremented whenever a
+	change is made to any of the Blip_Buffers for any channel. */
+	unsigned channels_changed_count;
+	unsigned channels_changed_count_save;
+	int32_t sample_rate;
+	int length;            /* length of buffer, in milliseconds */
+	int samples_per_frame; /* 1 = mono, 2 = stereo */
+};
 
-inline long Stereo_Buffer::samples_avail() const { return bufs [0].samples_avail() * 2; }
+void multi_buffer_init( multi_buffer_t*, const multi_buffer_vt_t*, int samples_per_frame );
 
-inline Stereo_Buffer::channel_t Stereo_Buffer::channel( int ) { return chan; }
+/* Uses a single buffer and outputs mono samples. */
+typedef struct mono_buffer
+{
+	multi_buffer_t base;
+	blip_buffer_t buf;
+} mono_buffer_t;
 
-inline long Multi_Buffer::sample_rate() const { return sample_rate_; }
+void mono_buffer_init( mono_buffer_t* );
 
-inline int Multi_Buffer::length() const { return length_; }
+/* Uses three buffers (one for center) and outputs stereo sample pairs. */
+typedef struct stereo_buffer
+{
+	multi_buffer_t base;
+	blip_buffer_t bufs [3]; /* center, left, right */
+	int stereo_added;
+	int was_stereo;
+} stereo_buffer_t;
 
-inline void Mono_Buffer::clock_rate( long rate ) { buf.clock_rate( rate ); }
+void stereo_buffer_init( stereo_buffer_t* );
 
-inline void Mono_Buffer::clear() { buf.clear(); }
+/* Generates no samples, useful where no sound is wanted */
+typedef struct silent_buffer
+{
+	multi_buffer_t base;
+} silent_buffer_t;
 
-inline void Mono_Buffer::bass_freq( int freq ) { buf.bass_freq( freq ); }
-
-inline long Mono_Buffer::read_samples( blip_sample_t* p, long s ) { return buf.read_samples( p, s ); }
-
-inline long Mono_Buffer::samples_avail() const { return buf.samples_avail(); }
+void silent_buffer_init( silent_buffer_t* );
 
 #endif

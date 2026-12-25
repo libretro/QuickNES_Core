@@ -1,140 +1,270 @@
+/* NES PPU emulator */
 
-// NES PPU emulator
-
-// Nes_Emu 0.7.0
+/* Nes_Emu 0.7.0 */
 
 #ifndef NES_PPU_H
 #define NES_PPU_H
 
-#include "Nes_Ppu_Rendering.h"
-class Nes_Mapper;
-class Nes_Core;
+#include "blargg_common.h"
+#include "nes_data.h"
 
-typedef long nes_time_t;
-typedef long ppu_time_t; // ppu_time_t = nes_time_t * ppu_overclock
+struct nes_core;
 
-ppu_time_t const ppu_overclock = 3; // PPU clocks for each CPU clock
+typedef int32_t ppu_time_t; /* ppu_time_t = nes_time_t * ppu_overclock */
 
-class Nes_Ppu : public Nes_Ppu_Rendering {
-	typedef Nes_Ppu_Rendering base;
-public:
-	Nes_Ppu( Nes_Core* );
+enum { ppu_overclock = 3 }; /* PPU clocks for each CPU clock */
+
+enum { nes_ppu_image_width = 256 };
+enum { nes_ppu_image_height = 240 };
+enum { nes_ppu_image_left = 8 };
+enum { nes_ppu_buffer_width = nes_ppu_image_width + 16 };
+enum { nes_ppu_buffer_height = nes_ppu_image_height };
+
+/* Host palette */
+enum { nes_ppu_palette_increment = 64 };
+
+enum { nes_ppu_vaddr_clock_mask = 0x1000 };
+
+/* Nametable and CHR RAM */
+enum { nes_ppu_nt_ram_size = 0x1000 };
+enum { nes_ppu_chr_addr_size = 0x2000 };
+enum { nes_ppu_chr_page_size = 0x400 };
+enum { nes_ppu_bytes_per_tile = 16 };
+enum { nes_ppu_chr_tile_count = nes_ppu_chr_addr_size / nes_ppu_bytes_per_tile };
+enum { nes_ppu_mini_offscreen_height = 16 }; /* double-height sprite */
+
+enum { nes_ppu_scanline_len = 341 };
+
+/* A tile is cached as its eight rows of two-bit pixels, reordered so that
+two rows share each 32-bit word. A cached tile is the same size as a native
+tile, so CHR addresses index the cache directly. */
+typedef uint32_t ppu_cache_t;
+
+typedef struct nes_ppu
+{
+	ppu_state_t st;
 	
-	// Begin PPU frame and return beginning CPU timestamp
-	nes_time_t begin_frame( ppu_time_t );
+	struct nes_core* emu;
 	
-	nes_time_t nmi_time() { return nmi_time_; }
-	void acknowledge_nmi() { nmi_time_ = LONG_MAX / 2 + 1; }
+	/* Host palette */
+	short* host_palette;
+	int palette_begin;
+	int max_palette_size;
+	int palette_size; /* set after frame is rendered */
 	
-	int read_2002( nes_time_t );
-	int read( unsigned addr, nes_time_t );
-	void write( nes_time_t, unsigned addr, int );
+	/* MMC5 extended-attribute mode (ExGrafix). When exgrafix_exram is
+	non-null, the background renderer selects each tile's 4 KiB CHR bank and
+	palette from the per-tile ExRAM byte instead of the normal CHR mapping.
+	Null for every other game and mode, so their rendering is completely
+	unaffected. */
+	uint8_t const* exgrafix_exram; /* 1 KiB ExRAM, indexed by nametable offset */
+	int32_t exgrafix_chr_base;     /* $5130 upper CHR bits, pre-shifted to bytes */
+	int32_t exgrafix_chr_mask;     /* (chr_size - 1), for wrapping the bank */
 	
-	void render_bg_until( nes_time_t );
-	void render_until( nes_time_t );
+	int addr_inc; /* pre-calculated $2007 increment (based on w2000 & 0x04) */
 	
-	// CPU time that frame will have ended by
-	int frame_length() const { return frame_length_; }
+	uint32_t palette_offset;
+	int palette_changed;
+	int any_tiles_modified;
+	int chr_is_writable;
 	
-	// End frame rendering and return PPU timestamp for next frame
-	ppu_time_t end_frame( nes_time_t );
+	/* Mapping. A CHR address plus its page's entry is an offset into the
+	CHR data and into the tile cache. */
+	ptrdiff_t chr_pages [nes_ppu_chr_addr_size / nes_ppu_chr_page_size];
+	ptrdiff_t chr_pages_ex [nes_ppu_chr_addr_size / nes_ppu_chr_page_size];
+	uint8_t* nt_banks [4];
+	int mmc24_enabled;
+	uint8_t mmc24_latched [2];
 	
-	// Do direct memory copy to sprite RAM
-	void dma_sprites( nes_time_t, void const* in );
+	/* CHR data */
+	uint8_t const* chr_data; /* points to chr ram when there is no read-only data */
+	int32_t chr_size;
 	
+	/* CHR cache */
+	uint8_t* tile_cache;
+	uint8_t* flipped_tiles;
+	uint8_t* tile_cache_mem; /* allocation, when the cache isn't chr_ram_cache */
+	uint32_t modified_tiles [nes_ppu_chr_tile_count / 32]; /* one bit per CHR RAM tile, in byte order */
+	
+	/* Rendering */
+	int sprite_limit;
+	uint8_t* host_pixels;
+	ptrdiff_t host_row_bytes;
+	int32_t sprite_hit_found; /* -1: sprite 0 didn't hit, 0: no hit so far, > 0: y * 341 + x */
+	
+	/* destination for draw functions; avoids extra parameters */
+	uint8_t* scanline_pixels;
+	ptrdiff_t scanline_row_bytes;
+	
+	/* Timing */
 	int burst_phase;
-	
-private:
-	
-	Nes_Core& emu;
-	
-	enum { indefinite_time = LONG_MAX / 2 + 1 };
-	
-	void suspend_rendering();
-	int read_( unsigned addr, nes_time_t ); // note swapped arguments!
-	
-	// NES<->PPU time conversion
 	int extra_clocks;
-	ppu_time_t ppu_time( nes_time_t t ) const { return t * ppu_overclock + extra_clocks; }
-	nes_time_t nes_time( ppu_time_t t ) const { return (t - extra_clocks) / ppu_overclock; }
 	
-	// frame
-	nes_time_t nmi_time_;
+	/* frame */
+	nes_time_t nmi_time;
 	int end_vbl_mask;
-	int frame_length_;
+	int frame_length;
 	int frame_length_extra;
-	bool frame_ended;
-	void end_vblank();
-	void run_end_frame( nes_time_t );
+	int frame_ended;
 	
-	// bg rendering
+	/* bg rendering */
 	nes_time_t next_bg_time;
 	ppu_time_t scanline_time;
 	ppu_time_t hblank_time;
 	int scanline_count;
 	int frame_phase;
-	void render_bg_until_( nes_time_t );
-	void run_scanlines( int count );
 	
-	// sprite rendering
+	/* sprite rendering */
 	ppu_time_t next_sprites_time;
 	int next_sprites_scanline;
-	void render_until_( nes_time_t );
 	
-	// $2002 status register
+	/* $2002 status register */
 	nes_time_t next_status_event;
-	void query_until( nes_time_t );
 	
-	// sprite hit
+	/* sprite hit */
 	nes_time_t next_sprite_hit_check;
-	void update_sprite_hit( nes_time_t );
-
-	// open bus decay
-	void update_open_bus( nes_time_t );
-	void poke_open_bus( nes_time_t, int, int mask );
-	nes_time_t earliest_open_bus_decay();
-
-	// sprite max
-	nes_time_t next_sprite_max_run; // doesn't need to run until this time
-	nes_time_t sprite_max_set_time; // if 0, needs to be recalculated
-	int next_sprite_max_scanline;
-	void run_sprite_max_( nes_time_t );
-	void run_sprite_max( nes_time_t );
-	void invalidate_sprite_max_();
-	void invalidate_sprite_max( nes_time_t );
 	
-	friend int nes_cpu_read_likely_ppu( class Nes_Core*, unsigned, nes_time_t );
-};
+	/* sprite max */
+	nes_time_t next_sprite_max_run; /* doesn't need to run until this time */
+	nes_time_t sprite_max_set_time; /* if 0, needs to be recalculated */
+	int next_sprite_max_scanline;
+	
+	uint8_t spr_ram [0x100];
+	uint8_t sprite_scanlines [nes_ppu_image_height]; /* number of sprites on each scanline */
+	uint8_t nt_ram [nes_ppu_nt_ram_size];
+	uint8_t chr_ram [nes_ppu_chr_addr_size];
+	
+	/* tile cache for CHR RAM: normal tiles, then horizontally flipped ones */
+	ppu_cache_t chr_ram_cache [nes_ppu_chr_addr_size / 4 * 2];
+	
+	union
+	{
+		uint32_t clip_buf [256 * 2];
+		uint8_t mini_offscreen [nes_ppu_buffer_width * nes_ppu_mini_offscreen_height];
+	} scratch;
+} nes_ppu_t;
 
-inline void Nes_Ppu::suspend_rendering()
-{
-	next_bg_time      = indefinite_time;
-	next_sprites_time = indefinite_time;
-	extra_clocks = 0;
-}
+void nes_ppu_init( nes_ppu_t*, struct nes_core* );
+void nes_ppu_reset( nes_ppu_t*, int full_reset );
 
-inline Nes_Ppu::Nes_Ppu( Nes_Core* e ) : emu( *e )
-{
-	burst_phase = 0;
-	suspend_rendering();
-}
+/* Setup */
+nes_err_t nes_ppu_open_chr( nes_ppu_t*, const uint8_t*, int32_t size );
+void nes_ppu_rebuild_chr( nes_ppu_t*, uint32_t begin, uint32_t end );
+void nes_ppu_close_chr( nes_ppu_t* );
 
-inline void Nes_Ppu::render_until( nes_time_t t )
-{
-	if ( t > next_sprites_time )
-		render_until_( t );
-}
+/* Mapping */
+void nes_ppu_set_chr_bank( nes_ppu_t*, int addr, int size, int32_t data );
+void nes_ppu_set_chr_bank_ex( nes_ppu_t*, int addr, int size, int32_t data );
 
-inline void Nes_Ppu::render_bg_until( nes_time_t t )
-{
-	if ( t > next_bg_time )
-		render_bg_until_( t );
-}
+/* Begin PPU frame and return beginning CPU timestamp */
+nes_time_t nes_ppu_begin_frame( nes_ppu_t*, ppu_time_t );
 
-inline void Nes_Ppu::update_open_bus( nes_time_t time )
+int nes_ppu_read_2002( nes_ppu_t*, nes_time_t );
+int nes_ppu_read( nes_ppu_t*, unsigned addr, nes_time_t );
+void nes_ppu_write( nes_ppu_t*, nes_time_t, unsigned addr, int );
+
+void nes_ppu_render_bg_until_( nes_ppu_t*, nes_time_t );
+void nes_ppu_render_until_( nes_ppu_t*, nes_time_t );
+
+/* End frame rendering and return PPU timestamp for next frame */
+ppu_time_t nes_ppu_end_frame( nes_ppu_t*, nes_time_t );
+
+/* Do direct memory copy to sprite RAM */
+void nes_ppu_dma_sprites( nes_ppu_t*, nes_time_t, void const* in );
+
+/* Scanline drawing, implemented in Nes_Ppu_Rendering.c */
+void nes_ppu_draw_background( nes_ppu_t*, int start, int count );
+void nes_ppu_draw_scanlines( nes_ppu_t*, int start, int count, uint8_t* pixels, ptrdiff_t pitch, int mode );
+void nes_ppu_run_hblank( nes_ppu_t*, int count );
+void nes_ppu_capture_palette( nes_ppu_t* );
+void nes_ppu_update_tiles( nes_ppu_t*, int first_tile );
+
+#define nes_ppu_render_until( ppu, t ) \
+	{ if ( (t) > (ppu)->next_sprites_time ) nes_ppu_render_until_( ppu, t ); }
+
+#define nes_ppu_render_bg_until( ppu, t ) \
+	{ if ( (t) > (ppu)->next_bg_time ) nes_ppu_render_bg_until_( ppu, t ); }
+
+#define nes_ppu_draw_sprites( ppu, start, count ) \
+	nes_ppu_draw_scanlines( ppu, start, count, \
+			(ppu)->host_pixels + (ppu)->host_row_bytes * (start), (ppu)->host_row_bytes, 2 )
+
+#define nes_ppu_acknowledge_nmi( ppu ) ((void) ((ppu)->nmi_time = NES_TIME_NEVER))
+
+#define nes_ppu_sprite_height( ppu ) (((ppu)->st.w2000 >> 2 & 8) + 8)
+
+#define nes_ppu_get_nametable( ppu, addr ) ((ppu)->nt_banks [(addr) >> 10 & 3])
+
+#define nes_ppu_set_nt_banks( ppu, bank0, bank1, bank2, bank3 ) {\
+	(ppu)->nt_banks [0] = &(ppu)->nt_ram [(bank0) * 0x400];\
+	(ppu)->nt_banks [1] = &(ppu)->nt_ram [(bank1) * 0x400];\
+	(ppu)->nt_banks [2] = &(ppu)->nt_ram [(bank2) * 0x400];\
+	(ppu)->nt_banks [3] = &(ppu)->nt_ram [(bank3) * 0x400]; }
+
+/* Enable/disable MMC5 extended-attribute (ExGrafix) background rendering.
+exram is the 1 KiB ExRAM buffer (null disables); chr_high supplies the
+$5130 upper CHR address bits. Only the MMC5 mapper uses this. */
+#define nes_ppu_set_exgrafix( ppu, exram, chr_high ) {\
+	(ppu)->exgrafix_exram = (exram);\
+	(ppu)->exgrafix_chr_base = (int32_t) (chr_high) << 18;\
+	(ppu)->exgrafix_chr_mask = (ppu)->chr_size ? (ppu)->chr_size - 1 : 0; }
+
+/* 0x10, 0x14, 0x18, 0x1c map to 0x00, 0x04, 0x08, 0x0c */
+#define NES_PPU_MAP_PALETTE( addr ) \
+	((((addr) & 3) == 0 ? (addr) & 0x0f : (addr)) & 0x1f)
+
+#define nes_ppu_update_open_bus( ppu, time ) {\
+	if ( (time) >= (ppu)->st.decay_low ) (ppu)->st.open_bus &= ~0x1F;\
+	if ( (time) >= (ppu)->st.decay_high ) (ppu)->st.open_bus &= ~0xE0; }
+
+/* Offset of the CHR byte, and of the cached tile, mapped at a CHR address.
+Updates the MMC2/MMC4 latches, so it must be evaluated once per fetch. */
+#define NES_PPU_MAP_CHR_ADDR( ppu, a, result ) {\
+	if ( !(ppu)->mmc24_enabled )\
+		result = (ppu)->chr_pages [(unsigned) (a) / nes_ppu_chr_page_size] + (a);\
+	else\
+		result = nes_ppu_map_chr_addr_mmc24( ppu, a ); }
+
+ptrdiff_t nes_ppu_map_chr_addr_mmc24( nes_ppu_t*, unsigned a );
+
+/* Write to $2007; returns the bits of the VRAM address that changed */
+static INLINE int nes_ppu_write_2007( nes_ppu_t* ppu, int data )
 {
-	if ( time >= decay_low ) open_bus &= ~0x1F;
-	if ( time >= decay_high ) open_bus &= ~0xE0;
+	enum { divisor = nes_ppu_bytes_per_tile * 8 };
+	int addr = ppu->st.vram_addr;
+	int changed = addr + ppu->addr_inc;
+	int mod_index = (unsigned) addr / divisor % (0x4000 / divisor);
+	ppu->st.vram_addr = (uint16_t) changed;
+	changed ^= addr;
+	addr &= 0x3fff;
+	
+	/* use index into modified_tiles [] since it's calculated sooner than addr is masked */
+	if ( (unsigned) mod_index < 0x2000 / divisor )
+	{
+		/* Avoid overhead of checking for read-only CHR; if that is the case,
+		this modification will be ignored. */
+		uint8_t* const modified_tiles = (uint8_t*) ppu->modified_tiles;
+		int mod = modified_tiles [mod_index];
+		ppu->chr_ram [addr] = (uint8_t) data;
+		ppu->any_tiles_modified = 1;
+		modified_tiles [mod_index] = (uint8_t) (mod | (1 << ((unsigned) addr / nes_ppu_bytes_per_tile % 8)));
+	}
+	else if ( addr < 0x3f00 )
+	{
+		nes_ppu_get_nametable( ppu, addr ) [addr & 0x3ff] = (uint8_t) data;
+	}
+	else
+	{
+		uint8_t* entry = &ppu->st.palette [NES_PPU_MAP_PALETTE( addr )];
+		data &= 0x3f;
+		if ( *entry != data )
+		{
+			*entry = (uint8_t) data;
+			ppu->palette_changed = 0x18;
+		}
+	}
+	
+	return changed;
 }
 
 #endif

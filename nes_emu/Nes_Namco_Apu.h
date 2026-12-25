@@ -1,104 +1,63 @@
+/* Namco 106 sound chip emulator */
 
-// Namco 106 sound chip emulator
-
-// Nes_Snd_Emu 0.1.7
+/* Nes_Snd_Emu 0.1.7 */
 
 #ifndef NES_NAMCO_APU_H
 #define NES_NAMCO_APU_H
 
-#include <stdint.h>
-#include "Nes_Apu.h"
+#include "blargg_common.h"
+#include "Blip_Buffer.h"
 
-struct namco_state_t;
+enum { namco_osc_count = 8 };
+enum { namco_reg_count = 0x80 };
 
-class Nes_Namco_Apu {
-public:
-	Nes_Namco_Apu();
-	~Nes_Namco_Apu();
+/* Read/write data register is at 0x4800 */
+#define NAMCO_DATA_REG_ADDR 0x4800
 
-	// See Nes_Apu.h for reference.
-	void volume();
-	void treble_eq( const blip_eq_t& );
-	void output( Blip_Buffer* );
-	enum { osc_count = 8 };
-	void osc_output( int index, Blip_Buffer* );
-	void reset();
-	void end_frame( nes_time_t );
+/* Write-only address register is at 0xF800 */
+#define NAMCO_ADDR_REG_ADDR 0xF800
 
-	// Read/write data register is at 0x4800
-	enum { data_reg_addr = 0x4800 };
-	void write_data( nes_time_t, int );
-	int read_data();
+typedef struct namco_osc
+{
+	blip_buffer_t* output;
+	int32_t delay;
+	int16_t last_amp;
+	int16_t wave_pos;
+} namco_osc_t;
 
-	// Write-only address register is at 0xF800
-	enum { addr_reg_addr = 0xF800 };
-	void write_addr( int );
-
-	// to do: implement save/restore
-	void save_state( namco_state_t* out ) const;
-	void load_state( namco_state_t const& );
-
-private:
-	// noncopyable
-	Nes_Namco_Apu( const Nes_Namco_Apu& );
-	Nes_Namco_Apu& operator = ( const Nes_Namco_Apu& );
-
-	struct Namco_Osc {
-		long delay;
-		Blip_Buffer* output;
-		short last_amp;
-		short wave_pos;
-	};
-
-	Namco_Osc oscs [osc_count];
-
+typedef struct nes_namco_apu
+{
+	namco_osc_t oscs [namco_osc_count];
 	nes_time_t last_time;
 	int addr_reg;
+	uint8_t reg [namco_reg_count];
+	blip_synth_t synth;
+} nes_namco_apu_t;
 
-	enum { reg_count = 0x80 };
-	uint8_t reg [reg_count];
-	Blip_Synth<blip_good_quality,15> synth;
-
-	uint8_t& access();
-	void run_until( nes_time_t );
-};
-
-struct namco_state_t
+typedef struct namco_state
 {
 	uint8_t regs [0x80];
 	uint8_t addr;
 	uint8_t unused;
 	uint8_t positions [8];
 	uint32_t delays [8];
-};
+} namco_state_t;
 
-BOOST_STATIC_ASSERT( sizeof (namco_state_t) == 172 );
+NES_STATIC_ASSERT( namco_state_size_check, sizeof (namco_state_t) == 172 );
 
-inline uint8_t& Nes_Namco_Apu::access()
-{
-	int addr = addr_reg & 0x7f;
-	if ( addr_reg & 0x80 )
-		addr_reg = (addr + 1) | 0x80;
-	return reg [addr];
-}
+/* See Nes_Apu.h for reference. */
+void nes_namco_apu_init( nes_namco_apu_t* );
+void nes_namco_apu_reset( nes_namco_apu_t* );
+void nes_namco_apu_end_frame( nes_namco_apu_t*, nes_time_t );
+void nes_namco_apu_write_data( nes_namco_apu_t*, nes_time_t, int );
+int nes_namco_apu_read_data( nes_namco_apu_t* );
+void nes_namco_apu_save_state( const nes_namco_apu_t*, namco_state_t* out );
+void nes_namco_apu_load_state( nes_namco_apu_t*, namco_state_t const* );
 
-inline void Nes_Namco_Apu::volume() { synth.volume( 13421773 ); } // 0.10/8, Q30
+#define nes_namco_apu_treble_eq( apu, eq ) blip_synth_treble_eq( &(apu)->synth, eq )
 
-inline void Nes_Namco_Apu::treble_eq( const blip_eq_t& eq ) { synth.treble_eq( eq ); }
+#define nes_namco_apu_write_addr( apu, v ) ((void) ((apu)->addr_reg = (v)))
 
-inline void Nes_Namco_Apu::write_addr( int v ) { addr_reg = v; }
-
-inline int Nes_Namco_Apu::read_data() { return access(); }
-
-inline void Nes_Namco_Apu::osc_output( int i, Blip_Buffer* buf )
-{
-	oscs [i].output = buf;
-}
-
-inline void Nes_Namco_Apu::write_data( nes_time_t time, int data )
-{
-	run_until( time );
-	access() = data;
-}
+#define nes_namco_apu_osc_output( apu, i, b ) ((void) ((apu)->oscs [i].output = (b)))
 
 #endif

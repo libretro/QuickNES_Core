@@ -1,0 +1,98 @@
+/* Nes_Emu 0.7.0. http://www.slack.net/~ant/ */
+
+#include "Nes_Cart.h"
+
+/* Copyright (C) 2004-2006 Shay Green. This module is free software; you
+can redistribute it and/or modify it under the terms of the GNU Lesser
+General Public License as published by the Free Software Foundation; either
+version 2.1 of the License, or (at your option) any later version. This
+module is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+FOR A PARTICULAR PURPOSE. See the GNU Lesser General Public License for
+more details. You should have received a copy of the GNU Lesser General
+Public License along with this module; if not, write to the Free Software
+Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA */
+
+const char nes_cart_not_ines_file [] = "Not an iNES file";
+
+/* The CPU always reads the operand bytes of an instruction, which for the
+last instruction of the PRG lie this far past its end. */
+enum { prg_padding = 2 };
+
+/* iNES header: signature [4], prg_count (16K banks), chr_count (8K banks),
+flags (MMMM FTBV: mapper low, four-screen, trainer, battery, V mirror),
+flags2 (MMMM --XX: mapper high 4 bits), zero [8] (if zero [7] is non-zero,
+treat flags2 as zero) */
+enum { ines_header_size = 16 };
+
+void nes_cart_init( nes_cart_t* cart )
+{
+	cart->prg = NULL;
+	cart->chr = NULL;
+	cart->owned = NULL;
+	cart->prg_size = 0;
+	cart->chr_size = 0;
+	cart->mapper = 0;
+}
+
+void nes_cart_clear( nes_cart_t* cart )
+{
+	free( cart->owned );
+	nes_cart_init( cart );
+}
+
+nes_err_t nes_cart_load_ines( nes_cart_t* cart, const void* data, size_t size, int borrow )
+{
+	const uint8_t* in = (const uint8_t*) data;
+	size_t pos = ines_header_size;
+	size_t prg_size, chr_size;
+	unsigned flags, flags2;
+	
+	nes_cart_clear( cart );
+	
+	if ( size < ines_header_size )
+		return "Truncated file";
+	
+	if ( 0 != memcmp( in, "NES\x1A", 4 ) )
+		return nes_cart_not_ines_file;
+	
+	flags  = in [6];
+	flags2 = in [7];
+	if ( in [15] ) /* handle header defaced by a ROM tool's signature */
+		flags2 = 0;
+	
+	if ( flags & 0x04 ) /* skip trainer */
+		pos += 512;
+	
+	prg_size = in [4] * (size_t) (16 * 1024);
+	chr_size = in [5] * (size_t) (8 * 1024);
+	if ( !prg_size )
+		return nes_cart_not_ines_file;
+	if ( pos > size || prg_size + chr_size > size - pos )
+		return "Truncated file";
+	
+	cart->mapper = flags2 * 0x100 + flags;
+	
+	if ( borrow && size - pos - prg_size >= prg_padding )
+	{
+		/* enough of the image follows the PRG to stand in for its padding */
+		cart->prg = in + pos;
+		cart->chr = in + pos + prg_size;
+	}
+	else
+	{
+		uint8_t* p = (uint8_t*) malloc( prg_size + prg_padding + chr_size );
+		if ( !p )
+			return "Out of memory";
+		memcpy( p, in + pos, prg_size );
+		memset( p + prg_size, 0, prg_padding );
+		memcpy( p + prg_size + prg_padding, in + pos + prg_size, chr_size );
+		cart->owned = p;
+		cart->prg = p;
+		cart->chr = p + prg_size + prg_padding;
+	}
+	cart->prg_size = (int32_t) prg_size;
+	cart->chr_size = (int32_t) chr_size;
+	
+	return 0;
+}

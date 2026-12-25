@@ -1,0 +1,415 @@
+/* Nes_Emu 0.7.0. http://www.slack.net/~ant/ */
+
+#include "Nes_Core.h"
+
+/* Copyright (C) 2004-2006 Shay Green. This module is free software; you
+can redistribute it and/or modify it under the terms of the GNU Lesser
+General Public License as published by the Free Software Foundation; either
+version 2.1 of the License, or (at your option) any later version. This
+module is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+FOR A PARTICULAR PURPOSE. See the GNU Lesser General Public License for
+more details. You should have received a copy of the GNU Lesser General
+Public License along with this module; if not, write to the Free Software
+Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA */
+
+const char nes_unsupported_mapper [] = "Unsupported mapper";
+
+enum { unmapped_fill = nes_cpu_page_wrap_opcode };
+
+enum { low_ram_size = 0x800 };
+enum { sram_end     = 0x8000 };
+
+#define DISABLE_RENDERING( core ) ((void) ((core)->clock_ = 0))
+
+#define CPU_TIME( core ) ((core)->clock_ + 1)
+
+#define CPU_SET_IRQ_TIME( core, t ) \
+	nes_cpu_set_irq_time( &(core)->cpu, (t) - 1 - (core)->cpu_time_offset )
+
+#define CPU_SET_END_TIME( core, t ) \
+	nes_cpu_set_end_time( &(core)->cpu, (t) - 1 - (core)->cpu_time_offset )
+
+#define CPU_ADJUST_TIME( core, n ) {\
+	(core)->ppu_2002_time   -= (n);\
+	(core)->cpu_time_offset += (n);\
+	nes_cpu_reduce_limit( &(core)->cpu, n ) }
+
+/* I/O and sound */
+
+static int read_dmc( void* data, nes_addr_t addr )
+{
+	nes_core_t* core = (nes_core_t*) data;
+	int result = *nes_cpu_get_code( &core->cpu, addr );
+	/* DMC reads steal CPU time */
+	CPU_ADJUST_TIME( core, 4 )
+	return result;
+}
+
+static void apu_irq_changed( void* core )
+{
+	nes_core_irq_changed( (nes_core_t*) core );
+}
+
+void nes_core_init( nes_core_t* core )
+{
+	memset( core, 0, sizeof *core );
+	nes_ppu_init( &core->ppu, core );
+	nes_apu_init( &core->apu );
+	nes_apu_dmc_reader( &core->apu, read_dmc, core );
+	nes_apu_set_irq_notifier( &core->apu, apu_irq_changed, core );
+}
+
+void nes_core_close( nes_core_t* core )
+{
+	core->cart = NULL;
+	nes_ppu_close_chr( &core->ppu );
+	DISABLE_RENDERING( core );
+}
+
+nes_err_t nes_core_open( nes_core_t* core, nes_cart_t const* new_cart )
+{
+	nes_err_t err;
+	
+	nes_core_close( core );
+	
+	memset( core->data_reader_mapped, 0, sizeof core->data_reader_mapped );
+	memset( core->data_writer_mapped, 0, sizeof core->data_writer_mapped );
+	
+	if ( !nes_mapper_create( &core->mapper, new_cart, core ) )
+		return nes_unsupported_mapper;
+	
+	if ( (err = nes_ppu_open_chr( &core->ppu, new_cart->chr, new_cart->chr_size )) != 0 )
+		return err;
+	
+	core->cart = new_cart;
+	memset( core->unmapped_page, unmapped_fill, sizeof core->unmapped_page );
+	nes_core_reset( core, 1, 1 );
+	
+	return 0;
+}
+
+void nes_core_enable_prg_6000( nes_core_t* core )
+{
+	core->sram_writable = 0;
+	core->sram_readable = 0;
+	core->lrom_readable = 0x8000;
+}
+
+void nes_core_enable_sram( nes_core_t* core, int b, int read_only )
+{
+	core->sram_writable = 0;
+	if ( b )
+	{
+		if ( !core->sram_present )
+		{
+			core->sram_present = 1;
+			memset( core->sram, 0xFF, nes_core_sram_size );
+		}
+		core->sram_readable = sram_end;
+		if ( !read_only )
+			core->sram_writable = sram_end;
+		nes_cpu_map_code( &core->cpu, 0x6000, nes_core_sram_size, core->sram );
+	}
+	else
+	{
+		int i;
+		core->sram_readable = 0;
+		for ( i = 0; i < nes_core_sram_size; i += nes_cpu_page_size )
+			nes_cpu_map_code( &core->cpu, 0x6000 + i, nes_cpu_page_size, core->unmapped_page );
+	}
+}
+
+void nes_core_write_io( nes_core_t* core, nes_addr_t addr, int data )
+{
+	/* sprite dma */
+	if ( addr == 0x4014 )
+	{
+		nes_ppu_dma_sprites( &core->ppu, core->clock_, nes_cpu_get_code( &core->cpu, data * 0x100 ) );
+		CPU_ADJUST_TIME( core, 513 )
+		return;
+	}
+	
+	/* joypad strobe */
+	if ( addr == 0x4016 )
+	{
+		/* if strobe goes low, latch data */
+		if ( core->joypad.w4016 & 1 & ~data )
+		{
+			core->joypad_read_count++;
+			core->joypad.joypad_latches [0] = core->current_joypad [0];
+			core->joypad.joypad_latches [1] = core->current_joypad [1];
+		}
+		core->joypad.w4016 = (uint8_t) data;
+		return;
+	}
+	
+	/* apu */
+	if ( (unsigned) (addr - NES_APU_START_ADDR) <= NES_APU_END_ADDR - NES_APU_START_ADDR )
+	{
+		nes_apu_write_register( &core->apu, core->clock_, addr, data );
+		/* a DMC start changes when its next memory read steals CPU time */
+		if ( addr == 0x4010 || (addr == 0x4015 && (data & 0x10)) )
+		{
+			nes_apu_run_until( &core->apu, core->clock_ + 1 );
+			nes_core_event_changed( core );
+		}
+		return;
+	}
+}
+
+int nes_core_read_io( nes_core_t* core, nes_addr_t addr )
+{
+	if ( (addr & 0xFFFE) == 0x4016 )
+	{
+		/* to do: to aid with recording, doesn't emulate transparent latch,
+		so a game that held strobe at 1 and read $4016 or $4017 would not get
+		the current A status as occurs on a NES */
+		uint32_t result = core->joypad.joypad_latches [addr & 1];
+		if ( !(core->joypad.w4016 & 1) )
+			core->joypad.joypad_latches [addr & 1] = (result >> 1) | 0x80000000u;
+		return result & 1;
+	}
+	
+	if ( addr == NES_APU_STATUS_ADDR )
+		return nes_apu_read_status( &core->apu, core->clock_ );
+	
+	return addr >> 8; /* simulate open bus */
+}
+
+/* CPU */
+
+static nes_addr_t read_vector( nes_core_t* core, nes_addr_t addr )
+{
+	uint8_t const* p = nes_cpu_get_code( &core->cpu, addr );
+	return p [1] * 0x100 + p [0];
+}
+
+void nes_core_reset( nes_core_t* core, int full_reset, int erase_battery_ram )
+{
+	if ( full_reset )
+	{
+		nes_cpu_reset( &core->cpu, core->unmapped_page );
+		core->cpu_time_offset = -1;
+		core->clock_ = 0;
+		
+		/* Low RAM */
+		memset( core->cpu.low_mem, 0xFF, low_ram_size );
+		core->cpu.low_mem [8] = 0xf7;
+		core->cpu.low_mem [9] = 0xef;
+		core->cpu.low_mem [10] = 0xdf;
+		core->cpu.low_mem [15] = 0xbf;
+		
+		/* SRAM */
+		core->lrom_readable = 0;
+		core->sram_present = 1;
+		nes_core_enable_sram( core, 0, 0 );
+		if ( !nes_cart_has_battery_ram( core->cart ) || erase_battery_ram )
+			memset( core->sram, 0xFF, nes_core_sram_size );
+		
+		core->joypad.joypad_latches [0] = 0;
+		core->joypad.joypad_latches [1] = 0;
+		
+		core->nes.frame_count = 0;
+	}
+	
+	/* to do: emulate partial reset */
+	
+	nes_ppu_reset( &core->ppu, full_reset );
+	nes_apu_reset( &core->apu, 0, 0 );
+	
+	nes_mapper_reset( &core->mapper );
+	
+	core->cpu.r.pc = read_vector( core, 0xFFFC );
+	core->cpu.r.sp = 0xfd;
+	core->cpu.r.a = 0;
+	core->cpu.r.x = 0;
+	core->cpu.r.y = 0;
+	core->cpu.r.status = nes_cpu_irq_inhibit;
+	core->nes.timestamp = 0;
+	core->error_count = 0;
+}
+
+static void vector_interrupt( nes_core_t* core, nes_addr_t vector )
+{
+	nes_cpu_push_byte( &core->cpu, core->cpu.r.pc >> 8 )
+	nes_cpu_push_byte( &core->cpu, core->cpu.r.pc & 0xFF )
+	nes_cpu_push_byte( &core->cpu, core->cpu.r.status | 0x20 ) /* reserved bit is set */
+	
+	CPU_ADJUST_TIME( core, 7 )
+	core->cpu.r.status |= nes_cpu_irq_inhibit;
+	core->cpu.r.pc = read_vector( core, vector );
+}
+
+static nes_time_t earliest_irq( nes_core_t* core, nes_time_t present )
+{
+	nes_time_t t = nes_apu_earliest_irq( &core->apu );
+	if ( core->mapper.next_irq )
+	{
+		nes_time_t m = core->mapper.next_irq( &core->mapper, present );
+		if ( m < t )
+			t = m;
+	}
+	return t;
+}
+
+void nes_core_irq_changed( nes_core_t* core )
+{
+	nes_time_t t = earliest_irq( core, CPU_TIME( core ) );
+	CPU_SET_IRQ_TIME( core, t )
+}
+
+static nes_time_t ppu_frame_length( nes_core_t* core, nes_time_t present )
+{
+	nes_time_t t = core->ppu.frame_length;
+	if ( t > present )
+		return t;
+	
+	nes_ppu_render_bg_until( &core->ppu, core->clock_ ) /* to do: why this call to clock() rather than using present? */
+	return core->ppu.frame_length;
+}
+
+static nes_time_t earliest_event( nes_core_t* core, nes_time_t present )
+{
+	/* PPU frame */
+	nes_time_t t = ppu_frame_length( core, present );
+	nes_time_t n;
+	
+	/* DMC */
+	n = nes_apu_next_dmc_read_time( &core->apu ) + 1;
+	if ( n < t )
+		t = n;
+	
+	/* NMI */
+	n = core->ppu.nmi_time;
+	if ( n < t )
+		t = n;
+	
+	return t;
+}
+
+void nes_core_event_changed( nes_core_t* core )
+{
+	nes_time_t t = earliest_event( core, CPU_TIME( core ) );
+	CPU_SET_END_TIME( core, t )
+}
+
+static nes_time_t emulate_frame_( nes_core_t* core )
+{
+	int last_result = nes_cpu_result_cycles;
+	int extra_instructions = 0;
+	for ( ;; )
+	{
+		nes_time_t present, irq_time, end_time;
+		uint32_t cpu_error_count;
+		
+		/* Add DMC wait-states to CPU time */
+		nes_apu_run_until( &core->apu, CPU_TIME( core ) );
+		core->clock_ = core->cpu_time_offset;
+		
+		present = CPU_TIME( core );
+		if ( present >= ppu_frame_length( core, present ) )
+		{
+			if ( core->ppu.nmi_time <= present )
+			{
+				/* NMI will occur next, so delayed CLI and SEI don't need to be handled.
+				If NMI will occur normally ($2000.7 and $2002.7 set), let it occur
+				next frame, otherwise vector it now. */
+				
+				if ( !(core->ppu.st.w2000 & 0x80 & core->ppu.st.r2002) )
+				{
+					/* vectored NMI at end of frame */
+					vector_interrupt( core, 0xFFFA );
+					present += 7;
+				}
+				return present;
+			}
+			
+			if ( extra_instructions > 2 )
+				return present;
+			
+			if ( last_result != nes_cpu_result_cli && last_result != nes_cpu_result_sei &&
+					(core->ppu.nmi_time >= 0x10000 || (core->ppu.st.w2000 & 0x80 & core->ppu.st.r2002)) )
+				return present;
+			
+			/* Executing extra instructions for frame */
+			extra_instructions++; /* execute one more instruction */
+		}
+		
+		/* NMI */
+		if ( present >= core->ppu.nmi_time )
+		{
+			nes_ppu_acknowledge_nmi( &core->ppu );
+			vector_interrupt( core, 0xFFFA );
+			last_result = nes_cpu_result_cycles; /* most recent sei/cli won't be delayed now */
+		}
+		
+		/* IRQ */
+		irq_time = earliest_irq( core, present );
+		CPU_SET_IRQ_TIME( core, irq_time )
+		if ( present >= irq_time && (!(core->cpu.r.status & nes_cpu_irq_inhibit) ||
+				last_result == nes_cpu_result_sei) )
+		{
+			if ( last_result != nes_cpu_result_cli )
+			{
+				/* IRQ vectored */
+				if ( core->mapper.run_until )
+					core->mapper.run_until( &core->mapper, present );
+				vector_interrupt( core, 0xFFFE );
+			}
+			else
+			{
+				/* CLI delays IRQ */
+				CPU_SET_IRQ_TIME( core, present + 1 )
+			}
+		}
+		
+		/* CPU */
+		end_time = earliest_event( core, present );
+		if ( extra_instructions )
+			end_time = present + 1;
+		cpu_error_count = core->cpu.error_count;
+		last_result = nes_cpu_run( &core->cpu, end_time - core->cpu_time_offset - 1 );
+		CPU_ADJUST_TIME( core, core->cpu.clock_count )
+		core->clock_ = core->cpu_time_offset;
+		core->error_count += core->cpu.error_count - cpu_error_count;
+	}
+}
+
+nes_time_t nes_core_emulate_frame( nes_core_t* core )
+{
+	nes_time_t frame_len, length;
+	
+	core->joypad_read_count = 0;
+	
+	core->cpu_time_offset = nes_ppu_begin_frame( &core->ppu, core->nes.timestamp ) - 1;
+	core->ppu_2002_time = 0;
+	core->clock_ = core->cpu_time_offset;
+	
+	nes_apu_run_until_( &core->apu, emulate_frame_( core ) );
+	core->clock_ = core->cpu_time_offset;
+	nes_apu_run_until_( &core->apu, CPU_TIME( core ) );
+	
+	frame_len = core->ppu.frame_length;
+	length = CPU_TIME( core );
+	core->nes.timestamp = (uint16_t) nes_ppu_end_frame( &core->ppu, length );
+	if ( core->mapper.end_frame )
+		core->mapper.end_frame( &core->mapper, length );
+	nes_apu_end_frame( &core->apu, frame_len );
+	
+	DISABLE_RENDERING( core );
+	core->nes.frame_count++;
+	
+	return frame_len;
+}
+
+void nes_core_add_mapper_intercept( nes_core_t* core, nes_addr_t addr, unsigned size, int read, int write )
+{
+	int end = (addr + size + (nes_cpu_page_size - 1)) >> nes_cpu_page_bits;
+	int page;
+	for ( page = addr >> nes_cpu_page_bits; page < end; page++ )
+	{
+		core->data_reader_mapped [page] |= read;
+		core->data_writer_mapped [page] |= write;
+	}
+}

@@ -1,0 +1,159 @@
+/* Generator for blip_kernels.h (offline / not part of the library build).
+ *
+ * This holds the reference floating-point kernel math (blargg's damped-sinc
+ * DSF + Hamming window + integrate/rescale/adjust_impulse) that used to live in
+ * Blip_Buffer.c under BLIP_REGEN_KERNELS. It was moved here so the library
+ * itself is free of floating point; this tool is the sole float reference and
+ * the deterministic source of blip_kernels.h for all platforms.
+ *
+ * The DSF formula has heavy cancellation between near-equal cosines, so a
+ * fixed-point cosine cannot reproduce the 16-bit taps bit-exactly; the kernels
+ * are therefore baked once here (in double) and shipped as integers.
+ *
+ * Regenerate:
+ *   cc -O2 -o gen gen_blip_kernels.c -lm && ./gen > ../blip_kernels.h
+ */
+#include <stdio.h>
+#include <math.h>
+
+#define BLIP_PHASE_BITS 6
+#define BLIP_RES (1 << BLIP_PHASE_BITS) /* 64 */
+#define BLIP_WIDEST_IMPULSE 16
+static double const my_pi = 3.1415926535897932384626433832795029;
+
+static void gen_sinc( float* out, int count, double oversample, double treble, double cutoff )
+{
+	double const maxh = 4096.0;
+	double rolloff, pow_a_n, to_angle;
+	int i;
+
+	if ( cutoff >= 0.999 ) cutoff = 0.999;
+	if ( treble < -300.0 ) treble = -300.0;
+	if ( treble > 5.0 )    treble = 5.0;
+
+	rolloff = pow( 10.0, 1.0 / (maxh * 20.0) * treble / (1.0 - cutoff) );
+	pow_a_n = pow( rolloff, maxh - maxh * cutoff );
+	to_angle = my_pi / 2 / maxh / oversample;
+	for ( i = 0; i < count; i++ )
+	{
+		double angle = ((i - count) * 2 + 1) * to_angle;
+		double c = rolloff * cos( (maxh - 1.0) * angle ) - cos( maxh * angle );
+		double cos_nc_angle = cos( maxh * cutoff * angle );
+		double cos_nc1_angle = cos( (maxh * cutoff - 1.0) * angle );
+		double cos_angle = cos( angle );
+		double a, b, d;
+
+		c = c * pow_a_n - rolloff * cos_nc1_angle + cos_nc_angle;
+		d = 1.0 + rolloff * (rolloff - cos_angle - cos_angle);
+		b = 2.0 - cos_angle - cos_angle;
+		a = 1.0 - cos_angle - cos_nc_angle + cos_nc1_angle;
+
+		out [i] = (float) ((a * d + c * b) / (b * d));
+	}
+}
+
+static void generate( float* out, int count, int treble, long rolloff_freq, long sample_rate, long cutoff_freq )
+{
+	double oversample = BLIP_RES * 2.25 / count + 0.85;
+	double half_rate = sample_rate * 0.5;
+	double cutoff, to_fraction;
+	int i;
+	if ( cutoff_freq ) oversample = half_rate / cutoff_freq;
+	cutoff = rolloff_freq * oversample / half_rate;
+	gen_sinc( out, count, BLIP_RES * oversample, (double) treble, cutoff );
+	to_fraction = my_pi / (count - 1);
+	for ( i = count; i--; )
+		out [i] = (float) (out [i] * (0.54 - 0.46 * cos( i * to_fraction )));
+}
+
+static void adjust_impulse( short* impulses, int width, long kernel_unit )
+{
+	int const size = BLIP_RES / 2 * width + 1;
+	int p;
+	for ( p = BLIP_RES; p-- >= BLIP_RES / 2; )
+	{
+		int p2 = BLIP_RES - 2 - p;
+		long error = kernel_unit;
+		int i;
+		for ( i = 1; i < size; i += BLIP_RES )
+		{
+			error -= impulses [i + p ];
+			error -= impulses [i + p2];
+		}
+		if ( p == p2 ) error /= 2;
+		impulses [size - BLIP_RES + p] = (short) (impulses [size - BLIP_RES + p] + error);
+	}
+}
+
+static int kernel( short* impulses, int width, int treble, long rolloff, long rate )
+{
+	float fimpulse [BLIP_RES / 2 * (BLIP_WIDEST_IMPULSE - 1) + BLIP_RES * 2];
+	int const half_size = BLIP_RES / 2 * (width - 1);
+	int const size = BLIP_RES / 2 * width + 1;
+	double const base_unit = 32768.0;
+	double total = 0.0, rescale, sum = 0.0, next = 0.0;
+	int i;
+
+	generate( &fimpulse [BLIP_RES], half_size, treble, rolloff, rate, 0 );
+	for ( i = BLIP_RES; i--; )
+		fimpulse [BLIP_RES + half_size + i] = fimpulse [BLIP_RES + half_size - 1 - i];
+	for ( i = 0; i < BLIP_RES; i++ )
+		fimpulse [i] = 0.0f;
+	for ( i = 0; i < half_size; i++ ) total += fimpulse [BLIP_RES + i];
+	rescale = base_unit / 2 / total;
+	for ( i = 0; i < size; i++ )
+	{
+		impulses [i] = (short) floor( (next - sum) * rescale + 0.5 );
+		sum  += fimpulse [i];
+		next += fimpulse [i + BLIP_RES];
+	}
+	adjust_impulse( impulses, width, (long) base_unit );
+	return size;
+}
+
+struct eq { const char* name; int treble; long rolloff; };
+static const struct eq eqs [6] = { {"nes",-1,80}, {"famicom",-15,80}, {"tv",-12,180},
+                                   {"flat",0,1}, {"crisp",5,1}, {"tinny",-47,2000} };
+static const long rates [4] = { 32000, 44100, 48000, 96000 };
+
+static void dump_quality( int q )
+{
+	int e, r, i;
+	for ( e = 0; e < 6; e++ )
+	for ( r = 0; r < 4; r++ )
+	{
+		short imp [512];
+		int n = kernel( imp, q, eqs [e].treble, eqs [e].rolloff, rates [r] );
+		printf( "/* q=%d eq=%s rate=%ld */\n", q, eqs [e].name, rates [r] );
+		printf( "static const short bk_q%d_e%d_r%d[%d] = {\n", q, e, r, n );
+		for ( i = 0; i < n; i++ )
+			printf( "%d,%s", (int) imp [i], (i % 12 == 11) ? "\n" : " " );
+		printf( "\n};\n" );
+	}
+}
+
+int main(void)
+{
+	static const int qv [2] = { 8, 12 };
+	int qi, e, r;
+	printf( "/* Auto-generated by tools/gen_blip_kernels.c. Do not edit by hand.\n" );
+	printf( " * Baked Blip synth base kernels for QuickNES's fixed EQ x rate x quality\n" );
+	printf( " * space. Regenerate if an EQ preset, supported rate, or quality changes. */\n" );
+	printf( "#ifndef BLIP_KERNELS_H\n#define BLIP_KERNELS_H\n\n" );
+	dump_quality( 8 );
+	dump_quality( 12 );
+	printf( "\nstatic const short* blip_lookup_kernel(int width, int treble,\n" );
+	printf( "                                       long rolloff, long rate, int* out_n)\n{\n" );
+	for ( qi = 0; qi < 2; qi++ )
+	{
+		printf( "  if (width == %d) {\n", qv [qi] );
+		for ( e = 0; e < 6; e++ )
+		for ( r = 0; r < 4; r++ )
+			printf( "    if (treble == %d && rolloff == %ld && rate == %ld) { *out_n = (int)(sizeof bk_q%d_e%d_r%d/sizeof(short)); return bk_q%d_e%d_r%d; }\n",
+				eqs [e].treble, eqs [e].rolloff, rates [r], qv [qi], e, r, qv [qi], e, r );
+		printf( "  }\n" );
+	}
+	printf( "  (void)treble; (void)rolloff; (void)rate; *out_n = 0; return 0;\n}\n\n" );
+	printf( "#endif /* BLIP_KERNELS_H */\n" );
+	return 0;
+}

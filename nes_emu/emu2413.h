@@ -1,46 +1,42 @@
 #ifndef EMU2413_H
 #define EMU2413_H
 
+#include <stdint.h>
+#include <retro_inline.h>
+
 typedef signed int     e_int;
 typedef unsigned int   e_uint;
-typedef signed char    e_int8;
-typedef unsigned char  e_uint8;
-typedef signed short   e_int16;
-typedef unsigned short e_uint16;
-typedef signed int     e_int32;
-typedef unsigned int   e_uint32;
-
-#define INLINE inline
+typedef int8_t         e_int8;
+typedef uint8_t        e_uint8;
+typedef int16_t        e_int16;
+typedef uint16_t       e_uint16;
+typedef int32_t        e_int32;
+typedef uint32_t       e_uint32;
 
 /* Size of Sintable ( 8 -- 18 can be used. 9 recommended.)*/
-#define PG_BITS 9              
+#define PG_BITS 9
 #define PG_WIDTH (1<<PG_BITS)
 
 /* Phase increment counter */
 #define DP_BITS 18
 #define DP_WIDTH (1<<DP_BITS)
 #define DP_BASE_BITS (DP_BITS - PG_BITS)
-                            
-/* Dynamic range (Accuracy of sin table) */
+
+/* Dynamic range (Accuracy of sin table): 48 dB over 1<<DB_BITS steps */
 #define DB_BITS 8
-#define DB_STEP (48.0/(1<<DB_BITS))
 #define DB_MUTE (1<<DB_BITS)
 
-/* Dynamic range of envelope */
-#define EG_STEP 0.375
+/* Dynamic range of envelope: 0.375 dB per step */
 #define EG_BITS 7
 #define EG_MUTE (1<<EG_BITS)
 
-/* Dynamic range of total level */
-#define TL_STEP 0.75
-#define TL_BITS 6   
+/* Dynamic range of total level: 0.75 dB per step */
+#define TL_BITS 6
 #define TL_MUTE (1<<TL_BITS)
 
-/* Dynamic range of sustine level */
-#define SL_STEP 3.0
-#define SL_BITS 4  
+/* Dynamic range of sustine level: 3 dB per step */
+#define SL_BITS 4
 #define SL_MUTE (1<<SL_BITS)
-
 
 /* Bits for Pitch and Amp modulator */
 #define PM_PG_BITS 8
@@ -52,21 +48,6 @@ typedef unsigned int   e_uint32;
 #define AM_DP_BITS 16
 #define AM_DP_WIDTH (1<<AM_DP_BITS)
 
-
-#ifdef EMU2413_DLL_EXPORTS
-  #define EMU2413_API __declspec(dllexport)
-#elif defined(EMU2413_DLL_IMPORTS)
-  #define EMU2413_API __declspec(dllimport)
-#else
-  #define EMU2413_API
-#endif
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-#define PI 3.14159265358979323846
-
 enum {OPLL_VRC7_TONE=0} ;
 
 /* voice data */
@@ -77,7 +58,7 @@ typedef struct {
 /* slot */
 typedef struct {
 
-  OPLL_PATCH patch;  
+  OPLL_PATCH patch;
 
   e_int32 type ;          /* 0 : modulator 1 : carrier */
 
@@ -86,7 +67,7 @@ typedef struct {
   e_int32 output[2] ;   /* Output value of slot */
 
   /* for Phase Generator (PG) */
-  e_uint16 *sintbl ;    /* Wavetable */
+  const e_uint16 *sintbl ;    /* Wavetable */
   e_uint32 phase ;      /* Phase */
   e_uint32 dphase ;     /* Phase increment amount */
   e_uint32 pgout ;      /* output */
@@ -108,18 +89,12 @@ typedef struct {
 /* Mask */
 #define OPLL_MASK_CH(x) (1<<(x))
 
-/* opll */
+/* opll. The wave, LFO, level and rate tables are fixed at the NES clock
+ * and are read in place from emu2413_tables.h. */
 typedef struct {
 
   e_uint32 adr ;
   e_int32 out ;
-
-#ifndef EMU2413_COMPACTION
-  e_uint32 realstep ;
-  e_uint32 oplltime ;
-  e_uint32 opllstep ;
-  e_int32 prev, next ;
-#endif
 
   /* Register */
   e_uint8 LowFreq[6];
@@ -138,8 +113,6 @@ typedef struct {
   e_int32 am_phase ;
   e_int32 lfo_am ;
 
-  e_uint32 quality;
-
   /* Channel Data */
   e_int32 patch_number[6];
   e_int32 key_status[6] ;
@@ -152,67 +125,51 @@ typedef struct {
   /* Input clock */
   e_uint32 clk;
 
-  /* WaveTable for each envelope amp */
-  e_uint16 fullsintable[PG_WIDTH];
-  e_uint16 halfsintable[PG_WIDTH];
-
-  e_uint16 *waveform[2];
-
-  /* LFO Table */
-  e_int32 pmtable[PM_PG_WIDTH];
-  e_int32 amtable[AM_PG_WIDTH];
-    
-  /* Phase delta for LFO */
-  e_uint32 pm_dphase;
-  e_uint32 am_dphase;
- 
-  /* dB to Liner table */
-  e_int16 DB2LIN_TABLE[(DB_MUTE + DB_MUTE) * 2];  
-
-  /* Liner to Log curve conversion table (for Attack rate). */
-  e_uint16 AR_ADJUST_TABLE[1 << EG_BITS];
-
-  /* Phase incr table for Attack */
-  e_uint32 dphaseARTable[16][16];
-
-  /* Phase incr table for Decay and Release */
-  e_uint32 dphaseDRTable[16][16];
-
-  /* KSL + TL Table */
-  e_uint32 tllTable[16][8][1 << TL_BITS][4];
-  e_int32 rksTable[2][8][2];
-
-  /* Phase incr table for PG */  
-  e_uint32 dphaseTable[512][8][16];
 } OPLL ;
 
-/* Create Object */
-EMU2413_API OPLL *OPLL_new(e_uint32 clk) ;
-EMU2413_API void OPLL_delete(OPLL *) ;
+typedef struct {
+	e_int32 feedback;
+	e_int32 output[2];
+	e_uint32 phase;
+	e_uint32 pgout;
+	e_int32 eg_mode;
+	e_uint32 eg_phase;
+	e_uint32 eg_dphase;
+	e_uint32 egout;
+} OPLL_SLOT_STATE;
+
+typedef struct {
+	e_uint32 pm_phase;
+	e_int32 am_phase;
+	OPLL_SLOT_STATE slot[6 * 2];
+} OPLL_STATE;
+
+/* Set up an instance in caller-provided storage */
+void OPLL_init(OPLL *, e_uint32 clk) ;
 
 /* Setup */
-EMU2413_API void OPLL_reset(OPLL *) ;
-//EMU2413_API void OPLL_set_rate(OPLL *opll, e_uint32 r) ;
+void OPLL_reset(OPLL *) ;
 
 /* Port/Register access */
-EMU2413_API void OPLL_writeIO(OPLL *, e_uint32 reg, e_uint32 val) ;
-EMU2413_API void OPLL_writeReg(OPLL *, e_uint32 reg, e_uint32 val) ;
+void OPLL_writeIO(OPLL *, e_uint32 reg, e_uint32 val) ;
+void OPLL_writeReg(OPLL *, e_uint32 reg, e_uint32 val) ;
 
 /* Synthsize */
-EMU2413_API e_int16 OPLL_calc(OPLL *) ;
+e_int16 OPLL_calc(OPLL *) ;
 /* or */
-EMU2413_API void OPLL_run(OPLL *) ;
-EMU2413_API e_uint32 OPLL_calcCh(OPLL *, e_uint32 ch) ;
+void OPLL_run(OPLL *) ;
+e_uint32 OPLL_calcCh(OPLL *, e_uint32 ch) ;
 
 /* Misc */
-EMU2413_API void OPLL_forceRefresh(OPLL *) ;
+void OPLL_forceRefresh(OPLL *) ;
 
 /* Channel Mask */
-EMU2413_API e_uint32 OPLL_setMask(OPLL *, e_uint32 mask) ;
-EMU2413_API e_uint32 OPLL_toggleMask(OPLL *, e_uint32 mask) ;
+e_uint32 OPLL_setMask(OPLL *, e_uint32 mask) ;
+e_uint32 OPLL_toggleMask(OPLL *, e_uint32 mask) ;
 
-#ifdef __cplusplus
-}
-#endif
+/* State */
+int OPLL_serialize_size(void);
+void OPLL_serialize(const OPLL * opll, OPLL_STATE* state);
+void OPLL_deserialize(OPLL * opll, const OPLL_STATE* state);
 
 #endif

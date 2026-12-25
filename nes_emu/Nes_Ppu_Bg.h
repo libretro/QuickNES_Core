@@ -1,69 +1,81 @@
-while ( true )
+/* Background tile row drawing, included by Nes_Ppu_Rendering.c once per
+combination of CLIPPED and BG_EXGRAFIX. Draws 'count' tiles from 'nametable'
+starting at 'addr', then 'count2' tiles from 'nametable2'. */
+
+for ( ;; )
 {
 	while ( count-- )
 	{
 #ifdef BG_EXGRAFIX
-		// MMC5 extended-attribute mode: the per-tile ExRAM byte supplies both
-		// the 4 KiB CHR bank and the 2-bit palette for this background tile.
-		int const exbyte = exgrafix_exram [addr & 0x3ff];
-		unsigned long offset = (exbyte >> 6 & 3) * attrib_factor + this->palette_offset;
-		cache_t const* lines = this->get_bg_tile_ex( exbyte, nametable [addr] );
+		/* MMC5 extended-attribute mode: the per-tile ExRAM byte supplies both
+		the 4 KiB CHR bank and the 2-bit palette for this background tile. */
+		int const exbyte = ppu->exgrafix_exram [addr & 0x3ff];
+		uint32_t const offset = (exbyte >> 6 & 3) * attrib_factor + palette_offset;
+		ptrdiff_t const tile_offset =
+				((((int32_t) (exbyte & 0x3f) << 12) + ppu->exgrafix_chr_base) +
+				nametable [addr] * nes_ppu_bytes_per_tile) & ppu->exgrafix_chr_mask;
 #else
-		int attrib = attr_table [addr >> 2 & 0x07];
-		attrib >>= (addr >> 4 & 4) | (addr & 2);
-		unsigned long offset = (attrib & 3) * attrib_factor + this->palette_offset;
-		
-		// draw one tile
-		cache_t const* lines = this->get_bg_tile( nametable [addr] + bg_bank );
+		int const attrib = attr_table [addr >> 2 & 0x07] >> ((addr >> 4 & 4) | (addr & 2));
+		uint32_t const offset = (attrib & 3) * attrib_factor + palette_offset;
+		ptrdiff_t tile_offset;
 #endif
+		ppu_cache_t const* lines;
 		uint8_t* p = pixels;
-		addr++;
-		pixels += 8; // next tile
 		
-		if ( !clipped )
+#ifndef BG_EXGRAFIX
+		NES_PPU_MAP_CHR_ADDR( ppu, (nametable [addr] + bg_bank) * nes_ppu_bytes_per_tile, tile_offset )
+#endif
+		lines = (ppu_cache_t const*) (ppu->tile_cache + tile_offset);
+		addr++;
+		pixels += 8; /* next tile */
+		
+#if !CLIPPED
 		{
-			// optimal case: no clipping
-			for ( int n = 4; n--; )
+			/* optimal case: no clipping */
+			int n;
+			for ( n = 4; n--; )
 			{
-				unsigned long line = *lines++;
-				((unaligned_uint32_t*) p) [0].val = (line >> 4 & mask) + offset;
-				((unaligned_uint32_t*) p) [1].val = (line      & mask) + offset;
+				uint32_t line = *lines++;
+				retro_unaligned32( p     ) = (line >> 4 & mask) + offset;
+				retro_unaligned32( p + 4 ) = (line      & mask) + offset;
 				p += row_bytes;
-				((unaligned_uint32_t*) p) [0].val = (line >> 6 & mask) + offset;
-				((unaligned_uint32_t*) p) [1].val = (line >> 2 & mask) + offset;
+				retro_unaligned32( p     ) = (line >> 6 & mask) + offset;
+				retro_unaligned32( p + 4 ) = (line >> 2 & mask) + offset;
 				p += row_bytes;
 			}
 		}
-		else
+#else
 		{
+			int n;
 			lines += fine_y >> 1;
 			
 			if ( fine_y & 1 )
 			{
-				unsigned long line = *lines++;
-				((unaligned_uint32_t*) p) [0].val = (line >> 6 & mask) + offset;
-				((unaligned_uint32_t*) p) [1].val = (line >> 2 & mask) + offset;
+				uint32_t line = *lines++;
+				retro_unaligned32( p     ) = (line >> 6 & mask) + offset;
+				retro_unaligned32( p + 4 ) = (line >> 2 & mask) + offset;
 				p += row_bytes;
 			}
 			
-			for ( int n = height >> 1; n--; )
+			for ( n = height >> 1; n--; )
 			{
-				unsigned long line = *lines++;
-				((unaligned_uint32_t*) p) [0].val = (line >> 4 & mask) + offset;
-				((unaligned_uint32_t*) p) [1].val = (line      & mask) + offset;
+				uint32_t line = *lines++;
+				retro_unaligned32( p     ) = (line >> 4 & mask) + offset;
+				retro_unaligned32( p + 4 ) = (line      & mask) + offset;
 				p += row_bytes;
-				((unaligned_uint32_t*) p) [0].val = (line >> 6 & mask) + offset;
-				((unaligned_uint32_t*) p) [1].val = (line >> 2 & mask) + offset;
+				retro_unaligned32( p     ) = (line >> 6 & mask) + offset;
+				retro_unaligned32( p + 4 ) = (line >> 2 & mask) + offset;
 				p += row_bytes;
 			}
 			
 			if ( height & 1 )
 			{
-				unsigned long line = *lines;
-				((unaligned_uint32_t*) p) [0].val = (line >> 4 & mask) + offset;
-				((unaligned_uint32_t*) p) [1].val = (line      & mask) + offset;
+				uint32_t line = *lines;
+				retro_unaligned32( p     ) = (line >> 4 & mask) + offset;
+				retro_unaligned32( p + 4 ) = (line      & mask) + offset;
 			}
-		} 
+		}
+#endif
 	}
 	
 	count = count2;

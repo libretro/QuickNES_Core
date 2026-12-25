@@ -1,71 +1,54 @@
+/* NES non-linear audio buffers */
 
-// NES non-linear audio buffer
-
-// Nes_Emu 0.7.0
+/* Nes_Emu 0.7.0 */
 
 #ifndef NES_BUFFER_H
 #define NES_BUFFER_H
 
 #include "Multi_Buffer.h"
-class Nes_Apu;
+#include "Effects_Buffer.h"
 
-class Nes_Nonlinearizer {
-private:
-	enum { table_bits = 11 };
-	enum { table_size = 1 << table_bits };
-	int16_t table [table_size];
-	Nes_Apu* apu;
-	long accum;
-	long prev;
-	
-	long extra_accum;
-	long extra_prev;
-	bool extra_valid; // see Blip_Buffer.h
-public:
-	Nes_Nonlinearizer();
-	bool enabled;
-	void clear();
-	void set_apu( Nes_Apu* a ) { apu = a; }
-	Nes_Apu* enable( bool, Blip_Buffer* tnd );
-	long make_nonlinear( Blip_Buffer& buf, long count );
-	void SaveAudioBufferState();
-	void RestoreAudioBufferState();
-};
+struct nes_apu;
 
-class Nes_Buffer : public Multi_Buffer {
-public:
-	Nes_Buffer();
-	~Nes_Buffer();
-	
-	// Setup APU for use with buffer, including setting its output to this buffer.
-	// If you're using Nes_Emu, this is automatically called for you.
-	void set_apu( Nes_Apu* apu ) { nonlin.set_apu( apu ); }
-	
-	// Enable/disable non-linear output
-	void enable_nonlinearity( bool = true );
-	
-	// Blip_Buffer to output other sound chips to
-	Blip_Buffer* buffer() { return &buf; }
-	
-	// See Multi_Buffer.h
-	const char *set_sample_rate( long rate, int msec = blip_default_length );
+/* Shapes the triangle/noise/DMC mix through the 2A03's non-linear DAC curve */
+typedef struct nes_nonlinearizer
+{
+	struct nes_apu* apu;
+	int32_t accum;
+	int32_t prev;
+	int32_t extra_accum;
+	int32_t extra_prev;
+	int extra_valid; /* see Blip_Buffer.h */
+	int enabled;
+} nes_nonlinearizer_t;
 
-	void clock_rate( long );
-	void bass_freq( int );
-	void clear();
-	channel_t channel( int );
-	void end_frame( blip_time_t, bool unused = true );
-	long samples_avail() const;
-	long read_samples( blip_sample_t*, long );
-	
-private:
-	Blip_Buffer buf;
-	Blip_Buffer tnd;
-	Nes_Nonlinearizer nonlin;
-	friend Multi_Buffer* set_apu( Nes_Buffer*, Nes_Apu* );
-public:
-	virtual void SaveAudioBufferState();
-	virtual void RestoreAudioBufferState();
-};
+/* Mono buffer with non-linear sound */
+typedef struct nes_buffer
+{
+	multi_buffer_t base;
+	nes_nonlinearizer_t nonlin;
+	blip_buffer_t buf; /* squares and other sound chips */
+	blip_buffer_t tnd; /* triangle, noise and DMC */
+} nes_buffer_t;
+
+void nes_buffer_init( nes_buffer_t* );
+
+/* Enable/disable non-linear output */
+void nes_buffer_enable_nonlinearity( nes_buffer_t*, int enabled );
+
+/* Effects_Buffer with non-linear sound; outputs stereo sample pairs */
+typedef struct nes_effects_buffer
+{
+	effects_buffer_t base;
+	nes_nonlinearizer_t nonlin;
+} nes_effects_buffer_t;
+
+void nes_effects_buffer_init( nes_effects_buffer_t* );
+
+/* Enable/disable non-linear output */
+void nes_effects_buffer_enable_nonlinearity( nes_effects_buffer_t*, int enabled );
+
+/* See Effects_Buffer.h for reference */
+void nes_effects_buffer_config( nes_effects_buffer_t*, const effects_config_t* );
 
 #endif

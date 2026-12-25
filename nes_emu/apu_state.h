@@ -1,46 +1,42 @@
+/* NES APU state snapshot support */
 
-// NES APU state snapshot support
-
-// Nes_Snd_Emu 0.1.7
+/* Nes_Snd_Emu 0.1.7 */
 
 #ifndef APU_STATE_H
 #define APU_STATE_H
 
-#include <stdint.h>
 #include "blargg_common.h"
 
-struct apu_state_t
+typedef uint8_t apu_env_state_t [3]; /* delay, env, written */
+
+typedef struct apu_square_state
 {
-	typedef uint8_t env_t [3];
-	/*struct env_t {
-		uint8_t delay;
-		uint8_t env;
-		uint8_t written;
-	};*/
-	
-	struct apu_t {
-		uint8_t w40xx [0x14]; // $4000-$4013
-		uint8_t w4015; // enables
-		uint8_t w4017; // mode
+	uint16_t delay;
+	apu_env_state_t env;
+	uint8_t length_counter;
+	uint8_t phase;
+	uint8_t swp_delay;
+	uint8_t swp_reset;
+	uint8_t unused2 [1];
+} apu_square_state_t;
+
+typedef struct apu_state
+{
+	struct
+	{
+		uint8_t w40xx [0x14]; /* $4000-$4013 */
+		uint8_t w4015; /* enables */
+		uint8_t w4017; /* mode */
 		uint16_t frame_delay;
 		uint8_t frame_step;
 		uint8_t irq_flag;
 	} apu;
 	
-	struct square_t {
-		uint16_t delay;
-		env_t env;
-		uint8_t length_counter;
-		uint8_t phase;
-		uint8_t swp_delay;
-		uint8_t swp_reset;
-		uint8_t unused2 [1];
-	};
+	apu_square_state_t square1;
+	apu_square_state_t square2;
 	
-	square_t square1;
-	square_t square2;
-	
-	struct triangle_t {
+	struct
+	{
 		uint16_t delay;
 		uint8_t length_counter;
 		uint8_t phase;
@@ -48,14 +44,16 @@ struct apu_state_t
 		uint8_t linear_mode;
 	} triangle;
 	
-	struct noise_t {
+	struct
+	{
 		uint16_t delay;
-		env_t env;
+		apu_env_state_t env;
 		uint8_t length_counter;
 		uint16_t shift_reg;
 	} noise;
 	
-	struct dmc_t {
+	struct
+	{
 		uint16_t delay;
 		uint16_t remain;
 		uint16_t addr;
@@ -66,12 +64,8 @@ struct apu_state_t
 		uint8_t silence;
 		uint8_t irq_flag;
 	} dmc;
-	
-	//uint8_t length_counters [4];
-	
-	enum { tag = 0x41505552 }; // 'APUR'
-	void swap();
-};
-BOOST_STATIC_ASSERT( sizeof (apu_state_t) == 72 );
+} apu_state_t;
+
+NES_STATIC_ASSERT( apu_state_size_check, sizeof (apu_state_t) == 72 );
 
 #endif

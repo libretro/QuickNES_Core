@@ -30,7 +30,8 @@ enum { nes_ppu_nt_ram_size = 0x1000 };
 enum { nes_ppu_chr_addr_size = 0x2000 };
 enum { nes_ppu_chr_page_size = 0x400 };
 enum { nes_ppu_bytes_per_tile = 16 };
-enum { nes_ppu_chr_tile_count = nes_ppu_chr_addr_size / nes_ppu_bytes_per_tile };
+enum { nes_ppu_max_chr_ram = 0x8000 };
+enum { nes_ppu_max_ram_tiles = nes_ppu_max_chr_ram / nes_ppu_bytes_per_tile };
 enum { nes_ppu_mini_offscreen_height = 16 }; /* double-height sprite */
 
 enum { nes_ppu_scanline_len = 341 };
@@ -66,7 +67,7 @@ typedef struct nes_ppu
 	uint32_t palette_offset;
 	int palette_changed;
 	int any_tiles_modified;
-	int chr_is_writable;
+	int chr_is_writable; /* 1 if any of it is */
 	
 	/* Mapping. A CHR address plus its page's entry is an offset into the
 	CHR data and into the tile cache. */
@@ -77,14 +78,15 @@ typedef struct nes_ppu
 	uint8_t mmc24_latched [2];
 	
 	/* CHR data */
-	uint8_t const* chr_data; /* points to chr ram when there is no read-only data */
-	int32_t chr_size;
+	uint8_t* chr_data;     /* ROM, then RAM; only the RAM may be written */
+	int32_t chr_size;      /* of both */
+	int32_t chr_ram_start; /* offset of the RAM, chr_size if there is none */
 	
 	/* CHR cache */
 	uint8_t* tile_cache;
 	uint8_t* flipped_tiles;
-	uint8_t* tile_cache_mem; /* allocation, when the cache isn't chr_ram_cache */
-	uint32_t modified_tiles [nes_ppu_chr_tile_count / 32]; /* one bit per CHR RAM tile, in byte order */
+	uint8_t* tile_cache_mem; /* allocation, when chr_ram and chr_ram_cache aren't used */
+	uint32_t modified_tiles [nes_ppu_max_ram_tiles / 32]; /* one bit per CHR RAM tile, in byte order */
 	
 	/* Rendering */
 	int sprite_limit;
@@ -132,9 +134,9 @@ typedef struct nes_ppu
 	uint8_t spr_ram [0x100];
 	uint8_t sprite_scanlines [nes_ppu_image_height]; /* number of sprites on each scanline */
 	uint8_t nt_ram [nes_ppu_nt_ram_size];
-	uint8_t chr_ram [nes_ppu_chr_addr_size];
+	uint8_t chr_ram [nes_ppu_chr_addr_size]; /* the usual 8K, when that is all the CHR */
 	
-	/* tile cache for CHR RAM: normal tiles, then horizontally flipped ones */
+	/* tile cache for it: normal tiles, then horizontally flipped ones */
 	ppu_cache_t chr_ram_cache [nes_ppu_chr_addr_size / 4 * 2];
 	
 	union
@@ -148,7 +150,7 @@ void nes_ppu_init( nes_ppu_t*, struct nes_core* );
 void nes_ppu_reset( nes_ppu_t*, int full_reset );
 
 /* Setup */
-nes_err_t nes_ppu_open_chr( nes_ppu_t*, const uint8_t*, int32_t size );
+nes_err_t nes_ppu_open_chr( nes_ppu_t*, uint8_t const* rom, int32_t rom_size, int32_t ram_size );
 void nes_ppu_rebuild_chr( nes_ppu_t*, uint32_t begin, uint32_t end );
 void nes_ppu_close_chr( nes_ppu_t* );
 
@@ -177,7 +179,7 @@ void nes_ppu_draw_background( nes_ppu_t*, int start, int count );
 void nes_ppu_draw_scanlines( nes_ppu_t*, int start, int count, uint8_t* pixels, ptrdiff_t pitch, int mode );
 void nes_ppu_run_hblank( nes_ppu_t*, int count );
 void nes_ppu_capture_palette( nes_ppu_t* );
-void nes_ppu_update_tiles( nes_ppu_t*, int first_tile );
+void nes_ppu_update_tiles( nes_ppu_t* );
 
 #define nes_ppu_render_until( ppu, t ) \
 	{ if ( (t) > (ppu)->next_sprites_time ) nes_ppu_render_until_( ppu, t ); }
@@ -230,24 +232,23 @@ ptrdiff_t nes_ppu_map_chr_addr_mmc24( nes_ppu_t*, unsigned a );
 /* Write to $2007; returns the bits of the VRAM address that changed */
 static INLINE int nes_ppu_write_2007( nes_ppu_t* ppu, int data )
 {
-	enum { divisor = nes_ppu_bytes_per_tile * 8 };
 	int addr = ppu->st.vram_addr;
 	int changed = addr + ppu->addr_inc;
-	int mod_index = (unsigned) addr / divisor % (0x4000 / divisor);
 	ppu->st.vram_addr = (uint16_t) changed;
 	changed ^= addr;
 	addr &= 0x3fff;
 	
-	/* use index into modified_tiles [] since it's calculated sooner than addr is masked */
-	if ( (unsigned) mod_index < 0x2000 / divisor )
+	if ( addr < 0x2000 )
 	{
-		/* Avoid overhead of checking for read-only CHR; if that is the case,
-		this modification will be ignored. */
-		uint8_t* const modified_tiles = (uint8_t*) ppu->modified_tiles;
-		int mod = modified_tiles [mod_index];
-		ppu->chr_ram [addr] = (uint8_t) data;
-		ppu->any_tiles_modified = 1;
-		modified_tiles [mod_index] = (uint8_t) (mod | (1 << ((unsigned) addr / nes_ppu_bytes_per_tile % 8)));
+		ptrdiff_t const offset = ppu->chr_pages [addr / nes_ppu_chr_page_size] + addr;
+		ptrdiff_t const ram_offset = offset - ppu->chr_ram_start;
+		if ( ram_offset >= 0 ) /* ROM ignores it */
+		{
+			unsigned const tile = (unsigned) ram_offset / nes_ppu_bytes_per_tile;
+			ppu->chr_data [offset] = (uint8_t) data;
+			ppu->any_tiles_modified = 1;
+			((uint8_t*) ppu->modified_tiles) [tile / 8] |= 1 << (tile % 8);
+		}
 	}
 	else if ( addr < 0x3f00 )
 	{

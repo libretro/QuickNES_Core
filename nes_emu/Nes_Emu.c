@@ -365,10 +365,9 @@ nes_err_t nes_emu_load_state( nes_emu_t* e, const void* in, size_t size )
 void nes_emu_write_chr( nes_emu_t* e, void const* p, int32_t count, int32_t offset )
 {
 	nes_ppu_t* const ppu = &e->emu.ppu;
-	if ( !ppu->chr_is_writable || offset < 0 || count < 0 ||
-			offset > (int32_t) nes_ppu_chr_addr_size - count )
+	if ( offset < ppu->chr_ram_start || count < 0 || offset > ppu->chr_size - count )
 		return;
-	memcpy( ppu->chr_ram + offset, p, (size_t) count );
+	memcpy( ppu->chr_data + offset, p, (size_t) count );
 	nes_ppu_rebuild_chr( ppu, offset, offset + count );
 }
 

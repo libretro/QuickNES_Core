@@ -82,7 +82,7 @@ size_t nes_core_save_state( nes_core_t* core, void* out, size_t out_size )
 	/* a fourth nametable page in use means all 4K of nametable RAM is */
 	size_t const nametable_size =
 			(ppu->nt_banks [3] >= &ppu->nt_ram [0xC00]) ? nametable_half * 2 : nametable_half;
-	size_t const chr_size = ppu->chr_is_writable ? (size_t) ppu->chr_size : 0;
+	size_t const chr_size = (size_t) (ppu->chr_size - ppu->chr_ram_start);
 	size_t const sram_size = core->sram_present ? nes_core_sram_size : 0;
 	
 	size_t const total = header_size +
@@ -166,7 +166,7 @@ size_t nes_core_save_state( nes_core_t* core, void* out, size_t out_size )
 	PUT_BLOCK( p, NES_NAMETABLE_TAG, ppu->nt_ram, nametable_size )
 	
 	if ( chr_size )
-		PUT_BLOCK( p, NES_CHR_RAM_TAG, ppu->chr_ram, chr_size )
+		PUT_BLOCK( p, NES_CHR_RAM_TAG, ppu->chr_data + ppu->chr_ram_start, chr_size )
 	
 	if ( sram_size )
 		PUT_BLOCK( p, NES_SRAM_TAG, core->sram, sram_size )
@@ -353,7 +353,8 @@ nes_err_t nes_core_load_state( nes_core_t* core, const void* in, size_t size )
 	
 	if ( ppu->chr_is_writable && b.chr_size )
 	{
-		memcpy( ppu->chr_ram, b.chr, NES_MIN( b.chr_size, sizeof ppu->chr_ram ) );
+		size_t const chr_size = (size_t) (ppu->chr_size - ppu->chr_ram_start);
+		memcpy( ppu->chr_data + ppu->chr_ram_start, b.chr, NES_MIN( b.chr_size, chr_size ) );
 		ppu->any_tiles_modified = 1;
 		memset( ppu->modified_tiles, ~0, sizeof ppu->modified_tiles );
 	}

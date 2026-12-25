@@ -76,40 +76,45 @@ void nes_ppu_close_chr( nes_ppu_t* ppu )
 	ppu->flipped_tiles = NULL;
 }
 
-nes_err_t nes_ppu_open_chr( nes_ppu_t* ppu, uint8_t const* new_chr, int32_t chr_data_size )
+nes_err_t nes_ppu_open_chr( nes_ppu_t* ppu, uint8_t const* rom, int32_t rom_size, int32_t ram_size )
 {
 	nes_ppu_close_chr( ppu );
 	
-	ppu->chr_data = new_chr;
-	ppu->chr_size = chr_data_size;
-	ppu->chr_is_writable = 0;
+	ppu->chr_size = rom_size + ram_size;
+	ppu->chr_ram_start = rom_size;
+	ppu->chr_is_writable = ram_size != 0;
 	
-	if ( chr_data_size == 0 )
+	if ( !rom_size && ram_size == sizeof ppu->chr_ram )
 	{
-		/* CHR RAM, with its cache alongside */
+		/* the usual CHR RAM, with its cache alongside */
 		ppu->chr_data = ppu->chr_ram;
-		ppu->chr_size = sizeof ppu->chr_ram;
-		ppu->chr_is_writable = 1;
 		ppu->tile_cache = (uint8_t*) ppu->chr_ram_cache;
 	}
 	else
 	{
-		/* allocate aligned memory for cache */
-		ppu->tile_cache_mem = (uint8_t*) malloc( (size_t) ppu->chr_size * 2 + cache_line_size );
+		/* allocate aligned memory for cache, and any RAM with the ROM before it */
+		size_t const data_size = ram_size ? (size_t) ppu->chr_size : 0;
+		ppu->tile_cache_mem = (uint8_t*) malloc( (size_t) ppu->chr_size * 2 + data_size + cache_line_size );
 		if ( !ppu->tile_cache_mem )
 			return "Out of memory";
 		ppu->tile_cache = ppu->tile_cache_mem + cache_line_size -
 				(size_t) ppu->tile_cache_mem % cache_line_size;
+		if ( ram_size )
+		{
+			ppu->chr_data = ppu->tile_cache + (size_t) ppu->chr_size * 2;
+			memcpy( ppu->chr_data, rom, (size_t) rom_size );
+			memset( ppu->chr_data + rom_size, 0xff, (size_t) ram_size );
+		}
+		else
+		{
+			ppu->chr_data = (uint8_t*) rom; /* never written */
+		}
 	}
 	ppu->flipped_tiles = ppu->tile_cache + ppu->chr_size;
 	
 	/* rebuild cache */
 	ALL_TILES_MODIFIED( ppu )
-	if ( !ppu->chr_is_writable )
-	{
-		ppu->any_tiles_modified = 0;
-		nes_ppu_rebuild_chr( ppu, 0, ppu->chr_size );
-	}
+	nes_ppu_rebuild_chr( ppu, 0, rom_size );
 	
 	return 0;
 }
@@ -197,7 +202,8 @@ void nes_ppu_reset( nes_ppu_t* ppu, int full_reset )
 	{
 		ppu->st.vram_addr = 0;
 		ppu->st.w2003 = 0;
-		memset( ppu->chr_ram, 0xff, sizeof ppu->chr_ram );
+		if ( ppu->chr_is_writable )
+			memset( ppu->chr_data + ppu->chr_ram_start, 0xff, (size_t) (ppu->chr_size - ppu->chr_ram_start) );
 		memset( ppu->nt_ram, 0xff, sizeof ppu->nt_ram );
 		memcpy( ppu->st.palette, initial_palette, sizeof ppu->st.palette );
 	}
@@ -305,9 +311,11 @@ void nes_ppu_rebuild_chr( nes_ppu_t* ppu, uint32_t begin, uint32_t end )
 		update_tile( ppu, index );
 }
 
-void nes_ppu_update_tiles( nes_ppu_t* ppu, int first_tile )
+void nes_ppu_update_tiles( nes_ppu_t* ppu )
 {
 	uint8_t* const modified_tiles = (uint8_t*) ppu->modified_tiles;
+	int const first_tile = ppu->chr_ram_start / nes_ppu_bytes_per_tile;
+	int const end = (ppu->chr_size - ppu->chr_ram_start) / (nes_ppu_bytes_per_tile * 8);
 	int chunk = 0;
 	do
 	{
@@ -336,7 +344,7 @@ void nes_ppu_update_tiles( nes_ppu_t* ppu, int first_tile )
 			while ( ++chunk & 3 );
 		}
 	}
-	while ( chunk < nes_ppu_chr_tile_count / 8 );
+	while ( chunk < end );
 }
 
 /* Sprite max */

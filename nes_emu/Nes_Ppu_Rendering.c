@@ -409,7 +409,7 @@ void nes_ppu_draw_scanlines( nes_ppu_t* ppu, int start, int count,
 		if ( ppu->any_tiles_modified && ppu->chr_is_writable )
 		{
 			ppu->any_tiles_modified = 0;
-			nes_ppu_update_tiles( ppu, 0 );
+			nes_ppu_update_tiles( ppu );
 		}
 		
 		if ( draw_mode & bg_mask )

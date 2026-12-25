@@ -218,10 +218,8 @@ void nes_emu_set_palette_range( nes_emu_t*, int begin, int end );
 /* Access to emulated memory, for viewer/cheater/debugger */
 
 /* CHR */
-#define nes_emu_chr_mem( e ) \
-	(nes_emu_cart( e )->chr_size ? nes_emu_cart( e )->chr : (e)->emu.ppu.chr_ram)
-#define nes_emu_chr_size( e ) \
-	(nes_emu_cart( e )->chr_size ? nes_emu_cart( e )->chr_size : (int32_t) nes_ppu_chr_addr_size)
+#define nes_emu_chr_mem( e )  ((uint8_t const*) (e)->emu.ppu.chr_data)
+#define nes_emu_chr_size( e ) ((e)->emu.ppu.chr_size)
 
 /* Change CHR RAM contents; has no effect on a cartridge with CHR ROM */
 void nes_emu_write_chr( nes_emu_t*, void const*, int32_t count, int32_t offset );

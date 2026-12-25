@@ -7,6 +7,10 @@
  * of one, can be compared write by write. (Before a mapper's registers have
  * all been written, differences can come from its power-on state.)
  *
+ * With CHR RAM, each page is tagged with its address and the number of the
+ * write once it has been read, so what is read next shows which bank the
+ * tags went to. Until they are all tagged that shows the power-on contents.
+ *
  * Then, if asked to, it makes the given writes, allows interrupts and
  * counts loops of 10 cycles until one arrives.
  *
@@ -159,6 +163,11 @@ int main(int argc, char **argv)
    LDA_ABS(0x2007);
    LDA_ABS(0x2007); JSR(add);
    LDA_ABS(0x2007); JSR(add);
+   if (!chr || mapper == 119)                     /* tag the RAM */
+   {
+      b3(0x8E, 0x2006); LDA_IMM(0); STA_ABS(0x2006);
+      b3(0x8E, 0x2007); LDA_ZP(0x10); STA_ABS(0x2007);
+   }
    b(0xE8); b(0xE8); b(0xE8); b(0xE8);            /* INX */
    b2(0xE0, 0x20); BNE(l);
    for (k = 0; k < 2; k++)

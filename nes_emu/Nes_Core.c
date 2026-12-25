@@ -80,7 +80,7 @@ nes_err_t nes_core_open( nes_core_t* core, nes_cart_t const* new_cart )
 	if ( !nes_mapper_create( &core->mapper, new_cart, core ) )
 		return nes_unsupported_mapper;
 	
-	if ( (err = nes_ppu_open_chr( &core->ppu, new_cart->chr, new_cart->chr_size )) != 0 )
+	if ( (err = nes_ppu_open_chr( &core->ppu, new_cart->chr, new_cart->chr_size, new_cart->chr_ram_size )) != 0 )
 		return err;
 	
 	core->cart = new_cart;

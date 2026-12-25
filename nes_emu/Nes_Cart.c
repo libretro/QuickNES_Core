@@ -32,6 +32,7 @@ void nes_cart_init( nes_cart_t* cart )
 	cart->owned = NULL;
 	cart->prg_size = 0;
 	cart->chr_size = 0;
+	cart->chr_ram_size = 0;
 	cart->mapper = 0;
 	cart->submapper = 0;
 }
@@ -40,6 +41,32 @@ void nes_cart_clear( nes_cart_t* cart )
 {
 	free( cart->owned );
 	nes_cart_init( cart );
+}
+
+/* Size of the CHR RAM, from a NES 2.0 header or else by board */
+static int32_t chr_ram_size( nes_cart_t const* cart, uint8_t const* in )
+{
+	int const mapper = nes_cart_mapper_code( cart );
+	
+	if ( cart->chr_size )
+		return mapper == 119 ? 0x2000 : 0; /* the one board here with both */
+	
+	if ( (in [7] & 0x0C) == 0x08 && in [11] )
+	{
+		int const volatile_shift = in [11] & 0x0F;
+		int const battery_shift  = in [11] >> 4;
+		int const shift = (volatile_shift > battery_shift) ? volatile_shift : battery_shift;
+		return (shift >= 9) ? 0x8000 : (shift == 8) ? 0x4000 : 0x2000;
+	}
+	
+	switch ( mapper )
+	{
+	case 13: return 0x4000;
+	case 28:
+	case 29:
+	case 30: return 0x8000;
+	}
+	return 0x2000;
 }
 
 nes_err_t nes_cart_load_ines( nes_cart_t* cart, const void* data, size_t size, int borrow )
@@ -112,6 +139,7 @@ nes_err_t nes_cart_load_ines( nes_cart_t* cart, const void* data, size_t size, i
 	}
 	cart->prg_size = (int32_t) prg_size;
 	cart->chr_size = (int32_t) chr_size;
+	cart->chr_ram_size = chr_ram_size( cart, in );
 	
 	return 0;
 }

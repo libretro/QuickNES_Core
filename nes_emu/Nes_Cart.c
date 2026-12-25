@@ -70,7 +70,9 @@ static int32_t chr_ram_size( nes_cart_t const* cart, uint8_t const* in )
 		{
 		case 74:
 		case 191:
-		case 194: return 0x800;
+		case 194:
+		case 252:
+		case 253: return 0x800;
 		case 192:
 		case 195: return 0x1000;
 		case 176: /* some have it, of any size */
@@ -221,6 +223,10 @@ nes_err_t nes_cart_load_ines( nes_cart_t* cart, const void* data, size_t size, i
 	/* 191 has a register if there is CHR ROM for it to select */
 	if ( (flags2 & 0x0C) != 0x08 && nes_cart_mapper_code( cart ) == 191 )
 		cart->submapper = (cart->chr_size > 0x20000);
+	
+	/* 83 has variants for more of either */
+	if ( (flags2 & 0x0C) != 0x08 && nes_cart_mapper_code( cart ) == 83 )
+		cart->submapper = (chr_size == 0x80000) ? 1 : (prg_size == 0x100000) ? 2 : (prg_size == 0x80000) ? 3 : 0;
 	
 	/* 176 is one of several boards. Those with a battery are 2, and just some
 	sizes are 0. */

@@ -198,6 +198,75 @@ static const case_t cases[] = {
    { "249: pattern 7, at another address", 249, -1, 16, 32,
       { { 0x5ABC, 7 }, { 0x8000, 2 }, { 0x8001, 0x04 }, { 0x8000, 6 }, { 0x8001, 0x02 } },
       { 0x10, X, 0x1E, 0x1F }, { X, X, X, X, 0x20, X, X, X }, 0, 0 },
+   { "40: one bank changes", 40, -1, 4, 1,
+      { { 0xE000, 0x3 } },
+      { 4, 5, 3, 7 }, { X, X, X, X, X, X, X, X }, 0x7FF0, 0x06 },
+   { "40: the multicart, 16 KiB twice", 40, 1, 8, 4,
+      { { 0xC02A, 0x0 } },
+      { 0xA, 0xB, 0xA, 0xB }, { 8, 9, X, X, X, X, X, X }, 0, 0 },
+   { "40: the multicart, 32 KiB", 40, 1, 8, 4,
+      { { 0xC058, 0x0 } },
+      { 0xC, 0xD, 0xE, 0xF }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "42: PRG at $6000", 42, -1, 8, 16,
+      { { 0x8000, 0x5 }, { 0xE000, 0x9 } },
+      { 0xC, 0xD, 0xE, 0xF }, { 0x28, 0x29, X, X, X, X, X, X }, 0x7FF0, 0x09 },
+   { "43: swapped", 43, -1, 5, 1,
+      { { 0x4022, 0x4 }, { 0x4120, 0x1 } },
+      { 1, 0, 6, 8 }, { X, X, X, X, X, X, X, X }, 0x7FF0, 0x00 },
+   { "50: scrambled bank bits", 50, -1, 8, 0,
+      { { 0x4020, 0xB } },
+      { 8, 9, 0xD, 0xB }, { X, X, X, X, X, X, X, X }, 0x7FF0, 0x0F },
+   { "56: all four banks have a high bit", 56, -1, 16, 16,
+      { { 0xE000, 0x1 }, { 0xF003, 0x5 }, { 0xF000, 0x0 }, { 0xE000, 0x2 }, { 0xF001, 0x16 }, { 0xE000, 0x0 }, { 0xFC03, 0x47 } },
+      { 0, 0x16, 0x10, 0xF }, { X, X, X, 0x47, X, X, X, X }, 0, 0 },
+   { "142: PRG at $6000", 142, -1, 8, 0,
+      { { 0xE000, 0x4 }, { 0xF000, 0x6 }, { 0xE000, 0x3 }, { 0xF000, 0x2 } },
+      { 0, 0, 2, 0xF }, { X, X, X, X, X, X, X, X }, 0x7FF0, 0x06 },
+   { "83: 16 KiB banks", 83, 0, 16, 32,
+      { { 0x8000, 0x5 } },
+      { 0xA, 0xB, 0x1E, 0x1F }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "83: 8 KiB banks, one at $6000", 83, 0, 16, 32,
+      { { 0x8100, 0x30 }, { 0x8300, 0x3 }, { 0x8301, 0x4 }, { 0x8302, 0x5 }, { 0x8303, 0x6 }, { 0x8315, 0x99 } },
+      { 3, 4, 5, 0x1F }, { X, X, X, X, X, 0x99, X, X }, 0x7FF0, 0x06 },
+   { "83: 2 KiB of CHR at a time", 83, 1, 16, 64,
+      { { 0x8311, 0x81 }, { 0x8316, 0xC2 } },
+      { X, X, X, X }, { X, X, 0x102, 0x103, 0x184, 0x185, X, X }, 0, 0 },
+   { "83: RAM banks", 83, 2, 64, 128,
+      { { 0x8000, 0x40 }, { 0x6000, 0x12 }, { 0x8000, 0xC0 }, { 0x6000, 0x34 }, { 0x8000, 0x40 } },
+      { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0x6000, 0x12 },
+   { "83: RAM on the board", 83, 0, 16, 32,
+      { { 0x5102, 0x5A } },
+      { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0x5102, 0x5A },
+   { "91: outer banks", 91, 0, 32, 128,
+      { { 0x6001, 0x3 }, { 0x7000, 0x2 }, { 0x8003, 0x0 } },
+      { 0x12, 0x10, 0x1E, 0x1F }, { X, X, 0x206, 0x207, X, X, X, X }, 0, 0 },
+   { "91: no outer banks on the other", 91, 1, 16, 64,
+      { { 0x6001, 0x3 }, { 0x7000, 0x2 }, { 0x8003, 0x0 } },
+      { 2, 0, 0x1E, 0x1F }, { X, X, 6, 7, X, X, X, X }, 0, 0 },
+   { "106: pairs of CHR banks", 106, -1, 16, 16,
+      { { 0x8000, 0x5 }, { 0x8001, 0x8 }, { 0x8008, 0x2 }, { 0x8009, 0x3 } },
+      { 0x12, 3, 0x1F, 0x1F }, { 4, 9, X, X, X, X, X, X }, 0, 0 },
+   { "112: CHR of 512 KiB", 112, -1, 16, 64,
+      { { 0x8000, 0x5 }, { 0xA000, 0x21 }, { 0xC000, 0x20 }, { 0x8000, 0x0 }, { 0xA000, 0x7 } },
+      { 7, X, 0x1E, 0x1F }, { X, X, X, X, X, 0x121, X, X }, 0, 0 },
+   { "117: banks", 117, -1, 16, 32,
+      { { 0x8001, 0x5 }, { 0xA006, 0x44 } },
+      { 0x1C, 5, 0x1E, 0x1F }, { X, X, X, X, X, X, 0x44, X }, 0, 0 },
+   { "183: an address selects PRG at $6000", 183, -1, 16, 64,
+      { { 0x6009, 0x0 }, { 0xB000, 0xF }, { 0xB004, 0x13 } },
+      { X, X, X, X }, { 0x13F, X, X, X, X, X, X, X }, 0x7FF0, 0x09 },
+   { "222: CHR in one write", 222, -1, 16, 32,
+      { { 0xC002, 0xA7 }, { 0xA000, 0x6 } },
+      { X, 6, 0x1E, 0x1F }, { X, X, X, 0xA7, X, X, X, X }, 0, 0 },
+   { "252: RAM among the CHR banks", 252, -1, 16, 32,
+      { { 0xD000, 0x6 }, { 0xD004, 0x0 }, { 0x1000, 0xEE } },
+      { X, X, X, X }, { X, X, X, X, RAM, X, X, X }, 0, 0 },
+   { "253: writing to ROM moves it", 253, -1, 16, 64,
+      { { 0xD000, 0x8 }, { 0xD004, 0x8 }, { 0x1000, 0x0 }, { 0xD000, 0xD }, { 0xD004, 0x4 }, { 0x1000, 0xEE } },
+      { X, X, X, X }, { X, X, X, X, RAM, X, X, X }, 0, 0 },
+   { "253: and leaves ROM where it was", 253, -1, 16, 64,
+      { { 0xD000, 0x8 }, { 0xD004, 0x8 }, { 0x1000, 0x0 }, { 0xD000, 0x4 }, { 0xD004, 0x0 } },
+      { X, X, X, X }, { X, X, X, X, 4, X, X, X }, 0, 0 },
    { "23: CHR of 512 KiB", 23, -1, 16, 64,
       { { 0xB000, 0x2 }, { 0xB001, 0x13 } },
       { X, X, X, X }, { 0x132, X, X, X, X, X, X, X }, 0, 0 },
@@ -225,9 +294,68 @@ static const case_t vrc2  = { "", 116, 0, 16, 32,
 static const case_t back  = { "", 116, 0, 16, 32,
    { { 0xC000, 9 }, { 0xC001, 0 }, { 0xE001, 0 }, { 0x4100, 0 }, { 0x4100, 1 } }, { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 };
 
+/* where the first PRG bank would be is whether there is an interrupt */
+static const case_t irqs[] = {
+   { "40: an interrupt", 40, -1, 4, 1,
+      { { 0xA000, 0x0 } },
+      { 1, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "40: none once off", 40, -1, 4, 1,
+      { { 0xA000, 0x0 }, { 0x8000, 0x0 } },
+      { 0, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "42: an interrupt", 42, -1, 8, 16,
+      { { 0xE002, 0x2 } },
+      { 1, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "43: an interrupt", 43, -1, 5, 1,
+      { { 0x4122, 0x1 } },
+      { 1, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "50: an interrupt", 50, -1, 8, 0,
+      { { 0x4120, 0x1 } },
+      { 1, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "56: an interrupt", 56, -1, 8, 16,
+      { { 0xB000, 0x8 }, { 0xC000, 0x1 } },
+      { 1, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "142: an interrupt", 142, -1, 8, 0,
+      { { 0xB000, 0x8 }, { 0xC000, 0x1 } },
+      { 1, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "83: counts up", 83, 0, 16, 32,
+      { { 0x8100, 0x80 }, { 0x8201, 0xF0 } },
+      { 1, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "83: counts scanlines down", 83, 0, 16, 32,
+      { { 0x8318, 0x40 }, { 0x8100, 0xC0 }, { 0x8200, 0x40 }, { 0x8201, 0x0 } },
+      { 1, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "83: none if not armed", 83, 0, 16, 32,
+      { { 0x8100, 0x40 }, { 0x8201, 0x10 } },
+      { 0, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "91: an interrupt after eight scanlines", 91, 0, 32, 64,
+      { { 0x7006, 0x0 }, { 0x7007, 0x0 } },
+      { 1, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "91: an interrupt after a count", 91, 1, 16, 64,
+      { { 0x6007, 0x20 }, { 0x7006, 0x0 }, { 0x7007, 0x0 } },
+      { 1, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "106: an interrupt", 106, -1, 16, 16,
+      { { 0x800E, 0x0 }, { 0x800F, 0xF0 } },
+      { 1, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "117: an interrupt", 117, -1, 16, 32,
+      { { 0xC001, 0x9 }, { 0xC003, 0x0 }, { 0xE000, 0x1 } },
+      { 1, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "117: none if not loaded", 117, -1, 16, 32,
+      { { 0xC001, 0x9 }, { 0xE000, 0x1 } },
+      { 0, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "183: an interrupt", 183, -1, 16, 32,
+      { { 0xF000, 0x8 }, { 0xF008, 0x2 } },
+      { 1, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "222: an interrupt", 222, -1, 16, 32,
+      { { 0xF001, 0xE0 }, { 0xF002, 0x0 } },
+      { 1, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "253: an interrupt", 253, -1, 16, 64,
+      { { 0xF000, 0x8 }, { 0xF008, 0x2 } },
+      { 1, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 }
+};
+
 /* ---- frontend ---- */
 
 static int failed;
+static int wait_irq;
 
 static void check(int ok, const char *what)
 {
@@ -363,7 +491,7 @@ static int write_program(const case_t *t)
       op_abs(0xAD, 0x2007);
       op_abs(0x8D, RESULT + 5 + i * 2);
    }
-   if (t->writes[0].addr == 0xC000)             /* wait for an interrupt */
+   if (wait_irq || t->writes[0].addr == 0xC000) /* wait for an interrupt */
    {
       store(0x2000, 0x08);
       store(0x2001, 0x18);
@@ -695,7 +823,19 @@ static void test_games(void)
 
 static void test_irq(void)
 {
-   int ok = play(&mmc3a) && !ram(IRQ_SEEN);
+   unsigned i;
+   int ok;
+
+   wait_irq = 1;
+   for (i = 0; i < sizeof(irqs) / sizeof(irqs[0]); i++)
+   {
+      ok = play(&irqs[i]) && !ram(IRQ_SEEN) == !irqs[i].prg_banks[0];
+      c.unload_game();
+      check(ok, irqs[i].name);
+   }
+   wait_irq = 0;
+
+   ok = play(&mmc3a) && !ram(IRQ_SEEN);
 
    c.unload_game();
    check(ok, "12: no interrupts with a latch of 0");

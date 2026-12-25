@@ -113,8 +113,11 @@ NES_STATIC_ASSERT( vrc2_state_size_check, sizeof (vrc2_state_t) == 18 );
 typedef struct vrc2_mapper
 {
 	vrc2_state_t s;
+	uint8_t extra [2]; /* registers of clones, saved after s by them alone */
 	unsigned is22, reg1mask, reg2mask;
 } vrc2_mapper_t;
+
+NES_STATIC_ASSERT( vrc2_extra_check, offsetof (vrc2_mapper_t, extra) == sizeof (vrc2_state_t) );
 
 typedef struct vrc6_state
 {
@@ -330,6 +333,24 @@ typedef struct x1017_state
 
 NES_STATIC_ASSERT( x1017_state_size_check, sizeof (x1017_state_t) == 10 );
 
+/* Boards with a counter and little else */
+typedef struct timer_state
+{
+	uint32_t irq_remain;  /* until the next interrupt */
+	uint16_t irq_latch;
+	uint8_t  irq_enabled;
+	uint8_t  irq_pending;
+	uint8_t  regs [20];
+} timer_state_t;
+
+NES_STATIC_ASSERT( timer_state_size_check, sizeof (timer_state_t) == 28 );
+
+typedef struct timer_mapper
+{
+	timer_state_t s;
+	nes_time_t last_time;
+} timer_mapper_t;
+
 typedef struct h3001_state
 {
 	uint16_t irq_latch;
@@ -515,6 +536,7 @@ struct nes_mapper
 		rambo1_mapper_t rambo1;
 		x1017_state_t x1017;
 		h3001_mapper_t h3001;
+		timer_mapper_t timer;
 		sunsoft3_mapper_t sunsoft3;
 		ss88006_mapper_t ss88006;
 		namco340_state_t namco340;

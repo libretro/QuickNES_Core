@@ -240,6 +240,14 @@ typedef struct namco_34x3_state
 
 NES_STATIC_ASSERT( namco_34x3_state_size_check, sizeof (namco_34x3_state_t) == 10 );
 
+typedef struct unrom512_state
+{
+	uint8_t bank;
+	uint8_t flash_step; /* how far a flash command has come */
+} unrom512_state_t;
+
+NES_STATIC_ASSERT( unrom512_state_size_check, sizeof (unrom512_state_t) == 2 );
+
 typedef struct action53_state
 {
 	uint8_t select; /* $5000 & 0x81: the register that writes go to */
@@ -429,6 +437,7 @@ struct nes_mapper
 		vrc1_state_t vrc1;
 		vrc7_mapper_t vrc7;
 		namco_34x3_state_t namco_34x3;
+		unrom512_state_t unrom512;
 		action53_state_t action53;
 		h3001_mapper_t h3001;
 		sunsoft3_mapper_t sunsoft3;

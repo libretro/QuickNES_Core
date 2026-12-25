@@ -2,6 +2,9 @@
 
 #include "Nes_Cart.h"
 
+#include <retro_endianness.h>
+
+
 /* Copyright (C) 2004-2006 Shay Green. This module is free software; you
 can redistribute it and/or modify it under the terms of the GNU Lesser
 General Public License as published by the Free Software Foundation; either
@@ -30,6 +33,8 @@ void nes_cart_init( nes_cart_t* cart )
 	cart->prg = NULL;
 	cart->chr = NULL;
 	cart->owned = NULL;
+	cart->flash = NULL;
+	cart->rom_prg = NULL;
 	cart->prg_size = 0;
 	cart->chr_size = 0;
 	cart->chr_ram_size = 0;
@@ -40,6 +45,7 @@ void nes_cart_init( nes_cart_t* cart )
 void nes_cart_clear( nes_cart_t* cart )
 {
 	free( cart->owned );
+	free( cart->flash );
 	nes_cart_init( cart );
 }
 
@@ -141,5 +147,56 @@ nes_err_t nes_cart_load_ines( nes_cart_t* cart, const void* data, size_t size, i
 	cart->chr_size = (int32_t) chr_size;
 	cart->chr_ram_size = chr_ram_size( cart, in );
 	
+	/* UNROM 512 with a battery bit writes to its own PRG, unless submapper 2
+	or 3 says otherwise */
+	if ( nes_cart_mapper_code( cart ) == 30 && nes_cart_has_battery_ram( cart ) &&
+			cart->submapper != 2 && cart->submapper != 3 &&
+			prg_size <= nes_flash_prg_size )
+	{
+		cart->flash = (uint8_t*) calloc( 1, nes_flash_size + prg_padding );
+		if ( !cart->flash )
+			return "Out of memory";
+		cart->rom_prg = cart->prg;
+		cart->prg = cart->flash + nes_flash_counts_size;
+		nes_cart_restore_flash( cart );
+	}
+	
 	return 0;
+}
+
+void nes_cart_restore_flash( nes_cart_t const* cart )
+{
+	int32_t pos;
+	if ( !cart->flash )
+		return;
+	for ( pos = 0; pos < cart->prg_size; pos += nes_flash_sector_size )
+	{
+		uint8_t* const count = cart->flash + pos / nes_flash_sector_size * 4;
+		uint32_t const n = retro_get_unaligned_32le( count );
+		if ( n == 0 || n == 0xFFFFFFFF )
+		{
+			retro_set_unaligned_32le( count, 0 );
+			memcpy( cart->flash + nes_flash_counts_size + pos, cart->rom_prg + pos, nes_flash_sector_size );
+		}
+	}
+}
+
+void nes_cart_write_flash( nes_cart_t const* cart, int32_t addr, int data )
+{
+	uint8_t* const count = cart->flash + addr / nes_flash_sector_size * 4;
+	uint8_t* const byte  = cart->flash + nes_flash_counts_size + addr;
+	uint32_t n = retro_get_unaligned_32le( count );
+	if ( data < 0 )
+	{
+		memset( byte - addr % nes_flash_sector_size, 0xFF, nes_flash_sector_size );
+		if ( ++n == 0xFFFFFFFF )
+			n = 1;
+	}
+	else
+	{
+		*byte &= data; /* only erasing sets bits */
+		if ( !n )
+			n = 1;
+	}
+	retro_set_unaligned_32le( count, n );
 }

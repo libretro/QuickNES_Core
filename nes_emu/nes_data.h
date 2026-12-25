@@ -68,6 +68,7 @@ it doesn't affect the file format at all. */
 #define NES_NAMETABLE_TAG    NES_TAG('N','T','A','B')
 #define NES_CHR_RAM_TAG      NES_TAG('C','H','R','R')
 #define NES_SRAM_TAG         NES_TAG('S','R','A','M')
+#define NES_FLASH_TAG        NES_TAG('F','L','S','H')
 
 #define CPU_STATE_TAG NES_TAG('C','P','U','R')
 

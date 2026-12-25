@@ -1779,12 +1779,12 @@ static void vrc6_init( nes_mapper_t* m, int swap_mask )
 static void mapper024_init( nes_mapper_t* m ) { vrc6_init( m, 0 ); }
 static void mapper026_init( nes_mapper_t* m ) { vrc6_init( m, 3 ); }
 
-/* UNROM 512. The flash commands that some boards take at $8000-$BFFF are
-ignored, so what a game saves that way is lost. */
+/* UNROM 512. Boards that can write to their flash take its commands at
+$8000-$BFFF. */
 
 static void mapper030_apply_mapping( nes_mapper_t* m )
 {
-	int const data = m->u.bank;
+	int const data = m->u.unrom512.bank;
 	set_prg_bank( m, 0x8000, bank_16k, data & 0x1F );
 	set_chr_bank( m, 0, bank_8k, data >> 5 & 3 );
 	if ( m->cart->submapper == 3 )
@@ -1800,19 +1800,76 @@ static void mapper030_apply_mapping( nes_mapper_t* m )
 	}
 }
 
+/* The commands of the SST39SF040, less the one that identifies it. A command
+is the byte that ends a sequence of writes, all but the last of them to fixed
+addresses in the chip. */
+static void unrom512_flash_command( nes_mapper_t* m, nes_addr_t addr, int data )
+{
+	enum { idle, unlock1, unlock2, erase, erase_unlock1, erase_unlock2, program };
+	unrom512_state_t* const s = &m->u.unrom512;
+	nes_cart_t const* const cart = m->cart;
+	int32_t const chip_addr = (int32_t) (s->bank & 0x1F) << 14 | (addr & 0x3FFF);
+	int const low = chip_addr & 0x7FFF;
+	int const step = s->flash_step;
+	
+	s->flash_step = idle;
+	switch ( step )
+	{
+	case program:
+		nes_cart_write_flash( cart, chip_addr % cart->prg_size, data );
+		break;
+	
+	case unlock1:
+	case erase_unlock1:
+		if ( low == 0x2AAA && data == 0x55 )
+			s->flash_step = (uint8_t) (step + 1);
+		return;
+	
+	case unlock2:
+		if ( low == 0x5555 && data == 0x80 )
+			s->flash_step = erase;
+		if ( low == 0x5555 && data == 0xA0 )
+			s->flash_step = program;
+		return;
+	
+	case erase_unlock2:
+		if ( data == 0x30 )
+		{
+			nes_cart_write_flash( cart, chip_addr % cart->prg_size, -1 );
+		}
+		else if ( low == 0x5555 && data == 0x10 )
+		{
+			int32_t pos;
+			for ( pos = 0; pos < cart->prg_size; pos += nes_flash_sector_size )
+				nes_cart_write_flash( cart, pos, -1 );
+		}
+		break;
+	
+	default: /* idle or erase */
+		if ( low == 0x5555 && data == 0xAA )
+			s->flash_step = (uint8_t) (step == erase ? erase_unlock1 : unlock1);
+		return;
+	}
+	mapper030_apply_mapping( m ); /* cheats have copies of the PRG */
+}
+
 static void mapper030_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
 {
 	int const submapper = m->cart->submapper;
 	(void) time;
 	if ( addr < 0xC000 && submapper != 2 && (submapper || nes_cart_has_battery_ram( m->cart )) )
+	{
+		if ( m->cart->flash )
+			unrom512_flash_command( m, addr, data );
 		return;
-	m->u.bank = (uint8_t) data;
+	}
+	m->u.unrom512.bank = (uint8_t) data;
 	mapper030_apply_mapping( m );
 }
 
 static void mapper030_init( nes_mapper_t* m )
 {
-	REGISTER_STATE( m, &m->u.bank, 1 );
+	REGISTER_STATE( m, &m->u.unrom512, sizeof m->u.unrom512 );
 	m->apply_mapping = mapper030_apply_mapping;
 	m->write         = mapper030_write;
 }

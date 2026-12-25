@@ -85,6 +85,9 @@ size_t nes_core_save_state( nes_core_t* core, void* out, size_t out_size )
 	size_t const chr_size = (size_t) (ppu->chr_size - ppu->chr_ram_start);
 	size_t const sram_size = core->sram_present ? nes_core_sram_size : 0;
 	
+	size_t const flash_size = core->cart->flash ?
+			(size_t) nes_flash_counts_size + core->cart->prg_size : 0;
+	
 	size_t const total = header_size +
 			header_size + sizeof (nes_state_t) +
 			header_size + sizeof (cpu_state_t) +
@@ -97,6 +100,7 @@ size_t nes_core_save_state( nes_core_t* core, void* out, size_t out_size )
 			header_size + nametable_size +
 			(chr_size  ? header_size + chr_size  : 0) +
 			(sram_size ? header_size + sram_size : 0) +
+			(flash_size ? header_size + flash_size : 0) +
 			header_size;
 	
 	uint8_t* p = (uint8_t*) out;
@@ -171,6 +175,9 @@ size_t nes_core_save_state( nes_core_t* core, void* out, size_t out_size )
 	if ( sram_size )
 		PUT_BLOCK( p, NES_SRAM_TAG, core->sram, sram_size )
 	
+	if ( flash_size )
+		PUT_BLOCK( p, NES_FLASH_TAG, core->cart->flash, flash_size )
+	
 	PUT_HEADER( p, NES_GROUP_END_TAG, 0 )
 	
 	return total;
@@ -192,6 +199,7 @@ typedef struct state_blocks
 	const uint8_t* nametable; size_t nametable_size;
 	const uint8_t* chr;       size_t chr_size;
 	const uint8_t* sram;      size_t sram_size;
+	const uint8_t* flash;     size_t flash_size;
 } state_blocks_t;
 
 /* Copy a block into fixed-size memory; a short block leaves the rest zero */
@@ -264,6 +272,7 @@ static nes_err_t find_blocks( state_blocks_t* b, const uint8_t* in, size_t size 
 		case NES_SPR_RAM_TAG:      b->spr_ram = data; b->spr_ram_size = block_size; break;
 		case NES_CHR_RAM_TAG:      b->chr = data;     b->chr_size = block_size;     break;
 		case NES_SRAM_TAG:         b->sram = data;    b->sram_size = block_size;    break;
+		case NES_FLASH_TAG:        b->flash = data;   b->flash_size = block_size;   break;
 		
 		case NES_NAMETABLE_TAG:
 			/* holds either two or all four nametable pages */
@@ -369,6 +378,9 @@ nes_err_t nes_core_load_state( nes_core_t* core, const void* in, size_t size )
 		memcpy( core->sram, b.sram, NES_MIN( b.sram_size, sizeof core->sram ) );
 		nes_core_enable_sram( core, 1, 0 ); /* mapper can override (read-only, unmapped, etc.) */
 	}
+	
+	if ( core->cart->flash && b.flash_size == (size_t) nes_flash_counts_size + core->cart->prg_size )
+		memcpy( core->cart->flash, b.flash, b.flash_size );
 	
 	if ( b.mapper ) /* restore last since it might reconfigure things */
 		nes_mapper_load_state( &core->mapper, b.mapper, (unsigned) b.mapper_size );

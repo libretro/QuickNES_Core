@@ -35,6 +35,7 @@ static nes_emu_t *emu;
 
 /* Size reported by retro_serialize_size; measured when the game is loaded. */
 static size_t state_size = 0;
+static bool   flash_loaded = false; /* the frontend has had its chance to load a save */
 
 static retro_video_refresh_t video_cb;
 static retro_audio_sample_t audio_cb;
@@ -1416,6 +1417,12 @@ void retro_run(void)
       update_audio_mode();
    }
 
+   if (!flash_loaded)
+   {
+      flash_loaded = true;
+      nes_emu_flash_loaded(emu);
+   }
+
    update_input(pads);
 
    if (!video_disabled)
@@ -1581,6 +1588,7 @@ bool retro_load_game(const struct retro_game_info *info)
    /* The serialized size is determined by the loaded cart (mapper state
     * size varies per mapper), so it is measured once here. */
    state_size = nes_emu_save_state(emu, NULL, 0);
+   flash_loaded = false;
    return true;
 }
 
@@ -1646,6 +1654,8 @@ void *retro_get_memory_data(unsigned id)
    switch (id)
    {
       case RETRO_MEMORY_SAVE_RAM:
+         if (nes_emu_flash(emu))
+            return nes_emu_flash(emu);
          if (nes_emu_has_battery_ram(emu))
              return nes_emu_high_mem(emu);
          break;
@@ -1665,6 +1675,8 @@ size_t retro_get_memory_size(unsigned id)
    switch (id)
    {
       case RETRO_MEMORY_SAVE_RAM:
+         if (nes_emu_flash(emu))
+            return nes_flash_size;
          if (nes_emu_has_battery_ram(emu))
             return nes_emu_high_mem_size;
          break;

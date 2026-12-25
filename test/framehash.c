@@ -15,6 +15,8 @@
  *   peek=A:N   print N bytes of system RAM from address A after the run
  *   cheat=CODE turn a cheat on after loading; can be given more than once
  *   cheatoff=N turn all cheats off after frame N
+ *   sram=FILE  load the save memory from FILE before the first frame, if it
+ *              exists, and write it back after the last
  *   dump=FILE  write the last serialized state to FILE
  *   fuzz=N     with rt=, also unserialize N damaged copies of each state
  *              (flipped bytes, truncation) before the good one; the run
@@ -228,6 +230,7 @@ int main(int argc, char **argv)
    void (*c_cheat_reset)(void);
    void (*c_cheat_set)(unsigned, bool, const char*);
    const char *dump_path = NULL;
+   const char *sram_path = NULL;
    unsigned peek_addr = 0;
    unsigned peek_len  = 0;
    void *(*c_get_memory_data)(unsigned);
@@ -273,6 +276,8 @@ int main(int argc, char **argv)
             cheat_off = atoi(eq + 1);
          else if (!strcmp(argv[i], "dump"))
             dump_path = eq + 1;
+         else if (!strcmp(argv[i], "sram"))
+            sram_path = eq + 1;
          else if (!strcmp(argv[i], "fuzz"))
             fuzz = atoi(eq + 1);
          else if (opt_count < MAX_OPTS)
@@ -379,6 +384,14 @@ int main(int argc, char **argv)
          state_hash = fnv_num(state_hash, (unsigned long)state_sz, 8);
       }
 
+      if (sram_path && (f = fopen(sram_path, "rb")))
+      {
+         void *mem = c_get_memory_data(RETRO_MEMORY_SAVE_RAM);
+         if (mem && !fread(mem, 1, c_get_memory_size(RETRO_MEMORY_SAVE_RAM), f))
+            fprintf(stderr, "cannot read %s\n", sram_path);
+         fclose(f);
+      }
+
       t0 = clock();
       for (i = 1; i <= frames; i++)
       {
@@ -453,6 +466,14 @@ int main(int argc, char **argv)
          printf("ram=");
          for (n = 0; ram && n < peek_len && peek_addr + n < ram_size; n++)
             printf("%02x ", ram[peek_addr + n]);
+      }
+
+      if (sram_path && c_get_memory_size(RETRO_MEMORY_SAVE_RAM)
+            && (f = fopen(sram_path, "wb")))
+      {
+         fwrite(c_get_memory_data(RETRO_MEMORY_SAVE_RAM), 1,
+               c_get_memory_size(RETRO_MEMORY_SAVE_RAM), f);
+         fclose(f);
       }
 
       c_unload_game();

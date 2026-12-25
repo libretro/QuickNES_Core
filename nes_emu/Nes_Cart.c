@@ -33,6 +33,7 @@ void nes_cart_init( nes_cart_t* cart )
 	cart->prg_size = 0;
 	cart->chr_size = 0;
 	cart->mapper = 0;
+	cart->submapper = 0;
 }
 
 void nes_cart_clear( nes_cart_t* cart )
@@ -89,6 +90,7 @@ nes_err_t nes_cart_load_ines( nes_cart_t* cart, const void* data, size_t size, i
 		return "Truncated file";
 	
 	cart->mapper = flags2 * 0x100 + flags;
+	cart->submapper = ((flags2 & 0x0C) == 0x08) ? in [8] >> 4 : 0;
 	
 	if ( borrow && size - pos - prg_size >= prg_padding )
 	{

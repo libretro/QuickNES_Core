@@ -240,6 +240,76 @@ typedef struct namco_34x3_state
 
 NES_STATIC_ASSERT( namco_34x3_state_size_check, sizeof (namco_34x3_state_t) == 10 );
 
+typedef struct h3001_state
+{
+	uint16_t irq_latch;
+	uint16_t irq_count;
+	uint8_t prg [2];
+	uint8_t chr [8];
+	uint8_t layout;      /* $9000 */
+	uint8_t mirroring;   /* $9001 */
+	uint8_t irq_enabled; /* 0 or 1 */
+	uint8_t irq_pending; /* 0 or 1 */
+} h3001_state_t;
+
+NES_STATIC_ASSERT( h3001_state_size_check, sizeof (h3001_state_t) == 18 );
+
+typedef struct h3001_mapper
+{
+	h3001_state_t s;
+	nes_time_t last_time;
+} h3001_mapper_t;
+
+typedef struct sunsoft3_state
+{
+	uint16_t irq_count;
+	uint8_t chr [4];
+	uint8_t prg;
+	uint8_t mirroring;
+	uint8_t toggle;      /* 1 if $C800 takes the low byte next */
+	uint8_t irq_enabled; /* 0 or 1 */
+	uint8_t irq_pending; /* 0 or 1 */
+	uint8_t unused;
+} sunsoft3_state_t;
+
+NES_STATIC_ASSERT( sunsoft3_state_size_check, sizeof (sunsoft3_state_t) == 12 );
+
+typedef struct sunsoft3_mapper
+{
+	sunsoft3_state_t s;
+	nes_time_t last_time;
+} sunsoft3_mapper_t;
+
+typedef struct ss88006_state
+{
+	uint16_t irq_latch;
+	uint16_t irq_count;
+	uint8_t prg [3];
+	uint8_t chr [8];
+	uint8_t ram;         /* $9002 & 3 */
+	uint8_t mirroring;   /* $F002 & 3 */
+	uint8_t irq_control; /* $F001 & 15 */
+	uint8_t irq_pending; /* 0 or 1 */
+	uint8_t unused;
+} ss88006_state_t;
+
+NES_STATIC_ASSERT( ss88006_state_size_check, sizeof (ss88006_state_t) == 20 );
+
+typedef struct ss88006_mapper
+{
+	ss88006_state_t s;
+	nes_time_t last_time;
+} ss88006_mapper_t;
+
+typedef struct namco340_state
+{
+	uint8_t chr [8];
+	uint8_t prg [3];       /* bits 6 and 7 of the first are the mirroring */
+	uint8_t mirroring_set; /* 1 once it has been written */
+} namco340_state_t;
+
+NES_STATIC_ASSERT( namco340_state_size_check, sizeof (namco340_state_t) == 12 );
+
 typedef struct m156_state
 {
 	uint8_t prg_bank;
@@ -348,6 +418,10 @@ struct nes_mapper
 		vrc1_state_t vrc1;
 		vrc7_mapper_t vrc7;
 		namco_34x3_state_t namco_34x3;
+		h3001_mapper_t h3001;
+		sunsoft3_mapper_t sunsoft3;
+		ss88006_mapper_t ss88006;
+		namco340_state_t namco340;
 		m156_state_t m156;
 		taito_x1005_state_t x1005;
 		mapper244_state_t m244;

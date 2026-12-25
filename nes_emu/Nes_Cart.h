@@ -15,6 +15,7 @@ typedef struct nes_cart
 	int32_t prg_size;
 	int32_t chr_size;
 	unsigned mapper; /* iNES header bytes 7 and 6 */
+	unsigned submapper; /* NES 2.0 submapper number, 0 if there is none */
 } nes_cart_t;
 
 extern const char nes_cart_not_ines_file [];

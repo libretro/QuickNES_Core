@@ -17,41 +17,32 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA */
 
 nes_err_t game_genie_patch_decode( game_genie_patch_t* patch, const char* in )
 {
-	enum { code_len = 8 };
-	static char const letters [17] = "AEPOZXLUGKISTVYN";
-	unsigned char result [code_len];
-	size_t const in_len = strlen( in );
-	int i;
+	static char const letters [17] = "APZLGITYEOXUKSVN";
+	int n [8];
+	size_t const len = strlen( in );
+	size_t i;
 	
-	if ( in_len != 6 && in_len != 8 )
+	if ( len != 6 && len != 8 )
 		return "Game Genie code is wrong length";
 	
-	memset( result, 0, sizeof result );
-	for ( i = 0; i < code_len; i++ )
+	for ( i = 0; i < len; i++ )
 	{
-		int c = 'A';
-		int n;
-		if ( (size_t) i < in_len )
-		{
-			c = (unsigned char) in [i];
-			if ( c >= 'a' && c <= 'z' )
-				c -= 'a' - 'A';
-		}
-		
-		for ( n = 0; letters [n] != c; n++ )
-			if ( n == 15 )
+		int c = (unsigned char) in [i];
+		if ( c >= 'a' && c <= 'z' )
+			c -= 'a' - 'A';
+		for ( n [i] = 0; letters [n [i]] != c; n [i]++ )
+			if ( n [i] == 15 )
 				return "Game Genie code had invalid character";
-		
-		result [i] |= n >> 1;
-		result [(i + 1) % code_len] |= (n << 3) & 0x0f;
 	}
 	
-	patch->addr = (unsigned) (result [3]<<12 | result [5]<<8 | result [2]<<4 | result [4]);
-	patch->change_to = result [1]<<4 | result [0];
+	/* each letter's top bit belongs with the low bits of the letter before */
+	patch->addr = 0x8000u | (unsigned) (
+			(n [3] & 7) << 12 | (n [5] & 7) << 8 | (n [4] & 8) << 8 |
+			(n [2] & 7) <<  4 | (n [1] & 8) << 4 | (n [4] & 7) | (n [3] & 8));
+	patch->change_to = (n [1] & 7) << 4 | (n [0] & 8) << 4 | (n [0] & 7) | (n [len - 1] & 8);
 	patch->compare_with = -1;
-	if ( patch->addr & 0x8000 )
-		patch->compare_with = result [7]<<4 | result [6];
-	patch->addr |= 0x8000;
+	if ( len == 8 )
+		patch->compare_with = (n [7] & 7) << 4 | (n [6] & 8) << 4 | (n [6] & 7) | (n [5] & 8);
 	
 	return 0;
 }

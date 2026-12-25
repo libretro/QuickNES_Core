@@ -17,6 +17,19 @@ enum { nes_core_open_bus_size = 0x4000 };
 
 extern const char nes_unsupported_mapper []; /* returned when cartridge uses unsupported mapper */
 
+enum { nes_core_max_cheats = 128 };
+enum { nes_core_patchable_pages = 0x8000 / nes_cpu_page_size };
+
+/* Makes the CPU read 'value' at 'addr'. With 'compare' at 0 or above, only
+where the byte there is equal to it. */
+typedef struct nes_cheat
+{
+	unsigned id; /* caller's; several cheats can share one */
+	uint16_t addr;
+	int16_t compare;
+	uint8_t value;
+} nes_cheat_t;
+
 typedef struct nes_core
 {
 	nes_cpu_t cpu; /* must be first; the CPU reaches the rest through it */
@@ -58,6 +71,14 @@ typedef struct nes_core
 	/* extra byte allows CPU to always read operand of instruction, which
 	might go past end of data */
 	uint8_t unmapped_page [nes_cpu_page_size + 1];
+	
+	/* Cheats. One in ROM works by mapping a changed copy of the page it is
+	in, so the CPU does nothing for it; one in RAM is written every frame. */
+	int cheat_count;
+	uint32_t cheat_pages; /* bit n is set if page n + 0x8000 / page size is changed */
+	uint8_t const* cheat_source [nes_core_patchable_pages];
+	nes_cheat_t cheats [nes_core_max_cheats];
+	uint8_t cheat_page [nes_core_patchable_pages] [nes_cpu_page_size + 2];
 } nes_core_t;
 
 void nes_core_init( nes_core_t* );
@@ -77,6 +98,14 @@ void nes_core_write_io( nes_core_t*, nes_addr_t, int data );
 void nes_core_enable_prg_6000( nes_core_t* );
 void nes_core_enable_sram( nes_core_t*, int enabled, int read_only );
 void nes_core_add_mapper_intercept( nes_core_t*, nes_addr_t start, unsigned size, int read, int write );
+
+/* Cheats. They stay in force across resets and loaded states. */
+void nes_core_add_cheat( nes_core_t*, nes_cheat_t const* );
+void nes_core_remove_cheats( nes_core_t*, unsigned id );
+void nes_core_clear_cheats( nes_core_t* );
+
+/* Map changed copies of those of 'count' pages from 'first' that have cheats */
+void nes_core_patch_pages( nes_core_t*, unsigned first, unsigned count );
 
 /* Save state. Writes the snapshot to 'out' and returns its size; with a NULL
 'out' only measures. Returns 0 if 'out_size' is too small. */

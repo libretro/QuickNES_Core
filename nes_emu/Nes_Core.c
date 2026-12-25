@@ -389,11 +389,128 @@ static nes_time_t emulate_frame_( nes_core_t* core )
 	}
 }
 
+/* Cheats */
+
+enum { first_patchable_page = 0x8000 / nes_cpu_page_size };
+
+/* The byte before each page's data that code_map points at, so that adding
+an address gives the byte mapped there */
+#define PAGE_BASE( page ) ((page) * nes_cpu_page_size)
+
+void nes_core_patch_pages( nes_core_t* core, unsigned first, unsigned count )
+{
+	unsigned page;
+	for ( page = first; page < first + count; page++ )
+	{
+		unsigned const n = page - first_patchable_page;
+		uint8_t* copy;
+		int i;
+		
+		if ( n >= nes_core_patchable_pages || !(core->cheat_pages >> n & 1) )
+			continue;
+		
+		/* the copy has the two bytes after the page as well, since the
+		operand of an instruction at its end is read through the same page */
+		copy = core->cheat_page [n];
+		core->cheat_source [n] = core->cpu.code_map [page] + PAGE_BASE( page );
+		memcpy( copy, core->cheat_source [n], nes_cpu_page_size + 2 );
+		
+		for ( i = 0; i < core->cheat_count; i++ )
+		{
+			nes_cheat_t const* const c = &core->cheats [i];
+			unsigned const offset = c->addr - PAGE_BASE( page );
+			if ( offset < nes_cpu_page_size + 2 &&
+					(c->compare < 0 || core->cheat_source [n] [offset] == c->compare) )
+				copy [offset] = c->value;
+		}
+		core->cpu.code_map [page] = copy - PAGE_BASE( page );
+	}
+}
+
+/* Map the unchanged pages again */
+static void unpatch_pages( nes_core_t* core )
+{
+	unsigned n;
+	for ( n = 0; n < nes_core_patchable_pages; n++ )
+	{
+		unsigned const page = n + first_patchable_page;
+		if ( core->cheat_pages >> n & 1 )
+			core->cpu.code_map [page] = core->cheat_source [n] - PAGE_BASE( page );
+	}
+	core->cheat_pages = 0;
+}
+
+static void repatch_pages( nes_core_t* core )
+{
+	int i;
+	if ( !core->cart )
+		return;
+	
+	for ( i = 0; i < core->cheat_count; i++ )
+	{
+		unsigned const addr = core->cheats [i].addr;
+		if ( addr >= 0x8000 )
+		{
+			unsigned const n = (addr - 0x8000) / nes_cpu_page_size;
+			core->cheat_pages |= (uint32_t) 1 << n;
+			if ( n && addr % nes_cpu_page_size < 2 )
+				core->cheat_pages |= (uint32_t) 1 << (n - 1);
+		}
+	}
+	nes_core_patch_pages( core, first_patchable_page, nes_core_patchable_pages );
+}
+
+void nes_core_add_cheat( nes_core_t* core, nes_cheat_t const* cheat )
+{
+	if ( core->cheat_count >= nes_core_max_cheats )
+		return;
+	unpatch_pages( core );
+	core->cheats [core->cheat_count++] = *cheat;
+	repatch_pages( core );
+}
+
+void nes_core_remove_cheats( nes_core_t* core, unsigned id )
+{
+	int i, kept = 0;
+	unpatch_pages( core );
+	for ( i = 0; i < core->cheat_count; i++ )
+		if ( core->cheats [i].id != id )
+			core->cheats [kept++] = core->cheats [i];
+	core->cheat_count = kept;
+	repatch_pages( core );
+}
+
+void nes_core_clear_cheats( nes_core_t* core )
+{
+	unpatch_pages( core );
+	core->cheat_count = 0;
+}
+
+static void write_ram_cheats( nes_core_t* core )
+{
+	int i;
+	for ( i = 0; i < core->cheat_count; i++ )
+	{
+		nes_cheat_t const* const c = &core->cheats [i];
+		uint8_t* p;
+		if ( c->addr < 0x2000 )
+			p = &core->cpu.low_mem [c->addr & 0x7FF];
+		else if ( c->addr >= 0x6000 && c->addr < 0x8000 )
+			p = &core->sram [c->addr & (nes_core_sram_size - 1)];
+		else
+			continue;
+		if ( c->compare < 0 || *p == c->compare )
+			*p = c->value;
+	}
+}
+
 nes_time_t nes_core_emulate_frame( nes_core_t* core )
 {
 	nes_time_t frame_len, length;
 	
 	core->joypad_read_count = 0;
+	if ( core->cheat_count )
+		write_ram_cheats( core );
 	
 	core->cpu_time_offset = nes_ppu_begin_frame( &core->ppu, core->nes.timestamp ) - 1;
 	core->ppu_2002_time = 0;

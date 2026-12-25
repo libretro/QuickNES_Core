@@ -49,6 +49,9 @@ void nes_cpu_map_code( nes_cpu_t* cpu, nes_addr_t start, unsigned size, const vo
 	unsigned i;
 	for ( i = size / nes_cpu_page_size; i--; )
 		SET_CODE_PAGE( cpu, first_page + i, (uint8_t const*) data + i * nes_cpu_page_size );
+	
+	if ( ((nes_core_t*) cpu)->cheat_pages )
+		nes_core_patch_pages( (nes_core_t*) cpu, first_page, size / nes_cpu_page_size );
 }
 
 /* Memory access. The CPU is the first member of the emulator core, which

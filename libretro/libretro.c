@@ -8,6 +8,7 @@
 #include "Nes_Emu.h"
 #include "Nes_Buffer.h"
 #include "nes_ntsc.h"
+#include "nes_util.h"
 
 #ifdef PSP
 #include "pspkernel.h"
@@ -1677,11 +1678,88 @@ size_t retro_get_memory_size(unsigned id)
 }
 
 void retro_cheat_reset(void)
-{}
+{
+   if (emu)
+      nes_core_clear_cheats(&emu->emu);
+}
+
+/* Reads 'digits' hexadecimal digits; returns -1 if there are fewer. */
+static int cheat_hex(const char *s, int digits)
+{
+   int value = 0;
+   while (digits--)
+   {
+      int c = *s++;
+      if (c >= '0' && c <= '9')
+         c -= '0';
+      else if (c >= 'a' && c <= 'f')
+         c -= 'a' - 10;
+      else if (c >= 'A' && c <= 'F')
+         c -= 'A' - 10;
+      else
+         return -1;
+      value = value << 4 | c;
+   }
+   return value;
+}
+
+/* One code: Game Genie (6 or 8 letters), AAAA:VV or AAAA?CC:VV */
+static bool cheat_decode(const char *code, size_t len, nes_cheat_t *cheat)
+{
+   int addr, value;
+   int compare = -1;
+
+   if (len == 7 && code[4] == ':')
+      value = cheat_hex(code + 5, 2);
+   else if (len == 10 && code[4] == '?' && code[7] == ':')
+   {
+      if ((compare = cheat_hex(code + 5, 2)) < 0)
+         return false;
+      value = cheat_hex(code + 8, 2);
+   }
+   else
+   {
+      game_genie_patch_t patch;
+      char letters[9];
+      if (len >= sizeof(letters))
+         return false;
+      memcpy(letters, code, len);
+      letters[len] = '\0';
+      if (game_genie_patch_decode(&patch, letters))
+         return false;
+      cheat->addr    = (uint16_t)patch.addr;
+      cheat->value   = (uint8_t)patch.change_to;
+      cheat->compare = (int16_t)patch.compare_with;
+      return true;
+   }
+
+   addr = cheat_hex(code, 4);
+   if (addr < 0 || value < 0)
+      return false;
+   cheat->addr    = (uint16_t)addr;
+   cheat->value   = (uint8_t)value;
+   cheat->compare = (int16_t)compare;
+   return true;
+}
 
 void retro_cheat_set(unsigned index, bool enabled, const char *code)
 {
-   (void)index;
-   (void)enabled;
-   (void)code;
+   static const char separators[] = "+,;._ \t\r\n";
+
+   if (!emu)
+      return;
+
+   nes_core_remove_cheats(&emu->emu, index);
+   if (!enabled || !code)
+      return;
+
+   while (*(code += strspn(code, separators)))
+   {
+      nes_cheat_t cheat;
+      size_t len = strcspn(code, separators);
+      cheat.id   = index;
+      if (cheat_decode(code, len, &cheat))
+         nes_core_add_cheat(&emu->emu, &cheat);
+      code += len;
+   }
 }

@@ -13,6 +13,8 @@
  *   persist=1  offer the ROM as persistent data (GET_GAME_INFO_EXT)
  *   reload=N   unload and load the game again after frame N
  *   peek=A:N   print N bytes of system RAM from address A after the run
+ *   cheat=CODE turn a cheat on after loading; can be given more than once
+ *   cheatoff=N turn all cheats off after frame N
  *   dump=FILE  write the last serialized state to FILE
  *   fuzz=N     with rt=, also unserialize N damaged copies of each state
  *              (flipped bytes, truncation) before the good one; the run
@@ -220,6 +222,11 @@ int main(int argc, char **argv)
    int bench       = 0;
    int reload_at   = 0;
    int fuzz        = 0;
+   int cheat_count = 0;
+   int cheat_off   = 0;
+   const char *cheats[16];
+   void (*c_cheat_reset)(void);
+   void (*c_cheat_set)(unsigned, bool, const char*);
    const char *dump_path = NULL;
    unsigned peek_addr = 0;
    unsigned peek_len  = 0;
@@ -260,6 +267,10 @@ int main(int argc, char **argv)
             reload_at = atoi(eq + 1);
          else if (!strcmp(argv[i], "peek"))
             sscanf(eq + 1, "%u:%u", &peek_addr, &peek_len);
+         else if (!strcmp(argv[i], "cheat") && cheat_count < 16)
+            cheats[cheat_count++] = eq + 1;
+         else if (!strcmp(argv[i], "cheatoff"))
+            cheat_off = atoi(eq + 1);
          else if (!strcmp(argv[i], "dump"))
             dump_path = eq + 1;
          else if (!strcmp(argv[i], "fuzz"))
@@ -299,6 +310,8 @@ int main(int argc, char **argv)
    SYM(c_unserialize,            "retro_unserialize")
    SYM(c_get_system_av_info,     "retro_get_system_av_info")
    SYM(c_get_memory_data,        "retro_get_memory_data")
+   SYM(c_cheat_reset,            "retro_cheat_reset")
+   SYM(c_cheat_set,              "retro_cheat_set")
    SYM(c_get_memory_size,        "retro_get_memory_size")
 
    if (!(f = fopen(argv[2], "rb")))
@@ -351,6 +364,13 @@ int main(int argc, char **argv)
          return 1;
       }
       c_get_system_av_info(&av);
+      if (cheat_count)
+      {
+         int n;
+         c_cheat_reset();
+         for (n = 0; n < cheat_count; n++)
+            c_cheat_set((unsigned)n, true, cheats[n]);
+      }
 
       if (state_every || rt_every)
       {
@@ -407,6 +427,8 @@ int main(int argc, char **argv)
          }
          if (reset_every && !(i % reset_every))
             c_reset();
+         if (i == cheat_off)
+            c_cheat_reset();
          if (i == reload_at)
          {
             c_unload_game();

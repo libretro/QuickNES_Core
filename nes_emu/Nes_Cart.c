@@ -60,8 +60,12 @@ static int32_t chr_ram_size( nes_cart_t const* cart, uint8_t const* in )
 		switch ( mapper ) /* boards with both */
 		{
 		case 74:
+		case 191:
 		case 194: return 0x800;
-		case 192: return 0x1000;
+		case 192:
+		case 195: return 0x1000;
+		case 52: /* some have it */
+			return ((in [7] & 0x0C) == 0x08 && in [11]) ? 0x2000 : 0;
 		case 77:  return 0x1800;
 		case 119: return 0x2000;
 		case 185: return 0x2000; /* stands in for the disabled ROM */
@@ -203,6 +207,11 @@ nes_err_t nes_cart_load_ines( nes_cart_t* cart, const void* data, size_t size, i
 	}
 	cart->prg_size = (int32_t) prg_size;
 	cart->chr_size = (int32_t) chr_size;
+	
+	/* 191 has a register if there is CHR ROM for it to select */
+	if ( (flags2 & 0x0C) != 0x08 && nes_cart_mapper_code( cart ) == 191 )
+		cart->submapper = (cart->chr_size > 0x20000);
+	
 	cart->chr_ram_size = chr_ram_size( cart, in );
 	
 	return open_flash( cart );

@@ -101,6 +101,7 @@ size_t nes_core_save_state( nes_core_t* core, void* out, size_t out_size )
 			(chr_size  ? header_size + chr_size  : 0) +
 			(sram_size ? header_size + sram_size : 0) +
 			(flash_size ? header_size + flash_size : 0) +
+			(core->extra_ram_size ? header_size + core->extra_ram_size : 0) +
 			header_size;
 	
 	uint8_t* p = (uint8_t*) out;
@@ -178,6 +179,9 @@ size_t nes_core_save_state( nes_core_t* core, void* out, size_t out_size )
 	if ( flash_size )
 		PUT_BLOCK( p, NES_FLASH_TAG, core->cart->flash, flash_size )
 	
+	if ( core->extra_ram_size )
+		PUT_BLOCK( p, NES_EXTRA_RAM_TAG, core->extra_ram, (size_t) core->extra_ram_size )
+	
 	PUT_HEADER( p, NES_GROUP_END_TAG, 0 )
 	
 	return total;
@@ -200,6 +204,7 @@ typedef struct state_blocks
 	const uint8_t* chr;       size_t chr_size;
 	const uint8_t* sram;      size_t sram_size;
 	const uint8_t* flash;     size_t flash_size;
+	const uint8_t* extra;     size_t extra_size;
 } state_blocks_t;
 
 /* Copy a block into fixed-size memory; a short block leaves the rest zero */
@@ -273,6 +278,7 @@ static nes_err_t find_blocks( state_blocks_t* b, const uint8_t* in, size_t size 
 		case NES_CHR_RAM_TAG:      b->chr = data;     b->chr_size = block_size;     break;
 		case NES_SRAM_TAG:         b->sram = data;    b->sram_size = block_size;    break;
 		case NES_FLASH_TAG:        b->flash = data;   b->flash_size = block_size;   break;
+		case NES_EXTRA_RAM_TAG:    b->extra = data;   b->extra_size = block_size;   break;
 		
 		case NES_NAMETABLE_TAG:
 			/* holds either two or all four nametable pages */
@@ -381,6 +387,9 @@ nes_err_t nes_core_load_state( nes_core_t* core, const void* in, size_t size )
 	
 	if ( core->cart->flash && b.flash_size == (size_t) core->cart->flash_counts_size + core->cart->prg_size )
 		memcpy( core->cart->flash, b.flash, b.flash_size );
+	
+	if ( b.extra )
+		memcpy( core->extra_ram, b.extra, NES_MIN( b.extra_size, (size_t) core->extra_ram_size ) );
 	
 	if ( b.mapper ) /* restore last since it might reconfigure things */
 		nes_mapper_load_state( &core->mapper, b.mapper, (unsigned) b.mapper_size );

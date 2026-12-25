@@ -80,6 +80,10 @@ typedef struct nes_core
 	nes_cheat_t cheats [nes_core_max_cheats];
 	uint8_t cheat_page [nes_core_patchable_pages] [nes_cpu_page_size + 2];
 	
+	/* RAM that some mappers have besides the usual 8K; not kept by a battery */
+	uint8_t extra_ram [0x1000];
+	int extra_ram_size; /* how much there is */
+	
 	/* If set, called for registers that nothing answers to: writes to PPU
 	registers that can't be written and below $6000, reads from $4000 to
 	$5FFF. A read returns -1 to leave it at what is on the bus. */

@@ -156,6 +156,9 @@ typedef struct nes_ppu
 	sprites, of 'count' scanlines are drawn. Must not change the PPU. */
 	void (*record_lines)( struct nes_ppu*, int start, int count, int sprites );
 	
+	/* If set, called for writes to CHR ROM, which change nothing there */
+	void (*chr_rom_written)( struct nes_core*, int addr );
+	
 	int vram_fill; /* what CHR and nametable RAM hold after power-on */
 } nes_ppu_t;
 
@@ -273,6 +276,10 @@ static INLINE int nes_ppu_write_2007( nes_ppu_t* ppu, int data )
 			ppu->chr_data [offset] = (uint8_t) data;
 			ppu->any_tiles_modified = 1;
 			((uint8_t*) ppu->modified_tiles) [tile / 8] |= 1 << (tile % 8);
+		}
+		else if ( ppu->chr_rom_written )
+		{
+			ppu->chr_rom_written( ppu->emu, addr );
 		}
 	}
 	else if ( addr < 0x3f00 )

@@ -60,19 +60,19 @@ static int32_t nonlin_make_nonlinear( nes_nonlinearizer_t* n, blip_buffer_t* buf
 	if ( count && n->enabled )
 	{
 		blip_buf_t* p = buf->buffer;
-		int32_t accum = n->accum;
+		uint32_t accum = (uint32_t) n->accum; /* wraps if a state was damaged */
 		int32_t prev = n->prev;
 		uint32_t i;
 		for ( i = (uint32_t) count; i; --i )
 		{
 			int32_t entry = ENTRY( accum );
-			accum += *p;
+			accum += (uint32_t) *p;
 			*p++ = (entry - prev) * (1 << (BLIP_SAMPLE_BITS - 16));
 			prev = entry;
 		}
 		
 		n->prev = prev;
-		n->accum = accum;
+		n->accum = (int32_t) accum;
 	}
 	
 	return count;

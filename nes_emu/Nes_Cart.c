@@ -58,14 +58,31 @@ nes_err_t nes_cart_load_ines( nes_cart_t* cart, const void* data, size_t size, i
 	
 	flags  = in [6];
 	flags2 = in [7];
-	if ( in [15] ) /* handle header defaced by a ROM tool's signature */
+	prg_size = in [4];
+	chr_size = in [5];
+	if ( (flags2 & 0x0C) == 0x08 )
+	{
+		/* NES 2.0: bytes 8 to 15 are part of the format, and byte 15 names
+		the default input device, so it says nothing about the mapper
+		number. Byte 8 holds the mapper number's bits above 7, none of
+		which a supported mapper has, and byte 9 the bits above 7 of the
+		two bank counts; a count of 0xF00 and up is a size no cartridge
+		here comes in. */
+		if ( (in [8] & 0x0F) || (in [9] & 0x0F) == 0x0F || (in [9] & 0xF0) == 0xF0 )
+			return "Unsupported mapper";
+		prg_size |= (in [9] & 0x0F) << 8;
+		chr_size |= (in [9] & 0xF0) << 4;
+	}
+	else if ( in [15] ) /* handle header defaced by a ROM tool's signature */
+	{
 		flags2 = 0;
+	}
 	
 	if ( flags & 0x04 ) /* skip trainer */
 		pos += 512;
 	
-	prg_size = in [4] * (size_t) (16 * 1024);
-	chr_size = in [5] * (size_t) (8 * 1024);
+	prg_size *= 16 * 1024;
+	chr_size *= 8 * 1024;
 	if ( !prg_size )
 		return nes_cart_not_ines_file;
 	if ( pos > size || prg_size + chr_size > size - pos )

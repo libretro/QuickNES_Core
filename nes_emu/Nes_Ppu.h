@@ -144,6 +144,13 @@ typedef struct nes_ppu
 		uint32_t clip_buf [256 * 2];
 		uint8_t mini_offscreen [nes_ppu_buffer_width * nes_ppu_mini_offscreen_height];
 	} scratch;
+	
+	/* $2000-$3FFF as $2007 sees it. The second half nearly always repeats the
+	first, which is the same as nt_banks. Kept away from the fields that
+	rendering uses, so as not to spread those over more cache lines. */
+	uint8_t* nt_reads [8];
+	uint8_t* nt_writes [8];    /* same, except where that is ROM */
+	uint8_t nt_unused [0x400]; /* takes writes to ROM */
 } nes_ppu_t;
 
 void nes_ppu_init( nes_ppu_t*, struct nes_core* );
@@ -181,6 +188,12 @@ void nes_ppu_run_hblank( nes_ppu_t*, int count );
 void nes_ppu_capture_palette( nes_ppu_t* );
 void nes_ppu_update_tiles( nes_ppu_t* );
 
+/* Use a page of CHR for the nametable at $2000 + page * $400; page is 0 to 7 */
+void nes_ppu_set_nt_chr( nes_ppu_t*, int page, int32_t offset );
+
+/* Must be called when CHR RAM was changed other than through $0000-$1FFF */
+void nes_ppu_chr_ram_changed( nes_ppu_t*, int32_t offset, int32_t size );
+
 #define nes_ppu_render_until( ppu, t ) \
 	{ if ( (t) > (ppu)->next_sprites_time ) nes_ppu_render_until_( ppu, t ); }
 
@@ -198,10 +211,16 @@ void nes_ppu_update_tiles( nes_ppu_t* );
 #define nes_ppu_get_nametable( ppu, addr ) ((ppu)->nt_banks [(addr) >> 10 & 3])
 
 #define nes_ppu_set_nt_banks( ppu, bank0, bank1, bank2, bank3 ) {\
-	(ppu)->nt_banks [0] = &(ppu)->nt_ram [(bank0) * 0x400];\
-	(ppu)->nt_banks [1] = &(ppu)->nt_ram [(bank1) * 0x400];\
-	(ppu)->nt_banks [2] = &(ppu)->nt_ram [(bank2) * 0x400];\
-	(ppu)->nt_banks [3] = &(ppu)->nt_ram [(bank3) * 0x400]; }
+	nes_ppu_set_nt_bank( ppu, 0, bank0 );\
+	nes_ppu_set_nt_bank( ppu, 1, bank1 );\
+	nes_ppu_set_nt_bank( ppu, 2, bank2 );\
+	nes_ppu_set_nt_bank( ppu, 3, bank3 ); }
+
+/* Use a page of nametable RAM at $2000 + page * $400, and at $3000 */
+#define nes_ppu_set_nt_bank( ppu, page, bank ) \
+	((ppu)->nt_banks [page] =\
+	(ppu)->nt_reads [page] = (ppu)->nt_reads [(page) + 4] =\
+	(ppu)->nt_writes [page] = (ppu)->nt_writes [(page) + 4] = &(ppu)->nt_ram [(bank) * 0x400])
 
 /* Enable/disable MMC5 extended-attribute (ExGrafix) background rendering.
 exram is the 1 KiB ExRAM buffer (null disables); chr_high supplies the
@@ -252,7 +271,7 @@ static INLINE int nes_ppu_write_2007( nes_ppu_t* ppu, int data )
 	}
 	else if ( addr < 0x3f00 )
 	{
-		nes_ppu_get_nametable( ppu, addr ) [addr & 0x3ff] = (uint8_t) data;
+		ppu->nt_writes [addr >> 10 & 7] [addr & 0x3ff] = (uint8_t) data;
 	}
 	else
 	{

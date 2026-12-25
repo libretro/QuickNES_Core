@@ -1676,7 +1676,7 @@ size_t retro_get_memory_size(unsigned id)
    {
       case RETRO_MEMORY_SAVE_RAM:
          if (nes_emu_flash(emu))
-            return nes_flash_size;
+            return nes_emu_flash_size(emu);
          if (nes_emu_has_battery_ram(emu))
             return nes_emu_high_mem_size;
          break;

@@ -27,9 +27,12 @@ cartridge allocates nothing. */
 typedef struct mmc3_mapper
 {
 	mmc3_state_t s;
+	uint8_t outer; /* register at $6000 of multicarts, saved after s by them alone */
 	nes_time_t next_time;
 	int counter_just_clocked; /* used only for debugging */
 } mmc3_mapper_t;
+
+NES_STATIC_ASSERT( mmc3_outer_check, offsetof (mmc3_mapper_t, outer) == sizeof (mmc3_state_t) );
 
 /* Registered (savestated) MMC5 state. All bytes, so no padding. ExRAM is
 deliberately NOT part of this struct: at 1 KiB it would blow the state

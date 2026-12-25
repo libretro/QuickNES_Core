@@ -200,9 +200,10 @@ nes_err_t nes_emu_load_state( nes_emu_t*, const void* in, size_t size );
 /* True if current cartridge claims it uses battery-backed memory */
 #define nes_emu_has_battery_ram( e ) nes_cart_has_battery_ram( nes_emu_cart( e ) )
 
-/* Save memory of a cartridge that writes to its own flash (nes_flash_size
+/* Save memory of a cartridge that writes to its own flash (nes_emu_flash_size
 bytes), NULL if it doesn't. Call nes_emu_flash_loaded after changing it. */
 #define nes_emu_flash( e ) ((e)->emu.cart ? (e)->emu.cart->flash : NULL)
+#define nes_emu_flash_size( e ) ((size_t) (e)->emu.cart->flash_counts_size + nes_flash_prg_size)
 #define nes_emu_flash_loaded( e ) nes_cart_restore_flash( (e)->emu.cart )
 
 /* Copy current battery RAM to 'out', which holds nes_emu_high_mem_size bytes */

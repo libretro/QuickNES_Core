@@ -34,6 +34,7 @@ void nes_cart_init( nes_cart_t* cart )
 	cart->chr = NULL;
 	cart->owned = NULL;
 	cart->flash = NULL;
+	cart->flash_counts_size = 0;
 	cart->rom_prg = NULL;
 	cart->prg_size = 0;
 	cart->chr_size = 0;
@@ -55,7 +56,18 @@ static int32_t chr_ram_size( nes_cart_t const* cart, uint8_t const* in )
 	int const mapper = nes_cart_mapper_code( cart );
 	
 	if ( cart->chr_size )
-		return mapper == 119 ? 0x2000 : 0; /* the one board here with both */
+	{
+		switch ( mapper ) /* boards with both */
+		{
+		case 74:
+		case 194: return 0x800;
+		case 192: return 0x1000;
+		case 77:  return 0x1800;
+		case 119: return 0x2000;
+		case 185: return 0x2000; /* stands in for the disabled ROM */
+		}
+		return 0;
+	}
 	
 	if ( (in [7] & 0x0C) == 0x08 && in [11] )
 	{
@@ -67,12 +79,48 @@ static int32_t chr_ram_size( nes_cart_t const* cart, uint8_t const* in )
 	
 	switch ( mapper )
 	{
+	case 111:
+		return 0x8000;
 	case 13: return 0x4000;
 	case 28:
 	case 29:
 	case 30: return 0x8000;
 	}
 	return 0x2000;
+}
+
+/* Boards with a battery bit that write to their own PRG */
+static nes_err_t open_flash( nes_cart_t* cart )
+{
+	int const mapper = nes_cart_mapper_code( cart );
+	int32_t const rom_size = cart->prg_size;
+	
+	if ( !nes_cart_has_battery_ram( cart ) || rom_size > nes_flash_prg_size )
+		return 0;
+	if ( mapper != 111 && (mapper != 30 || cart->submapper == 2 || cart->submapper == 3) )
+		return 0;
+	
+	if ( mapper == 30 )
+		cart->flash_counts_size = nes_flash_counts_size;
+	cart->flash = (uint8_t*) calloc( 1, (size_t) cart->flash_counts_size + nes_flash_prg_size + prg_padding );
+	if ( !cart->flash )
+		return "Out of memory";
+	cart->rom_prg = cart->prg;
+	cart->prg = cart->flash + cart->flash_counts_size;
+	
+	if ( mapper == 30 )
+	{
+		nes_cart_restore_flash( cart );
+	}
+	else
+	{
+		/* a smaller ROM repeats, but its copies can be written separately */
+		int32_t pos;
+		for ( pos = 0; pos < nes_flash_prg_size; pos += rom_size )
+			memcpy( cart->flash + pos, cart->rom_prg, NES_MIN( rom_size, nes_flash_prg_size - pos ) );
+		cart->prg_size = nes_flash_prg_size;
+	}
+	return 0;
 }
 
 nes_err_t nes_cart_load_ines( nes_cart_t* cart, const void* data, size_t size, int borrow )
@@ -147,27 +195,13 @@ nes_err_t nes_cart_load_ines( nes_cart_t* cart, const void* data, size_t size, i
 	cart->chr_size = (int32_t) chr_size;
 	cart->chr_ram_size = chr_ram_size( cart, in );
 	
-	/* UNROM 512 with a battery bit writes to its own PRG, unless submapper 2
-	or 3 says otherwise */
-	if ( nes_cart_mapper_code( cart ) == 30 && nes_cart_has_battery_ram( cart ) &&
-			cart->submapper != 2 && cart->submapper != 3 &&
-			prg_size <= nes_flash_prg_size )
-	{
-		cart->flash = (uint8_t*) calloc( 1, nes_flash_size + prg_padding );
-		if ( !cart->flash )
-			return "Out of memory";
-		cart->rom_prg = cart->prg;
-		cart->prg = cart->flash + nes_flash_counts_size;
-		nes_cart_restore_flash( cart );
-	}
-	
-	return 0;
+	return open_flash( cart );
 }
 
 void nes_cart_restore_flash( nes_cart_t const* cart )
 {
 	int32_t pos;
-	if ( !cart->flash )
+	if ( !cart->flash_counts_size )
 		return;
 	for ( pos = 0; pos < cart->prg_size; pos += nes_flash_sector_size )
 	{
@@ -183,20 +217,21 @@ void nes_cart_restore_flash( nes_cart_t const* cart )
 
 void nes_cart_write_flash( nes_cart_t const* cart, int32_t addr, int data )
 {
-	uint8_t* const count = cart->flash + addr / nes_flash_sector_size * 4;
-	uint8_t* const byte  = cart->flash + nes_flash_counts_size + addr;
-	uint32_t n = retro_get_unaligned_32le( count );
+	uint8_t* const byte = cart->flash + cart->flash_counts_size + addr;
+	
 	if ( data < 0 )
-	{
 		memset( byte - addr % nes_flash_sector_size, 0xFF, nes_flash_sector_size );
-		if ( ++n == 0xFFFFFFFF )
-			n = 1;
-	}
 	else
-	{
 		*byte &= data; /* only erasing sets bits */
-		if ( !n )
+	
+	if ( cart->flash_counts_size )
+	{
+		uint8_t* const count = cart->flash + addr / nes_flash_sector_size * 4;
+		uint32_t n = retro_get_unaligned_32le( count );
+		if ( data < 0 )
+			n++;
+		if ( n == 0 || n == 0xFFFFFFFF )
 			n = 1;
+		retro_set_unaligned_32le( count, n );
 	}
-	retro_set_unaligned_32le( count, n );
 }

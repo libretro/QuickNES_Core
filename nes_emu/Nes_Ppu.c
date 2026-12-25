@@ -139,6 +139,22 @@ void nes_ppu_set_chr_bank( nes_ppu_t* ppu, int addr, int size, int32_t data )
 	}
 }
 
+void nes_ppu_set_nt_chr( nes_ppu_t* ppu, int page, int32_t offset )
+{
+	offset %= ppu->chr_size;
+	if ( page < 4 )
+		ppu->nt_banks [page] = ppu->chr_data + offset;
+	ppu->nt_reads [page] = ppu->chr_data + offset;
+	ppu->nt_writes [page] = (offset >= ppu->chr_ram_start) ? ppu->chr_data + offset : ppu->nt_unused;
+}
+
+void nes_ppu_chr_ram_changed( nes_ppu_t* ppu, int32_t offset, int32_t size )
+{
+	enum { group = nes_ppu_bytes_per_tile * 8 };
+	ppu->any_tiles_modified = 1;
+	memset( (uint8_t*) ppu->modified_tiles + (offset - ppu->chr_ram_start) / group, ~0, (size_t) size / group );
+}
+
 void nes_ppu_set_chr_bank_ex( nes_ppu_t* ppu, int addr, int size, int32_t data )
 {
 	int count = (unsigned) size / nes_ppu_chr_page_size;
@@ -811,7 +827,7 @@ static int read_2007( nes_ppu_t* ppu, int addr )
 	}
 	else
 	{
-		ppu->st.r2007 = nes_ppu_get_nametable( ppu, addr ) [addr & 0x3ff];
+		ppu->st.r2007 = ppu->nt_reads [addr >> 10 & 7] [addr & 0x3ff];
 		if ( addr >= 0x3f00 )
 			return ppu->st.palette [NES_PPU_MAP_PALETTE( addr )] | ( ppu->st.open_bus & 0xC0 );
 	}

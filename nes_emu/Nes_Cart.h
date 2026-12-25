@@ -12,6 +12,7 @@ typedef struct nes_cart
 	const uint8_t* prg;
 	const uint8_t* chr;
 	uint8_t* flash;  /* save memory of a cartridge that writes to its PRG, else NULL */
+	int32_t flash_counts_size; /* bytes before the PRG in it */
 	const uint8_t* rom_prg; /* with flash, the PRG as it came; prg is then inside flash */
 	uint8_t* owned;  /* allocation holding PRG and CHR, NULL when borrowed */
 	int32_t prg_size;
@@ -34,14 +35,15 @@ nes_err_t nes_cart_load_ines( nes_cart_t*, const void* data, size_t size, int bo
 /* Free data */
 void nes_cart_clear( nes_cart_t* );
 
-/* Flash save memory: how often each 4K sector was erased, as 32-bit
-little-endian numbers, then the PRG. A sector whose number is 0 was never
-written and holds what the ROM does; so does one with 0xFFFFFFFF, which is
-what older saves are filled with. FCEUmm uses the same layout. */
+/* Flash save memory, laid out as in FCEUmm.
+UNROM 512: how often each 4K sector was erased, as 32-bit little-endian
+numbers, then the PRG. A sector whose number is 0 was never written and holds
+what the ROM does; so does one with 0xFFFFFFFF, which is what older saves are
+filled with.
+GTROM: just the PRG. */
 enum { nes_flash_sector_size = 0x1000 };
 enum { nes_flash_prg_size    = 0x80000 };
 enum { nes_flash_counts_size = nes_flash_prg_size / nes_flash_sector_size * 4 };
-enum { nes_flash_size        = nes_flash_counts_size + nes_flash_prg_size };
 
 /* Take the sectors that were never written from the ROM; needed after the
 save memory was changed from outside */

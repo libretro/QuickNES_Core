@@ -1,4 +1,4 @@
-/* Generates an UNROM 512 ROM that saves to its own flash.
+/* Generates an UNROM 512 or GTROM ROM that saves to its own flash.
  *
  * The program counts how often it was started in a byte of bank 5, which
  * takes erasing and programming its 4K sector. It leaves in RAM:
@@ -15,7 +15,7 @@
  *   mkflash out.nes
  *   framehash <core> out.nes 30 peek=16:7 sram=out.srm    (more than once)
  *
- * usage: mkflash <out.nes> [submapper] */
+ * usage: mkflash <out.nes> [mapper: 30 or 111] [submapper] */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -28,6 +28,7 @@
 static unsigned char rom[BANKS][BANK];
 static unsigned char ram[0x100];
 static unsigned      pc;
+static unsigned      bank_reg = 0xC000;
 
 static void b(unsigned v)               { ram[pc++ - RAM_CODE] = (unsigned char)v; }
 static void b2(unsigned o, unsigned v)  { b(o); b(v); }
@@ -40,43 +41,51 @@ static void b3(unsigned o, unsigned a)  { b(o); b(a & 0xFF); b((a >> 8) & 0xFF);
 
 static void flash(unsigned bank, unsigned addr, unsigned data)
 {
-   LDA_IMM(bank); STA_ABS(0xC000);
+   LDA_IMM(bank); STA_ABS(bank_reg);
    LDA_IMM(data); STA_ABS(addr);
 }
 
 int main(int argc, char **argv)
 {
    unsigned char hdr[16];
-   unsigned unlock, start, i;
+   unsigned unlock, start, i, unlock1 = 0x9555;
+   int gtrom;
    unsigned char *s;
    FILE *f;
 
    if (argc < 2)
    {
-      fprintf(stderr, "usage: %s <out.nes> [submapper]\n", argv[0]);
+      fprintf(stderr, "usage: %s <out.nes> [mapper] [submapper]\n", argv[0]);
       return 2;
+   }
+
+   gtrom = argc > 2 && atoi(argv[2]) == 111;
+   if (gtrom)
+   {
+      bank_reg = 0x5000;
+      unlock1  = 0xD555;
    }
 
    pc     = RAM_CODE;
    unlock = pc;
-   flash(1, 0x9555, 0xAA);
+   flash(1, unlock1, 0xAA);
    flash(0, 0xAAAA, 0x55);
    b(0x60);
 
    start = pc;
-   LDA_IMM(5); STA_ABS(0xC000);
+   LDA_IMM(5); STA_ABS(bank_reg);
    LDA_ABS(TARGET); STA_ZP(0x10);
-   JSR(unlock); flash(1, 0x9555, 0x80);
+   JSR(unlock); flash(1, unlock1, 0x80);
    JSR(unlock); flash(5, 0x9000, 0x30);
    LDA_ABS(TARGET); STA_ZP(0x11);
 
-   JSR(unlock); flash(1, 0x9555, 0xA0);
-   LDA_IMM(5); STA_ABS(0xC000);
+   JSR(unlock); flash(1, unlock1, 0xA0);
+   LDA_IMM(5); STA_ABS(bank_reg);
    b2(0xA6, 0x10); b(0xE8); b3(0x8E, TARGET);    /* LDX $10, INX, STX */
    LDA_ABS(TARGET); STA_ZP(0x12);
 
-   JSR(unlock); flash(1, 0x9555, 0xA0); flash(5, TARGET + 1, 0xF5);
-   JSR(unlock); flash(1, 0x9555, 0xA0); flash(5, TARGET + 1, 0x3C);
+   JSR(unlock); flash(1, unlock1, 0xA0); flash(5, TARGET + 1, 0xF5);
+   JSR(unlock); flash(1, unlock1, 0xA0); flash(5, TARGET + 1, 0x3C);
    LDA_ABS(TARGET + 1); STA_ZP(0x13);
    LDA_ABS(0x8800); STA_ZP(0x14);
    LDA_ABS(0xC800); STA_ZP(0x15);
@@ -86,7 +95,7 @@ int main(int argc, char **argv)
       return 3;
 
    memset(rom, 0x5B, sizeof(rom));
-   rom[5][TARGET - 0x8000] = 0;
+   rom[gtrom ? 10 : 5][TARGET - 0x8000] = 0;
    s = rom[BANKS - 1];
    memcpy(s + 0x100, ram, sizeof(ram));
    *s++ = 0x78; *s++ = 0xA2; *s++ = 0xFF; *s++ = 0x9A;     /* SEI, stack */
@@ -106,10 +115,15 @@ int main(int argc, char **argv)
    hdr[4] = BANKS;
    hdr[6] = 0xE2; /* mapper 30, battery */
    hdr[7] = 0x10;
-   if (argc > 2)
+   if (gtrom)
    {
-      hdr[7]  = 0x18; /* NES 2.0 */
-      hdr[8]  = (unsigned char)(atoi(argv[2]) << 4);
+      hdr[6] = 0xF2;
+      hdr[7] = 0x60;
+   }
+   if (argc > 3)
+   {
+      hdr[7] |= 0x08; /* NES 2.0 */
+      hdr[8]  = (unsigned char)(atoi(argv[3]) << 4);
       hdr[11] = 0x09;
    }
 

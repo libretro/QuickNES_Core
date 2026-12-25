@@ -485,12 +485,13 @@ struct nes_mapper
 	unsigned state_size;
 	
 	int channel_count; /* number of sound channels */
+	int full_reset;    /* how the last reset was; for boards that count the others */
 	
 	union
 	{
 		uint64_t align;
 		uint8_t bank;
-		uint8_t regs [8];
+		uint8_t regs [16];
 		int32_t reg32;
 		struct { uint8_t game_sel, last_game; } m060;
 		mmc1_state_t mmc1;

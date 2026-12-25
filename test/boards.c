@@ -1,4 +1,4 @@
-/* Which banks boards built around the MMC3 select, with generated images (no
+/* Which banks multicarts and boards with an MMC3 select, with generated images (no
  * external ROMs).
  *
  * The image makes the writes of a case, then keeps reading which 8 KiB PRG
@@ -11,13 +11,13 @@
  * Linux:
  *   cc -std=c89 -pedantic -Wall -O1 \
  *      -Ilibretro/libretro-common/include \
- *      test/mmc3_boards.c -o mmc3_boards -ldl
- *   ./mmc3_boards ./quicknes_libretro.so
+ *      test/boards.c -o boards -ldl
+ *   ./boards ./quicknes_libretro.so
  * MSYS2 MINGW64:
  *   cc -std=c89 -pedantic -Wall -O1 \
  *      -Ilibretro/libretro-common/include \
- *      test/mmc3_boards.c -o mmc3_boards.exe
- *   ./mmc3_boards.exe ./quicknes_libretro.dll */
+ *      test/boards.c -o boards.exe
+ *   ./boards.exe ./quicknes_libretro.dll */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,7 +31,7 @@
 #define LIB_OPEN(p)    dlopen((p), RTLD_NOW | RTLD_LOCAL)
 #endif
 
-#define ROM_NAME  "mmc3_boards_test.nes"
+#define ROM_NAME  "boards_test.nes"
 #define PRG_BANK  0x2000
 #define CHR_BANK  0x0400
 #define PROGRAM   0x1000   /* where in every PRG bank it is stored */
@@ -67,6 +67,22 @@ typedef struct
 } case_t;
 
 static const case_t cases[] = {
+   { "39: 32 KiB of PRG", 39, -1, 32, 0, { { 0x8000, 9 } },
+      { 0x24, 0x25, 0x26, 0x27 }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "59: jumpers in place of PRG", 59, -1, 8, 8, { { 0x8135, 0 } },
+      { 0, 0, 0, 0 }, { 0x28, 0x29, X, X, X, X, X, X }, 0, 0 },
+   { "59: a lock", 59, -1, 8, 8, { { 0x8295, 0 }, { 0x8000, 0 } },
+      { 2, 3, 2, 3 }, { 0x28, 0x29, X, X, X, X, X, X }, 0, 0 },
+   { "63: open bus where there is no PRG", 63, -1, 32, 0, { { 0x8080, 0 } },
+      { 0x9F, 0xBF, 0xDF, 0xFF }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "63: CHR RAM can be protected", 63, -1, 32, 0, { { 0x1000, RAM }, { 0x8402, 0 }, { 0x1000, 0 } },
+      { X, X, X, X }, { X, X, X, X, RAM, X, X, X }, 0, 0 },
+   { "63: and written again", 63, -1, 32, 0, { { 0x8402, 0 }, { 0x8002, 0 }, { 0x1000, RAM } },
+      { X, X, X, X }, { X, X, X, X, RAM, X, X, X }, 0, 0 },
+   { "126: a jumper in place of A0", 126, 0, 16, 32, { { 0xA001, 0x80 }, { 0x6001, 1 } },
+      { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0xFFFD, 0x00 },
+   { "185: disabled CHR isn't RAM", 185, 0, 2, 1, { { 0x8000, 0 }, { 0x1000, 0 }, { 0x8000, 0 } },
+      { X, X, X, X }, { X, X, X, X, 0xFFFF, X, X, X }, 0, 0 },
    { "14: VRC2, with a bit of the board's", 14, -1, 16, 64,
       { { 0x8000, 5 }, { 0xA000, 6 }, { 0xD000, 3 }, { 0xD001, 2 }, { 0xA131, 0x20 } },
       { 5, 6, 0x1E, 0x1F }, { 0, 1, 2, 3, 0x123, 0x105, 6, 7 }, 0, 0 },
@@ -631,6 +647,12 @@ static void test_chr_ram(void)
 /* Reset selects the next game: of 256 KiB, then of 128 KiB each. */
 static void test_games(void)
 {
+   static const case_t halves[] = {
+      { "230: a reset selects the other half", 230, -1, 40, 0, { { 0x0041, 0 } }, { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+      { "233: a reset selects the other half", 233, -1, 64, 0, { { 0x0041, 0 } }, { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+      { "235: a reset selects the other mode", 235, -1, 72, 0, { { 0x0041, 0 } }, { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 }
+   };
+   static const unsigned half_last[3][2] = { { 0x13, 0x0F }, { 3, 0x43 }, { 3, 0x8F } };
    static const case_t t = { "116: a reset selects the next game", 116, 3, 32, 64, { { 0xA000, 0 } },
       { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 };
    static const unsigned last[] = { 0x1F, 0x2F, 0x3F, 0x1F };
@@ -647,6 +669,22 @@ static void test_games(void)
    }
    c.unload_game();
    check(ok, t.name);
+
+   for (i = 0; i < 3; i++)
+   {
+      int resets;
+      ok = play(&halves[i]);
+      for (resets = 0; ok && resets < 4; resets++)
+      {
+         int frames;
+         ok = ram(RESULT + 3) == half_last[i][resets & 1];
+         c.reset();
+         for (frames = 0; frames < 10; frames++)
+            c.run();
+      }
+      c.unload_game();
+      check(ok, halves[i].name);
+   }
 }
 
 static void test_irq(void)

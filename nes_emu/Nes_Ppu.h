@@ -159,6 +159,8 @@ typedef struct nes_ppu
 	/* If set, called for writes to CHR ROM, which change nothing there */
 	void (*chr_rom_written)( struct nes_core*, int addr );
 	
+	int32_t chr_write_start; /* chr_ram_start, or above everything if a mapper protects the RAM */
+	
 	int vram_fill; /* what CHR and nametable RAM hold after power-on */
 } nes_ppu_t;
 
@@ -270,7 +272,7 @@ static INLINE int nes_ppu_write_2007( nes_ppu_t* ppu, int data )
 	{
 		ptrdiff_t const offset = ppu->chr_pages [addr / nes_ppu_chr_page_size] + addr;
 		ptrdiff_t const ram_offset = offset - ppu->chr_ram_start;
-		if ( ram_offset >= 0 ) /* ROM ignores it */
+		if ( offset >= ppu->chr_write_start ) /* ROM ignores it */
 		{
 			unsigned const tile = (unsigned) ram_offset / nes_ppu_bytes_per_tile;
 			ppu->chr_data [offset] = (uint8_t) data;

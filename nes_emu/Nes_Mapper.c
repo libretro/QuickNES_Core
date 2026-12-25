@@ -153,6 +153,12 @@ static void set_nt_chr( nes_mapper_t* m, int page, int bank )
 #define mirror_single( m, p )     mirror_manual( m, p, p, p, p )
 #define mirror_full( m )          mirror_manual( m, 0, 1, 2, 3 )
 
+static void protect_chr_ram( nes_mapper_t* m, int b )
+{
+	nes_ppu_t* const ppu = &m->emu->ppu;
+	ppu->chr_write_start = b ? 0x7FFFFFFF : ppu->chr_ram_start;
+}
+
 /* Sets mirroring, maps first 8K CHR in, first and last 16K of PRG,
 intercepts writes to upper half of memory, and clears registered state. */
 static void default_reset_state( nes_mapper_t* m )
@@ -174,6 +180,7 @@ static void default_reset_state( nes_mapper_t* m )
 	
 	m->emu->extra_ram_size      = 0;
 	m->emu->ppu.chr_rom_written = NULL;
+	m->emu->ppu.chr_write_start = m->emu->ppu.chr_ram_start;
 	
 	memset( m->state, 0, m->state_size );
 }
@@ -189,6 +196,7 @@ void nes_mapper_reset( nes_mapper_t* m, int full_reset )
 	if ( game >= games )
 		game = 0;
 	
+	m->full_reset = full_reset;
 	default_reset_state( m );
 	if ( m->reset_state )
 		m->reset_state( m );
@@ -4049,7 +4057,8 @@ static void mapper225_apply_mapping( nes_mapper_t* m )
 static void mapper225_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
 {
 	(void) time;
-	(void) data;
+	if ( nes_cart_mapper_code( m->cart ) == 255 ) /* has two CHR bits in the data */
+		addr = (addr & ~3) | (data & 3);
 	m->u.regs [0] = (uint8_t) addr;
 	m->u.regs [1] = (uint8_t) (addr >> 8);
 	mapper225_apply_mapping( m );
@@ -4086,6 +4095,993 @@ static void mapper225_init( nes_mapper_t* m )
 	m->write             = mapper225_write;
 	m->write_intercepted = mapper225_write_intercepted;
 	m->read              = mapper225_read;
+}
+
+/* Boards of banks alone, which have no interrupts or RAM of their own */
+
+static void nrom_map( nes_mapper_t* m, int bank, int is_32k )
+{
+	if ( is_32k )
+		set_prg_bank( m, 0x8000, bank_32k, bank >> 1 );
+	else
+		SET_PRG_16K_TWICE( m, bank )
+}
+
+/* Have $8000-$FFFF read as something else than PRG. Costs other games nothing,
+unlike a read function there would. */
+static uint8_t* map_prg_image( nes_mapper_t* m )
+{
+	nes_cpu_map_code( &m->emu->cpu, 0x8000, 0x8000, m->emu->extra_ram );
+	return m->emu->extra_ram;
+}
+
+static void map_open_bus( nes_mapper_t* m )
+{
+	uint8_t* const image = map_prg_image( m );
+	int i;
+	for ( i = 0; i < 0x80; i++ )
+		memset( image + i * 0x100, 0x80 + i, 0x100 );
+}
+
+/* PRG as mapped now, with the address bits of mask read as 0 */
+static uint8_t* map_masked_prg( nes_mapper_t* m, int mask )
+{
+	uint8_t* const image = m->emu->extra_ram;
+	int i;
+	for ( i = 0; i < 0x8000; i++ )
+		image [i] = nes_cpu_get_code( &m->emu->cpu, 0x8000 + (i & ~mask) ) [0];
+	return map_prg_image( m );
+}
+
+/* One register, of data */
+
+static void register_board_apply_mapping( nes_mapper_t* m )
+{
+	int const data = m->u.bank;
+	int prg = 0; /* 32K */
+	int chr = 0; /* 8K */
+	switch ( nes_cart_mapper_code( m->cart ) )
+	{
+	case 101: chr = data; break;
+	case 107: prg = data >> 1; chr = data; break;
+	case 133: prg = data >> 2 & 1; chr = data & 3; break;
+	case 144: prg = data & 0x0F; chr = data >> 4; break;
+	case 145:
+	case 149: chr = data >> 7; break;
+	case 146:
+	case 148: prg = data >> 3 & 1; chr = data & 7; break;
+	case 160: chr = data & 1; break;
+	case 177:
+		prg = data & 0x1F;
+		ENABLE_SRAM( m, 1, 0 );
+		MIRROR_HV( m, data & 0x20 )
+		break;
+	}
+	set_prg_bank( m, 0x8000, bank_32k, prg );
+	set_chr_bank( m, 0, bank_8k, chr );
+}
+
+static void register_board_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	(void) time;
+	if ( nes_cart_mapper_code( m->cart ) == 144 ) /* the ROM wins; its low bit always */
+		data = nes_cpu_get_code( &m->emu->cpu, addr ) [0] & (data | 1);
+	m->u.bank = (uint8_t) data;
+	register_board_apply_mapping( m );
+}
+
+/* 101 has it at $6000, others at $4100 */
+static int register_board_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	(void) time;
+	if ( (nes_cart_mapper_code( m->cart ) == 101) ? (addr & 0xE000) != 0x6000 : (addr & 0xE100) != 0x4100 )
+		return 0;
+	m->u.bank = (uint8_t) data;
+	register_board_apply_mapping( m );
+	return 1;
+}
+
+static void register_board_reset_state( nes_mapper_t* m )
+{
+	switch ( nes_cart_mapper_code( m->cart ) )
+	{
+	case 101:
+		INTERCEPT_WRITES( m, 0x6000, 0x2000 );
+		/* fall through */
+	case 107:
+		m->u.bank = 0xFF;
+		break;
+	}
+}
+
+static void register_board_init( nes_mapper_t* m )
+{
+	REGISTER_STATE( m, &m->u.bank, 1 );
+	m->reset_state   = register_board_reset_state;
+	m->apply_mapping = register_board_apply_mapping;
+	m->write         = register_board_write;
+}
+
+static void mapper101_init( nes_mapper_t* m )
+{
+	register_board_init( m );
+	m->write             = NULL;
+	m->write_intercepted = register_board_write_intercepted;
+}
+
+static void sachen_reset_state( nes_mapper_t* m )
+{
+	INTERCEPT_WRITES( m, 0x4000, 0x4000 );
+	INTERCEPT_READS( m, 0x4000, 0x4000 );
+}
+
+static void sachen_register_init( nes_mapper_t* m )
+{
+	mapper101_init( m );
+	m->reset_state = sachen_reset_state;
+}
+
+/* 143: PRG and CHR as in NROM, and something to read at $4100 */
+static int mapper143_read( nes_mapper_t* m, nes_time_t time, nes_addr_t addr )
+{
+	(void) m;
+	(void) time;
+	return ((addr & 0xE100) == 0x4100) ? (int) (0x40 | (~addr & 0x3F)) : -1;
+}
+
+static void mapper143_init( nes_mapper_t* m )
+{
+	m->reset_state = sachen_reset_state;
+	m->read        = mapper143_read;
+}
+
+/* One latch of the address, of the data too on some */
+
+static void mapper059_apply_mapping( nes_mapper_t* m )
+{
+	int const addr = LATCH_ADDR( m );
+	nrom_map( m, addr >> 4 & 7, !(addr & 0x80) );
+	set_chr_bank( m, 0, bank_8k, addr & 7 );
+	MIRROR_HV( m, addr & 8 )
+	if ( addr & 0x100 ) /* jumpers, which are at 0 */
+		memset( map_prg_image( m ), 0, 0x8000 );
+}
+
+static void mapper059_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	if ( !(LATCH_ADDR( m ) & 0x200) ) /* locked */
+		latch_write( m, time, addr, data );
+}
+
+static void mapper061_apply_mapping( nes_mapper_t* m )
+{
+	int const addr = LATCH_ADDR( m );
+	nrom_map( m, (addr << 1 & 0x1E) | (addr >> 5 & 1), !(addr & 0x10) );
+	if ( m->cart->submapper == 1 )
+		set_chr_bank( m, 0, bank_8k, (addr >> 7 & 0xFE) | (addr >> 6 & 1) );
+	else
+		set_chr_bank( m, 0, bank_8k, addr >> 8 );
+	MIRROR_HV( m, addr & 0x80 )
+}
+
+static void mapper062_apply_mapping( nes_mapper_t* m )
+{
+	int const addr = LATCH_ADDR( m );
+	nrom_map( m, (addr & 0x40) | (addr >> 8 & 0x3F), !(addr & 0x20) );
+	set_chr_bank( m, 0, bank_8k, (addr & 0x1F) << 2 | (LATCH_DATA( m ) & 3) );
+	MIRROR_HV( m, addr & 0x80 )
+}
+
+/* its menu counts games by which banks are open bus */
+static void mapper063_apply_mapping( nes_mapper_t* m )
+{
+	int const addr = LATCH_ADDR( m );
+	int const is_1 = (m->cart->submapper == 1);
+	int const bank = addr >> 2 & (is_1 ? 0x7F : 0xFF);
+	if ( bank >= m->cart->prg_size / 0x4000 )
+		map_open_bus( m );
+	else
+		nrom_map( m, bank, addr & 2 );
+	set_chr_bank( m, 0, bank_8k, 0 );
+	MIRROR_HV( m, addr & 1 )
+	protect_chr_ram( m, addr & (is_1 ? 0x200 : 0x400) );
+}
+
+static void mapper081_apply_mapping( nes_mapper_t* m )
+{
+	set_prg_bank( m, 0x8000, bank_16k, LATCH_ADDR( m ) >> 2 & 3 );
+	set_prg_bank( m, 0xC000, bank_16k, last_bank );
+	set_chr_bank( m, 0, bank_8k, LATCH_DATA( m ) & 3 );
+}
+
+static void mapper174_apply_mapping( nes_mapper_t* m )
+{
+	int const addr = LATCH_ADDR( m );
+	nrom_map( m, addr >> 4 & 7, addr & 0x80 );
+	set_chr_bank( m, 0, bank_8k, addr >> 1 & 7 );
+	MIRROR_HV( m, addr & 1 )
+}
+
+static void mapper204_apply_mapping( nes_mapper_t* m )
+{
+	int const addr = LATCH_ADDR( m );
+	int const bank = (addr & 6) | ((addr & 6) == 6 ? 0 : addr & 1);
+	nrom_map( m, bank, (addr & 6) == 6 );
+	set_chr_bank( m, 0, bank_8k, bank );
+	MIRROR_HV( m, addr & 0x10 )
+	if ( (addr & 8) && m->cart->prg_size != 0x10000 )
+	{
+		/* jumpers, which are at 0, select the first of every 32 bytes */
+		uint8_t* const image = map_masked_prg( m, 0 );
+		int i;
+		for ( i = 0; i < 0x8000; i += 0x20 )
+			image [i + 0x10] = image [i];
+	}
+}
+
+static void mapper204_reset_state( nes_mapper_t* m )
+{
+	m->u.reg32 = 0xFFFF;
+}
+
+static void mapper214_apply_mapping( nes_mapper_t* m )
+{
+	int const addr = LATCH_ADDR( m );
+	SET_PRG_16K_TWICE( m, addr >> 2 & 3 )
+	set_chr_bank( m, 0, bank_8k, addr & 3 );
+}
+
+static void mapper217_apply_mapping( nes_mapper_t* m )
+{
+	int const addr = LATCH_ADDR( m );
+	set_prg_bank( m, 0x8000, bank_32k, addr >> 2 & 3 );
+	set_chr_bank( m, 0, bank_8k, addr & 0x0F );
+}
+
+static void mapper239_apply_mapping( nes_mapper_t* m )
+{
+	int const addr = LATCH_ADDR( m ) & 0x7FFF;
+	nrom_map( m, addr, addr & 4 );
+	set_chr_bank( m, 0, bank_8k, addr );
+	MIRROR_HV( m, addr & 0x10 )
+}
+
+static void mapper061_init( nes_mapper_t* m ) { latch_init( m, mapper061_apply_mapping ); }
+static void mapper062_init( nes_mapper_t* m ) { latch_init( m, mapper062_apply_mapping ); }
+static void mapper063_init( nes_mapper_t* m ) { latch_init( m, mapper063_apply_mapping ); }
+static void mapper081_init( nes_mapper_t* m ) { latch_init( m, mapper081_apply_mapping ); }
+static void mapper174_init( nes_mapper_t* m ) { latch_init( m, mapper174_apply_mapping ); }
+static void mapper214_init( nes_mapper_t* m ) { latch_init( m, mapper214_apply_mapping ); }
+static void mapper217_init( nes_mapper_t* m ) { latch_init( m, mapper217_apply_mapping ); }
+static void mapper239_init( nes_mapper_t* m ) { latch_init( m, mapper239_apply_mapping ); }
+
+static void mapper059_init( nes_mapper_t* m )
+{
+	latch_init( m, mapper059_apply_mapping );
+	m->write = mapper059_write;
+}
+
+static void mapper204_init( nes_mapper_t* m )
+{
+	latch_init( m, mapper204_apply_mapping );
+	m->reset_state = mapper204_reset_state;
+}
+
+/* Several registers */
+
+static void regs_board_init( nes_mapper_t* m, int count, void (*apply_mapping)( nes_mapper_t* ),
+		void (*write)( nes_mapper_t*, nes_time_t, nes_addr_t, int ) )
+{
+	REGISTER_STATE( m, m->u.regs, count );
+	m->apply_mapping = apply_mapping;
+	m->write         = write;
+}
+
+/* 51: ROM at $6000 as well, whose writes set the mode */
+static void mapper051_apply_mapping( nes_mapper_t* m )
+{
+	int const bank = m->u.regs [0];
+	int const mode = m->u.regs [1];
+	if ( mode & 2 )
+	{
+		set_prg_bank( m, 0x6000, bank_8k, (bank & 7) << 2 | 0x23 );
+		set_prg_bank( m, 0x8000, bank_32k, bank );
+		MIRROR_HV( m, mode & 0x10 )
+	}
+	else
+	{
+		set_prg_bank( m, 0x6000, bank_8k, (bank & 4) << 2 | 0x2F );
+		set_prg_bank( m, 0x8000, bank_16k, bank << 1 | mode >> 4 );
+		set_prg_bank( m, 0xC000, bank_16k, (bank & 0x0C) << 1 | 7 );
+		MIRROR_HV( m, !(nes_cart_mirroring( m->cart ) & 1) )
+	}
+	set_chr_bank( m, 0, bank_8k, 0 );
+}
+
+static void mapper051_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	(void) time;
+	m->u.regs [0] = data & 0x0F;
+	if ( addr & 0x4000 )
+		m->u.regs [1] = (uint8_t) ((m->u.regs [1] & 2) | (data & 0x10));
+	mapper051_apply_mapping( m );
+}
+
+static int mapper051_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	(void) time;
+	if ( (addr & 0xE000) != 0x6000 )
+		return 0;
+	m->u.regs [1] = data & 0x12;
+	mapper051_apply_mapping( m );
+	return 1;
+}
+
+static void mapper051_reset_state( nes_mapper_t* m )
+{
+	m->u.regs [1] = 2;
+	INTERCEPT_WRITES( m, 0x6000, 0x2000 );
+}
+
+static void mapper051_init( nes_mapper_t* m )
+{
+	regs_board_init( m, 2, mapper051_apply_mapping, mapper051_write );
+	m->write_intercepted = mapper051_write_intercepted;
+	m->reset_state       = mapper051_reset_state;
+}
+
+/* 57 */
+static void mapper057_apply_mapping( nes_mapper_t* m )
+{
+	uint8_t const* const regs = m->u.regs;
+	if ( regs [1] & 0x10 )
+		set_prg_bank( m, 0x8000, bank_32k, regs [1] >> 6 );
+	else
+		SET_PRG_16K_TWICE( m, regs [1] >> 5 )
+	set_chr_bank( m, 0, bank_8k, (regs [0] >> 3 & 8) | (regs [1] & 4) |
+			(((regs [0] & 0x80) ? regs [1] : regs [0]) & 3) );
+	MIRROR_HV( m, regs [1] & 8 )
+}
+
+static void mapper057_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	(void) time;
+	m->u.regs [addr >> 11 & 1] = (uint8_t) data;
+	mapper057_apply_mapping( m );
+}
+
+/* jumpers; some carts show their menu just once at others */
+static int mapper057_read( nes_mapper_t* m, nes_time_t time, nes_addr_t addr )
+{
+	(void) m;
+	(void) time;
+	return (addr == 0x6000) ? 1 : -1;
+}
+
+static void read_6000_reset_state( nes_mapper_t* m )
+{
+	INTERCEPT_READS( m, 0x6000, 0x2000 );
+}
+
+static void mapper057_init( nes_mapper_t* m )
+{
+	regs_board_init( m, 2, mapper057_apply_mapping, mapper057_write );
+	m->read        = mapper057_read;
+	m->reset_state = read_6000_reset_state;
+}
+
+/* 104 */
+static void mapper104_apply_mapping( nes_mapper_t* m )
+{
+	ENABLE_SRAM( m, 1, 0 );
+	set_prg_bank( m, 0x8000, bank_16k, m->u.regs [0] );
+	set_prg_bank( m, 0xC000, bank_16k, m->u.regs [0] | 0x0F );
+	mirror_vert( m );
+}
+
+static void mapper104_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	uint8_t* const bank = m->u.regs;
+	(void) time;
+	if ( addr >= 0xC000 )
+		*bank = (uint8_t) ((*bank & 0x70) | (data & 0x0F));
+	else if ( addr < 0xA000 && (data & 8) )
+		*bank = (uint8_t) ((data << 4 & 0x70) | (*bank & 0x0F));
+	mapper104_apply_mapping( m );
+}
+
+static void mapper104_init( nes_mapper_t* m )
+{
+	regs_board_init( m, 1, mapper104_apply_mapping, mapper104_write );
+}
+
+/* 120: just the ROM at $6000 is banked */
+static void mapper120_apply_mapping( nes_mapper_t* m )
+{
+	set_prg_bank( m, 0x6000, bank_8k, m->u.regs [0] );
+	set_prg_bank( m, 0x8000, bank_32k, 2 );
+}
+
+static int mapper120_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	(void) time;
+	if ( addr != 0x41FF )
+		return 0;
+	m->u.regs [0] = data & 7;
+	mapper120_apply_mapping( m );
+	return 1;
+}
+
+static void mapper120_init( nes_mapper_t* m )
+{
+	regs_board_init( m, 1, mapper120_apply_mapping, NULL );
+	m->write_intercepted = mapper120_write_intercepted;
+	m->reset_state       = sachen_reset_state;
+}
+
+/* 128: the address selects a game, until it is above $F000 */
+static void mapper128_apply_mapping( nes_mapper_t* m )
+{
+	int const addr = m->u.regs [0] | m->u.regs [1] << 8;
+	set_prg_bank( m, 0x8000, bank_16k, addr >> 2 | (m->u.regs [2] & 7) );
+	set_prg_bank( m, 0xC000, bank_16k, addr >> 2 | 7 );
+	MIRROR_HV( m, addr & 2 )
+}
+
+static void mapper128_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	uint8_t* const regs = m->u.regs;
+	(void) time;
+	if ( regs [1] < 0xF0 )
+	{
+		regs [0] = (uint8_t) addr;
+		regs [1] = (uint8_t) (addr >> 8);
+	}
+	regs [2] = (uint8_t) data;
+	mapper128_apply_mapping( m );
+}
+
+static void mapper128_init( nes_mapper_t* m )
+{
+	regs_board_init( m, 3, mapper128_apply_mapping, mapper128_write );
+}
+
+/* 166 and 167: the latter has its halves of 32K the other way round, and
+another last bank */
+static void mapper166_apply_mapping( nes_mapper_t* m )
+{
+	uint8_t const* const regs = m->u.regs;
+	int const is_167 = (nes_cart_mapper_code( m->cart ) == 167);
+	int const bank = ((regs [0] ^ regs [1]) << 1 & 0x20) | ((regs [2] ^ regs [3]) & 0x1F);
+	ENABLE_SRAM( m, 1, 0 );
+	if ( regs [1] & 8 )
+	{
+		set_prg_bank( m, 0x8000, bank_16k, (bank & ~1) | is_167 );
+		set_prg_bank( m, 0xC000, bank_16k, (bank & ~1) | !is_167 );
+	}
+	else if ( regs [1] & 4 )
+	{
+		set_prg_bank( m, 0x8000, bank_16k, 0x1F );
+		set_prg_bank( m, 0xC000, bank_16k, bank );
+	}
+	else
+	{
+		set_prg_bank( m, 0x8000, bank_16k, bank );
+		set_prg_bank( m, 0xC000, bank_16k, is_167 ? 0x20 : 7 );
+	}
+	MIRROR_HV( m, regs [0] & 1 )
+}
+
+static void mapper166_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	(void) time;
+	m->u.regs [addr >> 13 & 3] = (uint8_t) data;
+	mapper166_apply_mapping( m );
+}
+
+static void mapper166_init( nes_mapper_t* m )
+{
+	regs_board_init( m, 4, mapper166_apply_mapping, mapper166_write );
+}
+
+/* 170: NROM, and protection that gives back one bit */
+static int mapper170_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	(void) time;
+	if ( addr != 0x6502 && addr != 0x7000 )
+		return 0;
+	m->u.regs [0] = data << 1 & 0x80;
+	return 1;
+}
+
+static int mapper170_read( nes_mapper_t* m, nes_time_t time, nes_addr_t addr )
+{
+	(void) time;
+	if ( addr != 0x7001 && addr != 0x7777 )
+		return -1;
+	return m->u.regs [0] | addr >> 8;
+}
+
+static void mapper170_init( nes_mapper_t* m )
+{
+	regs_board_init( m, 1, NULL, NULL );
+	m->write_intercepted = mapper170_write_intercepted;
+	m->read              = mapper170_read;
+	m->reset_state       = sachen_reset_state;
+}
+
+/* 188: a ROM of 128K, and another that plugs into it and may be missing */
+static void mapper188_apply_mapping( nes_mapper_t* m )
+{
+	int const data = m->u.regs [0];
+	int bank = data & 7;
+	if ( !(data & 0x10) )
+		bank = (m->cart->prg_size > 0x20000) ? bank | 8 : 7;
+	set_prg_bank( m, 0x8000, bank_16k, bank );
+	set_prg_bank( m, 0xC000, bank_16k, 7 );
+	MIRROR_HV( m, data & 0x20 )
+}
+
+static void mapper188_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	(void) time;
+	(void) addr;
+	m->u.regs [0] = (uint8_t) data;
+	mapper188_apply_mapping( m );
+}
+
+/* the microphone, silent, and its two buttons, not pressed */
+static int mapper188_read( nes_mapper_t* m, nes_time_t time, nes_addr_t addr )
+{
+	(void) m;
+	(void) time;
+	return ((addr & 0xE000) == 0x6000) ? (int) ((addr >> 8 & 0xF8) | 3) : -1;
+}
+
+static void mapper188_init( nes_mapper_t* m )
+{
+	regs_board_init( m, 1, mapper188_apply_mapping, mapper188_write );
+	m->read        = mapper188_read;
+	m->reset_state = read_6000_reset_state;
+}
+
+/* 221 and 236 have two latches of the address, by A14. */
+static void address_latches_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	uint8_t* const regs = &m->u.regs [addr >> 13 & 2];
+	(void) time;
+	(void) data;
+	regs [0] = (uint8_t) addr;
+	regs [1] = (uint8_t) (addr >> 8);
+	m->apply_mapping( m );
+}
+
+static void mapper221_apply_mapping( nes_mapper_t* m )
+{
+	uint8_t const* const regs = m->u.regs;
+	int const is_1 = (m->cart->submapper == 1);
+	int const mode = regs [0] | regs [1] << 8;
+	int const bank = (mode >> (is_1 ? 2 : 3) & 0x40) | (mode >> 2 & 0x38) | (regs [2] & 7);
+	if ( bank >= m->cart->prg_size / 0x4000 )
+	{
+		map_open_bus( m );
+	}
+	else if ( is_1 ? mode & 0x200 : (mode & 0x102) == 0x102 ) /* UNROM */
+	{
+		set_prg_bank( m, 0x8000, bank_16k, bank );
+		set_prg_bank( m, 0xC000, bank_16k, bank | 7 );
+	}
+	else
+	{
+		nrom_map( m, bank, mode & 2 );
+	}
+	MIRROR_HV( m, mode & 1 )
+	protect_chr_ram( m, is_1 ? mode & 0x400 : regs [2] & 8 );
+}
+
+/* pads, which are open */
+static int mapper221_read( nes_mapper_t* m, nes_time_t time, nes_addr_t addr )
+{
+	(void) m;
+	(void) time;
+	return ((addr & 0xE000) == 0x6000) ? 0 : -1;
+}
+
+static void mapper221_init( nes_mapper_t* m )
+{
+	regs_board_init( m, 4, mapper221_apply_mapping, address_latches_write );
+	m->read        = mapper221_read;
+	m->reset_state = read_6000_reset_state;
+}
+
+static void mapper236_apply_mapping( nes_mapper_t* m )
+{
+	int const outer = m->u.regs [0];
+	int const inner = m->u.regs [2];
+	int const mode  = inner >> 4 & 3;
+	int bank = inner & 0x0F;
+	int chr  = outer & 0x0F;
+	if ( !m->cart->chr_size )
+	{
+		bank = (inner & 7) | outer << 3;
+		chr  = 0;
+	}
+	set_chr_bank( m, 0, bank_8k, chr );
+	MIRROR_HV( m, outer & 0x20 )
+	if ( mode & 2 )
+	{
+		nrom_map( m, bank, mode == 2 );
+		return;
+	}
+	set_prg_bank( m, 0x8000, bank_16k, bank );
+	set_prg_bank( m, 0xC000, bank_16k, bank | 7 );
+	if ( mode == 1 ) /* jumpers, which are at 0, are the low address bits */
+		map_masked_prg( m, 0x0F );
+}
+
+static void mapper236_init( nes_mapper_t* m )
+{
+	regs_board_init( m, 4, mapper236_apply_mapping, address_latches_write );
+}
+
+/* 230, 233 and 235: a reset selects between two halves, or 235's other mode.
+Which it is comes after the latch in regs, and as it was in the last one,
+which a reset doesn't clear. */
+enum { reset_boards_state_size = 4 };
+
+static void reset_boards_reset_state( nes_mapper_t* m )
+{
+	int const has_half = (nes_cart_mapper_code( m->cart ) != 235 || (m->cart->prg_size & 0x20000));
+	m->u.regs [3] = (has_half && !m->full_reset) ? m->u.regs [reset_boards_state_size] ^ 1 : 0;
+}
+
+static void reset_boards_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	(void) time;
+	m->u.regs [0] = (uint8_t) addr;
+	m->u.regs [1] = (uint8_t) (addr >> 8);
+	m->u.regs [2] = (uint8_t) data;
+	m->apply_mapping( m );
+}
+
+static void mapper230_apply_mapping( nes_mapper_t* m )
+{
+	int const data = m->u.regs [2];
+	m->u.regs [reset_boards_state_size] = m->u.regs [3] & 1;
+	if ( m->u.regs [3] & 1 )
+	{
+		set_prg_bank( m, 0x8000, bank_16k, data & 7 );
+		set_prg_bank( m, 0xC000, bank_16k, 7 );
+		mirror_vert( m );
+		return;
+	}
+	nrom_map( m, (data & 0x1F) + 8, !(data & 0x20) );
+	MIRROR_HV( m, !(data & 0x40) )
+}
+
+static void mapper233_apply_mapping( nes_mapper_t* m )
+{
+	int const data = m->u.regs [2];
+	m->u.regs [reset_boards_state_size] = m->u.regs [3] & 1;
+	nrom_map( m, (m->u.regs [3] & 1) << 5 | (data & 0x1F), !(data & 0x20) );
+	switch ( data >> 6 )
+	{
+	case 0: mirror_manual( m, 0, 0, 0, 1 ); break;
+	case 1: mirror_vert( m ); break;
+	case 2: mirror_horiz( m ); break;
+	case 3: mirror_single( m, 1 ); break;
+	}
+}
+
+static void mapper235_apply_mapping( nes_mapper_t* m )
+{
+	int const addr = m->u.regs [0] | m->u.regs [1] << 8;
+	int const bank = (addr >> 2 & 0xC0) | (addr << 1 & 0x3E) | (addr >> 12 & 1); /* in 16K */
+	m->u.regs [reset_boards_state_size] = m->u.regs [3] & 1;
+	if ( m->u.regs [3] & 1 )
+	{
+		int const last = m->cart->prg_size / 0x4000 & 0xC0;
+		set_prg_bank( m, 0x8000, bank_16k, last | (m->u.regs [2] & 7) );
+		set_prg_bank( m, 0xC000, bank_16k, last | 7 );
+		mirror_vert( m );
+		return;
+	}
+	if ( bank >> 1 >= m->cart->prg_size / 0x8000 )
+	{
+		map_open_bus( m );
+	}
+	else
+	{
+		nrom_map( m, bank, !(addr & 0x800) );
+		if ( m->cart->submapper == 1 && (bank & 0x30) == 0x30 )
+			set_prg_bank( m, 0xC000, bank_16k, bank & ~7 );
+	}
+	if ( addr & 0x400 )
+		mirror_single( m, 0 );
+	else
+		MIRROR_HV( m, addr & 0x2000 )
+}
+
+static void reset_boards_init( nes_mapper_t* m )
+{
+	regs_board_init( m, reset_boards_state_size, mapper230_apply_mapping, reset_boards_write );
+	m->reset_state = reset_boards_reset_state;
+	if ( nes_cart_mapper_code( m->cart ) == 233 )
+		m->apply_mapping = mapper233_apply_mapping;
+	if ( nes_cart_mapper_code( m->cart ) == 235 )
+		m->apply_mapping = mapper235_apply_mapping;
+}
+
+/* 237 */
+static void mapper237_apply_mapping( nes_mapper_t* m )
+{
+	int const addr = m->u.regs [0];
+	int const data = m->u.regs [1];
+	int const high = (data & 0x18) | (addr << 3 & 0x20);
+	int const low  = data & 7;
+	int const odd  = data >> 6 & 1;
+	set_prg_bank( m, 0x8000, bank_16k, high | (low & ~odd) );
+	set_prg_bank( m, 0xC000, bank_16k, high | ((data & 0x80) ? low | odd : 7) );
+	MIRROR_HV( m, data & 0x20 )
+	if ( (addr & 3) == 1 ) /* jumpers, which are at 0 */
+		memset( map_prg_image( m ), 0, 0x8000 );
+}
+
+static void mapper237_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	uint8_t* const regs = m->u.regs;
+	(void) time;
+	if ( !(regs [0] & 2) )
+	{
+		regs [0] = addr & 0x0F;
+		regs [1] = (uint8_t) data;
+	}
+	regs [1] = (uint8_t) ((regs [1] & 0xF8) | (data & 7));
+	mapper237_apply_mapping( m );
+}
+
+static void mapper237_init( nes_mapper_t* m )
+{
+	regs_board_init( m, 2, mapper237_apply_mapping, mapper237_write );
+}
+
+/* Sachen boards with eight registers, by an index at $4100 */
+enum { sachen_index = 8 };
+
+/* 137, 138, 139 and 141: one chip, with other wires to CHR */
+static void sachen8259_apply_mapping( nes_mapper_t* m )
+{
+	uint8_t const* const regs = m->u.regs;
+	int const mapper = nes_cart_mapper_code( m->cart );
+	int const simple = regs [7] & 1;
+	int i;
+	set_prg_bank( m, 0x8000, bank_32k, regs [5] );
+	if ( !m->cart->chr_size )
+		set_chr_bank( m, 0, bank_8k, 0 );
+	else for ( i = 0; i < 4; i++ )
+	{
+		int bank = regs [simple ? 0 : i];
+		if ( mapper == 137 )
+		{
+			bank |= (i ? regs [4] >> (i - 1) & 1 : 0) << 4;
+			if ( i == 3 )
+				bank |= (regs [6] & 1) << 3;
+			set_chr_bank( m, i * 0x400, bank_1k, bank );
+			continue;
+		}
+		bank |= regs [4] << 3;
+		if ( mapper == 141 )
+			bank = bank << 1 | (i & 1);
+		if ( mapper == 139 )
+			bank = bank << 2 | i;
+		set_chr_bank( m, i * 0x800, bank_2k, bank );
+	}
+	if ( mapper == 137 )
+		set_chr_bank( m, 0x1000, bank_4k, m->cart->chr_size ? m->cart->chr_size / 0x1000 - 1 : 1 );
+	
+	switch ( simple ? 0 : regs [7] >> 1 )
+	{
+	case 0: MIRROR_HV( m, mapper == 137 ) break;
+	case 1: MIRROR_HV( m, mapper != 137 ) break;
+	case 2: mirror_manual( m, 0, 1, 1, 1 ); break;
+	case 3: mirror_single( m, 0 ); break;
+	}
+}
+
+/* 150 and 243: another chip, with CHR bits in another order on the latter */
+static void sachen374_apply_mapping( nes_mapper_t* m )
+{
+	uint8_t const* const regs = m->u.regs;
+	if ( nes_cart_mapper_code( m->cart ) == 150 )
+	{
+		set_prg_bank( m, 0x8000, bank_32k, regs [5] & 3 );
+		set_chr_bank( m, 0, bank_8k, (regs [6] & 3) | (regs [4] & 1) << 2 | (regs [2] & 1) << 3 );
+	}
+	else
+	{
+		set_prg_bank( m, 0x8000, bank_32k, regs [5] | (regs [2] & 1) );
+		set_chr_bank( m, 0, bank_8k, (regs [2] & 1) | (regs [4] & 1) << 1 | regs [6] << 2 );
+	}
+	switch ( regs [7] >> 1 )
+	{
+	case 0: mirror_manual( m, 0, 0, 0, 1 ); break;
+	case 1: mirror_horiz( m ); break;
+	case 2: mirror_vert( m ); break;
+	case 3: mirror_single( m, 1 ); break;
+	}
+}
+
+static int sachen_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	uint8_t* const regs = m->u.regs;
+	(void) time;
+	if ( (addr & 0xC100) != 0x4100 )
+		return 0;
+	if ( addr & 1 )
+	{
+		regs [regs [sachen_index] & 7] = data & 7;
+		m->apply_mapping( m );
+	}
+	else
+	{
+		regs [sachen_index] = data & 7;
+	}
+	return 1;
+}
+
+static int sachen_read( nes_mapper_t* m, nes_time_t time, nes_addr_t addr )
+{
+	(void) time;
+	if ( (addr & 0xC101) != 0x4101 )
+		return -1;
+	return (addr >> 8 & 0xF8) | (m->u.regs [m->u.regs [sachen_index] & 7] & 7);
+}
+
+static void sachen_init( nes_mapper_t* m )
+{
+	regs_board_init( m, sachen_index + 1, sachen8259_apply_mapping, NULL );
+	m->write_intercepted = sachen_write_intercepted;
+	m->reset_state       = sachen_reset_state;
+	switch ( nes_cart_mapper_code( m->cart ) )
+	{
+	case 150:
+		m->read = sachen_read;
+		/* fall through */
+	case 243:
+		m->apply_mapping = sachen374_apply_mapping;
+		break;
+	}
+}
+
+/* TXC's protection chip and a similar one (136, 147, 172): what is written to
+an accumulator, or counted by it, gets to the banks by a write to $8000, and
+can be read. Boards differ in how data and output lines are wired. */
+enum { txc_accumulator, txc_inverter, txc_staging, txc_output, txc_increase, txc_y, txc_invert,
+		txc_chr };
+
+static int txc_is_other( nes_mapper_t const* m )
+{
+	int const mapper = nes_cart_mapper_code( m->cart );
+	return mapper == 136 || mapper == 147 || mapper == 172;
+}
+
+static int txc_reverse( int data )
+{
+	return (data << 5 & 0x20) | (data << 3 & 0x10) | (data << 1 & 0x08) |
+			(data >> 1 & 0x04) | (data >> 3 & 0x02) | (data >> 5 & 0x01);
+}
+
+static void txc_apply_mapping( nes_mapper_t* m )
+{
+	uint8_t const* const regs = m->u.regs;
+	int const out = regs [txc_output];
+	int prg = 0;
+	int chr = 0;
+	switch ( nes_cart_mapper_code( m->cart ) )
+	{
+	case 36:  prg = out & 3; chr = regs [txc_chr] & 0x0F; break;
+	case 132: prg = out >> 2 & 1; chr = out & 3; break;
+	case 136: prg = out >> 4 & 1; chr = out & 7; break;
+	case 147: prg = (out >> 4 & 2) | (out & 1); chr = out >> 1 & 0x0F; break;
+	case 172:
+		chr = out;
+		MIRROR_HV( m, !regs [txc_invert] )
+		break;
+	case 173:
+		if ( m->cart->chr_size > 0x2000 )
+			chr = (out & 1) | (regs [txc_y] ? 2 : 0) | (out & 2) << 1;
+		break;
+	}
+	set_prg_bank( m, 0x8000, bank_32k, prg );
+	set_chr_bank( m, 0, bank_8k, chr );
+}
+
+static void txc_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	uint8_t* const regs = m->u.regs;
+	int const mask = txc_is_other( m ) ? 0x0F : 0x07;
+	(void) time;
+	switch ( nes_cart_mapper_code( m->cart ) )
+	{
+	case 36:
+		if ( (addr & 0xF200) == 0x4200 )
+			regs [txc_chr] = (uint8_t) data;
+		data = data >> 4 & 3;
+		break;
+	case 136: data &= 0x3F; break;
+	case 147: data = (data >> 2 & 0x3F) | (data << 6 & 0xC0); break;
+	case 172: data = txc_reverse( data ); break;
+	default:  data &= 0x0F; break;
+	}
+	
+	if ( addr & 0x8000 )
+	{
+		regs [txc_output] = (uint8_t) ((regs [txc_accumulator] & 0x0F) |
+				(txc_is_other( m ) ? regs [txc_inverter] & 0xF0 : regs [txc_inverter] << 1 & 0x10));
+	}
+	else switch ( addr & 0x103 )
+	{
+	case 0x100:
+		if ( regs [txc_increase] )
+			regs [txc_accumulator]++;
+		else
+			regs [txc_accumulator] = (uint8_t) ((regs [txc_accumulator] & ~mask) |
+					((regs [txc_staging] ^ regs [txc_invert]) & mask));
+		break;
+	case 0x101: regs [txc_invert] = (data & 1) ? 0xFF : 0; break;
+	case 0x102:
+		regs [txc_staging]  = (uint8_t) (data & mask);
+		regs [txc_inverter] = (uint8_t) (data & ~mask);
+		break;
+	case 0x103: regs [txc_increase] = data & 1; break;
+	}
+	regs [txc_y] = !regs [txc_invert] || (data & 0x10);
+	txc_apply_mapping( m );
+}
+
+static int txc_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	if ( addr < 0x4100 || addr > 0x7FFF )
+		return 0;
+	txc_write( m, time, addr, data );
+	return 1;
+}
+
+static int txc_read( nes_mapper_t* m, nes_time_t time, nes_addr_t addr )
+{
+	uint8_t* const regs = m->u.regs;
+	int const mask = txc_is_other( m ) ? 0x0F : 0x07;
+	int const bus  = addr >> 8;
+	int data;
+	(void) time;
+	if ( (addr & 0xE100) != 0x4100 )
+		return -1;
+	data = (regs [txc_accumulator] & mask) | ((regs [txc_inverter] ^ regs [txc_invert]) & ~mask);
+	regs [txc_y] = !regs [txc_invert] || (data & 0x10);
+	txc_apply_mapping( m );
+	switch ( nes_cart_mapper_code( m->cart ) )
+	{
+	case 36:  return (bus & 0xCF) | (data << 4 & 0x30);
+	case 136: return (bus & 0xC0) | (data & 0x3F);
+	case 147: return (data << 2 & 0xFC) | (data >> 6 & 3);
+	case 172: return (bus & 0xC0) | txc_reverse( data );
+	}
+	return (bus & 0xF0) | (data & 0x0F);
+}
+
+static void txc_reset_state( nes_mapper_t* m )
+{
+	if ( txc_is_other( m ) )
+		m->u.regs [txc_invert] = 0xFF;
+	sachen_reset_state( m );
+}
+
+static void txc_init( nes_mapper_t* m )
+{
+	regs_board_init( m, txc_chr + 1, txc_apply_mapping, txc_write );
+	m->write_intercepted = txc_write_intercepted;
+	m->read              = txc_read;
+	m->reset_state       = txc_reset_state;
 }
 
 /* Bit Corp. 38: register at $7000-$7FFF */
@@ -4799,6 +5795,10 @@ static void mmc3_board_map( nes_mapper_t* m )
 	if ( nes_cart_mapper_code( m->cart ) == 197 )
 		mapper197_map_chr( m );
 	
+	/* 126: a jumper, which is at 0, in place of A0 */
+	if ( nes_cart_mapper_code( m->cart ) == 126 && (m->u.mmc3.outer [1] & 1) )
+		map_masked_prg( m, 1 );
+	
 	/* 134: pads, which are open, in place of PRG */
 	if ( nes_cart_mapper_code( m->cart ) == 134 && (m->u.mmc3.outer [0] & 0x40) )
 		for ( i = 0x8000; i < 0x10000; i += 0x1000 )
@@ -5390,8 +6390,7 @@ static void mapper121_init( nes_mapper_t* m )
 	m->reset_state       = mapper121_reset_state;
 }
 
-/* 126: an MMC3 with modes that do what most simple boards do. To do: a bit that
-has odd PRG addresses read as the ones before, for a jumper that selects a menu */
+/* 126: an MMC3 with modes that do what most simple boards do */
 static void mapper126_mirror( nes_mapper_t* m )
 {
 	uint8_t const* const outer = m->u.mmc3.outer;
@@ -6371,9 +7370,12 @@ static void mapper185_apply_mapping( nes_mapper_t* m )
 	int const data = m->u.bank;
 	int const submapper = m->cart->submapper;
 	int enabled = (data & 3) != 0 && data != 0x13;
+	if ( nes_cart_mapper_code( m->cart ) == 181 ) /* the same with one game's value */
+		enabled = !(data & 1);
 	if ( submapper >= 4 && submapper <= 7 )
 		enabled = (data & 3) == submapper - 4;
 	set_chr_bank( m, 0, bank_8k, enabled ? 0 : m->cart->chr_size / 0x2000 );
+	protect_chr_ram( m, 1 ); /* what stands in for it isn't there */
 }
 
 static void mapper185_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
@@ -7537,8 +8539,10 @@ int nes_mapper_create( nes_mapper_t* m, nes_cart_t const* cart, struct nes_core*
 		case  32: init = mapper032_init; break;
 		case  33: init = mapper033_init; break;
 		case  34: init = mapper034_init; break;
+		case  36: init = txc_init; break;
 		case  37: init = mmc3_multicart_init; break;
 		case  38: init = mapper038_init; break;
+		case  39: init = mapper241_init; break;
 		case  41: init = mapper041_init; break;
 		case  44: init = mapper044_init; break;
 		case  45: init = mmc3_multicart_init; break;
@@ -7546,9 +8550,15 @@ int nes_mapper_create( nes_mapper_t* m, nes_cart_t const* cart, struct nes_core*
 		case  47: init = mmc3_multicart_init; break;
 		case  48: init = mapper048_init; break;
 		case  49: init = mmc3_multicart_init; break;
+		case  51: init = mapper051_init; break;
 		case  52: init = mapper052_init; break;
+		case  57: init = mapper057_init; break;
 		case  58: init = mapper058_init; break;
+		case  59: init = mapper059_init; break;
 		case  60: init = mapper060_init; break;
+		case  61: init = mapper061_init; break;
+		case  62: init = mapper062_init; break;
+		case  63: init = mapper063_init; break;
 		case  64: init = rambo1_init; break;
 		case  65: init = mapper065_init; break;
 		case  66: init = mapper066_init; break;
@@ -7566,6 +8576,7 @@ int nes_mapper_create( nes_mapper_t* m, nes_cart_t const* cart, struct nes_core*
 		case  78: init = mapper078_init; break;
 		case  79: init = mapper079_init; break;
 		case  80: init = mapper080_init; break;
+		case  81: init = mapper081_init; break;
 		case  82: init = x1017_init; break;
 		case  85: init = mapper085_init; break;
 		case  86: init = mapper086_init; break;
@@ -7577,6 +8588,9 @@ int nes_mapper_create( nes_mapper_t* m, nes_cart_t const* cart, struct nes_core*
 		case  94: init = mapper094_init; break;
 		case  95: init = mapper095_init; break;
 		case  97: init = mapper097_init; break;
+		case 101: init = mapper101_init; break;
+		case 104: init = mapper104_init; break;
+		case 107: init = register_board_init; break;
 		case 111: init = mapper111_init; break;
 		case 113: init = mapper113_init; break;
 		case 114: init = mapper114_init; break;
@@ -7584,10 +8598,27 @@ int nes_mapper_create( nes_mapper_t* m, nes_cart_t const* cart, struct nes_core*
 		case 116: init = multichip_init; break;
 		case 118: init = mapper118_init; break;
 		case 119: init = mmc3_board_init; break;
+		case 120: init = mapper120_init; break;
 		case 121: init = mapper121_init; break;
 		case 126: init = mapper126_init; break;
+		case 128: init = mapper128_init; break;
+		case 132: init = txc_init; break;
+		case 133: init = sachen_register_init; break;
 		case 134: init = mapper134_init; break;
+		case 136: init = txc_init; break;
+		case 137: init = sachen_init; break;
+		case 138: init = sachen_init; break;
+		case 139: init = sachen_init; break;
 		case 140: init = mapper140_init; break;
+		case 141: init = sachen_init; break;
+		case 143: init = mapper143_init; break;
+		case 144: init = register_board_init; break;
+		case 145: init = sachen_register_init; break;
+		case 146: init = sachen_register_init; break;
+		case 147: init = txc_init; break;
+		case 148: init = register_board_init; break;
+		case 149: init = register_board_init; break;
+		case 150: init = sachen_init; break;
 		case 152: init = mapper070_init; break;
 		case 153: init = bandai_init; break;
 		case 154: init = mapper154_init; break;
@@ -7595,12 +8626,22 @@ int nes_mapper_create( nes_mapper_t* m, nes_cart_t const* cart, struct nes_core*
 		case 156: init = mapper156_init; break;
 		case 158: init = rambo1_init; break;
 		case 159: init = bandai_init; break;
+		case 160: init = sachen_register_init; break;
+		case 166: init = mapper166_init; break;
+		case 167: init = mapper166_init; break;
+		case 170: init = mapper170_init; break;
+		case 172: init = txc_init; break;
+		case 173: init = txc_init; break;
+		case 174: init = mapper174_init; break;
 		case 176: init = mapper176_init; break;
+		case 177: init = register_board_init; break;
 		case 180: init = mapper180_init; break;
+		case 181: init = mapper185_init; break;
 		case 182: init = mapper182_init; break;
 		case 184: init = mapper184_init; break;
 		case 185: init = mapper185_init; break;
 		case 187: init = mapper187_init; break;
+		case 188: init = mapper188_init; break;
 		case 189: init = mapper189_init; break;
 		case 190: init = mapper190_init; break;
 		case 191: init = mapper191_init; break;
@@ -7616,6 +8657,7 @@ int nes_mapper_create( nes_mapper_t* m, nes_cart_t const* cart, struct nes_core*
 		case 201: init = mapper201_init; break;
 		case 202: init = mapper202_init; break;
 		case 203: init = mapper203_init; break;
+		case 204: init = mapper204_init; break;
 		case 205: init = mmc3_multicart_init; break;
 		case 206: init = mapper206_init; break;
 		case 207: init = mapper207_init; break;
@@ -7623,26 +8665,37 @@ int nes_mapper_create( nes_mapper_t* m, nes_cart_t const* cart, struct nes_core*
 		case 210: init = mapper210_init; break;
 		case 212: init = mapper212_init; break;
 		case 213: init = mapper058_init; break;
+		case 214: init = mapper214_init; break;
 		case 215: init = mapper215_init; break;
+		case 217: init = mapper217_init; break;
 		case 219: init = mapper219_init; break;
+		case 221: init = mapper221_init; break;
 		case 224: init = mapper224_init; break;
 		case 225: init = mapper225_init; break;
 		case 226: init = mapper226_init; break;
 		case 227: init = mapper227_init; break;
 		case 228: init = mapper228_init; break;
 		case 229: init = mapper229_init; break;
+		case 230: init = reset_boards_init; break;
 		case 231: init = mapper231_init; break;
 		case 232: init = mapper232_init; break;
+		case 233: init = reset_boards_init; break;
+		case 235: init = reset_boards_init; break;
+		case 236: init = mapper236_init; break;
+		case 237: init = mapper237_init; break;
 		case 238: init = mapper238_init; break;
+		case 239: init = mapper239_init; break;
 		case 240: init = mapper240_init; break;
 		case 241: init = mapper241_init; break;
 		case 242: init = mapper242_init; break;
+		case 243: init = sachen_init; break;
 		case 244: init = mapper244_init; break;
 		case 245: init = mmc3_multicart_init; break;
 		case 246: init = mapper246_init; break;
 		case 249: init = mapper249_init; break;
 		case 250: init = mapper250_init; break;
 		case 254: init = mapper254_init; break;
+		case 255: init = mapper225_init; break;
 		default: break;
 	}
 	

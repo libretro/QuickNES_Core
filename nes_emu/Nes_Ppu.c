@@ -83,6 +83,7 @@ nes_err_t nes_ppu_open_chr( nes_ppu_t* ppu, uint8_t const* rom, int32_t rom_size
 	
 	ppu->chr_size = rom_size + ram_size;
 	ppu->chr_ram_start = rom_size;
+	ppu->chr_write_start = rom_size;
 	ppu->chr_is_writable = ram_size != 0;
 	
 	if ( !rom_size && ram_size == sizeof ppu->chr_ram )

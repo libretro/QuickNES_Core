@@ -79,6 +79,7 @@ static int32_t chr_ram_size( nes_cart_t const* cart, uint8_t const* in )
 			return ((in [7] & 0x0C) == 0x08 && in [11]) ? 0x2000 : 0;
 		case 77:  return 0x1800;
 		case 119: return 0x2000;
+		case 181:
 		case 185: return 0x2000; /* stands in for the disabled ROM */
 		}
 		return 0;

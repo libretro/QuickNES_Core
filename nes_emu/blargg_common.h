@@ -28,6 +28,15 @@ typedef unsigned nes_addr_t; /* 16-bit address */
 /* Functions that can fail return NULL on success or a static error string. */
 typedef const char* nes_err_t;
 
+/* Put before a function whose loops take much of the time: starts it on a cache
+line. Otherwise its speed changes by a few percent whenever code before it
+grows or shrinks. */
+#if defined (__GNUC__)
+	#define NES_ALIGN_HOT __attribute__ ((aligned (64)))
+#else
+	#define NES_ALIGN_HOT
+#endif
+
 #define NES_MIN( a, b ) ((a) < (b) ? (a) : (b))
 #define NES_MAX( a, b ) ((a) > (b) ? (a) : (b))
 

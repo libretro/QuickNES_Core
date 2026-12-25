@@ -63,7 +63,7 @@ void nes_cpu_map_code( nes_cpu_t*, nes_addr_t start, unsigned size, void const* 
 
 /* Run until the CPU clock reaches end_time or an interrupt condition needs
 the caller; returns one of the nes_cpu_result values. */
-int nes_cpu_run( nes_cpu_t*, nes_time_t end_time );
+NES_ALIGN_HOT int nes_cpu_run( nes_cpu_t*, nes_time_t end_time );
 
 #define nes_cpu_get_code( cpu, addr ) \
 	((uint8_t*) (cpu)->code_map [(addr) >> nes_cpu_page_bits] + (addr))

@@ -4138,9 +4138,24 @@ static void mapper048_reset_state( nes_mapper_t* m )
 	m->u.mmc3.next_time = 0;
 }
 
+/* The interrupt comes about four cycles later than an MMC3's */
+static nes_time_t mapper048_next_irq( nes_mapper_t* m, nes_time_t present )
+{
+	enum { delay = 4 };
+	mmc3_mapper_t const* const s = &m->u.mmc3;
+	nes_time_t const time = mmc3_next_irq( m, present );
+	if ( time == NO_IRQ )
+		return time;
+	if ( time )
+		return time + delay;
+	/* already flagged, perhaps by the latest clock */
+	return s->s.irq_ctr ? 0 : (s->next_time - nes_ppu_scanline_len) / ppu_overclock + 1 + delay;
+}
+
 static void mapper048_init( nes_mapper_t* m )
 {
 	mapper004_init( m );
+	m->next_irq      = mapper048_next_irq;
 	m->reset_state   = mapper048_reset_state;
 	m->apply_mapping = mapper048_apply_mapping;
 	m->write         = mapper048_write;

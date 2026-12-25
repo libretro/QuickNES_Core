@@ -745,6 +745,28 @@ void nes_apu_reset( nes_apu_t* apu, int pal_mode, int initial_dmc_dac )
 		apu->triangle.osc.last_amp = 15;
 }
 
+void nes_apu_soft_reset( nes_apu_t* apu )
+{
+	int i;
+	
+	apu->last_time = 0;
+	apu->last_dmc_time = 0;
+	apu->frame_delay = 1;
+	nes_apu_write_register( apu, 0, 0x4015, 0x00 );
+	nes_apu_write_register( apu, 0, 0x4017, apu->frame_mode );
+	apu->irq_flag = 0;
+	apu_irq_changed( apu );
+	
+	apu->triangle.phase = 1;
+	apu->dmc.dac &= 1;
+	
+	/* the sound buffer is cleared along with this */
+	for ( i = 0; i < nes_apu_osc_count; i++ )
+		apu->oscs [i]->last_amp = 0;
+	if ( !apu->dmc.nonlinear )
+		apu->triangle.osc.last_amp = 15;
+}
+
 /* frames */
 
 void nes_apu_run_until( nes_apu_t* apu, nes_time_t end_time )

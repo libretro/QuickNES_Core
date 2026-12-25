@@ -13,6 +13,7 @@
 #include "Nes_Cart.h"
 
 enum { nes_core_sram_size = 0x2000 };
+enum { nes_core_open_bus_size = 0x4000 };
 
 extern const char nes_unsupported_mapper []; /* returned when cartridge uses unsupported mapper */
 
@@ -49,6 +50,10 @@ typedef struct nes_core
 	nes_mapper_t mapper; /* valid while a cartridge is open */
 	
 	uint8_t sram [nes_core_sram_size];
+	
+	/* What the CPU fetches from $4000-$7FFF where nothing is mapped: the
+	high byte of the address, which is what is left on the bus */
+	uint8_t open_bus [nes_core_open_bus_size];
 	
 	/* extra byte allows CPU to always read operand of instruction, which
 	might go past end of data */

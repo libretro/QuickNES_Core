@@ -70,6 +70,7 @@ void nes_core_close( nes_core_t* core )
 nes_err_t nes_core_open( nes_core_t* core, nes_cart_t const* new_cart )
 {
 	nes_err_t err;
+	int page;
 	
 	nes_core_close( core );
 	
@@ -84,6 +85,8 @@ nes_err_t nes_core_open( nes_core_t* core, nes_cart_t const* new_cart )
 	
 	core->cart = new_cart;
 	memset( core->unmapped_page, unmapped_fill, sizeof core->unmapped_page );
+	for ( page = 0; page < nes_core_open_bus_size / 0x100; page++ )
+		memset( core->open_bus + page * 0x100, 0x40 + page, 0x100 );
 	nes_core_reset( core, 1, 1 );
 	
 	return 0;
@@ -113,10 +116,8 @@ void nes_core_enable_sram( nes_core_t* core, int b, int read_only )
 	}
 	else
 	{
-		int i;
 		core->sram_readable = 0;
-		for ( i = 0; i < nes_core_sram_size; i += nes_cpu_page_size )
-			nes_cpu_map_code( &core->cpu, 0x6000 + i, nes_cpu_page_size, core->unmapped_page );
+		nes_cpu_map_code( &core->cpu, 0x6000, nes_core_sram_size, core->open_bus + 0x2000 );
 	}
 }
 
@@ -190,6 +191,7 @@ void nes_core_reset( nes_core_t* core, int full_reset, int erase_battery_ram )
 	if ( full_reset )
 	{
 		nes_cpu_reset( &core->cpu, core->unmapped_page );
+		nes_cpu_map_code( &core->cpu, 0x4000, nes_core_open_bus_size, core->open_bus );
 		core->cpu_time_offset = -1;
 		core->clock_ = 0;
 		
@@ -213,19 +215,30 @@ void nes_core_reset( nes_core_t* core, int full_reset, int erase_battery_ram )
 		core->nes.frame_count = 0;
 	}
 	
-	/* to do: emulate partial reset */
-	
 	nes_ppu_reset( &core->ppu, full_reset );
-	nes_apu_reset( &core->apu, 0, 0 );
+	if ( full_reset )
+		nes_apu_reset( &core->apu, 0, 0 );
+	else
+		nes_apu_soft_reset( &core->apu );
 	
 	nes_mapper_reset( &core->mapper );
 	
 	core->cpu.r.pc = read_vector( core, 0xFFFC );
-	core->cpu.r.sp = 0xfd;
-	core->cpu.r.a = 0;
-	core->cpu.r.x = 0;
-	core->cpu.r.y = 0;
-	core->cpu.r.status = nes_cpu_irq_inhibit;
+	if ( full_reset )
+	{
+		core->cpu.r.sp = 0xfd;
+		core->cpu.r.a = 0;
+		core->cpu.r.x = 0;
+		core->cpu.r.y = 0;
+		core->cpu.r.status = nes_cpu_irq_inhibit;
+	}
+	else
+	{
+		/* the reset sequence goes through the motions of an interrupt
+		without writing to the stack, and changes nothing else */
+		core->cpu.r.sp = (uint8_t) (core->cpu.r.sp - 3);
+		core->cpu.r.status |= nes_cpu_irq_inhibit;
+	}
 	core->nes.timestamp = 0;
 	core->error_count = 0;
 }

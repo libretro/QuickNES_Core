@@ -135,6 +135,10 @@ timing if pal_timing is true, otherwise use NTSC timing. Set the DMC
 oscillator's initial DAC value to initial_dmc_dac without any audible click. */
 void nes_apu_reset( nes_apu_t*, int pal_timing, int initial_dmc_dac );
 
+/* What the console's reset button does: silences all channels and restarts
+the frame counter in its current mode. Channel registers keep their values. */
+void nes_apu_soft_reset( nes_apu_t* );
+
 /* Save/load exact emulation state */
 void nes_apu_save_state( const nes_apu_t*, apu_state_t* out );
 void nes_apu_load_state( nes_apu_t*, apu_state_t const* );

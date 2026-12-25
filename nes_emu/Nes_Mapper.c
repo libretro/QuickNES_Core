@@ -385,6 +385,7 @@ static void mmc3_reset_state( nes_mapper_t* m )
 	s->counter_just_clocked = 0;
 	s->next_time = 0;
 	s->s.mirror = 1;
+	s->s.sram_mode = 0x80; /* readable and writable until $A001 says otherwise */
 	
 	/* Cart specified vertical mirroring */
 	if ( nes_cart_mirroring( m->cart ) & 1 )

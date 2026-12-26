@@ -657,7 +657,282 @@ static const case_t cases[] = {
       { 0x15, 0x11, 0x1E, 0x1F }, { 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47 }, 0, 0 },
    { "537: two registers", 537, 0, 64, 64,
       { { 0xA001, 0x80 }, { 0x6000, 0xC0 }, { 0x6001, 0x01 }, { 0x8000, 0x06 }, { 0x8001, 0x05 } },
-      { 0x35, 0x31, 0x3E, 0x3F }, { 0x100, 0x101, 0x102, 0x103, 0x104, 0x105, 0x106, 0x107 }, 0, 0 }
+      { 0x35, 0x31, 0x3E, 0x3F }, { 0x100, 0x101, 0x102, 0x103, 0x104, 0x105, 0x106, 0x107 }, 0, 0 },
+   { "264: PRG by 8 KiB, and CHR by 2 KiB", 264, 0, 16, 64,
+      { { 0x8400, 0x10 }, { 0x8C01, 0x03 }, { 0x8C10, 0x05 } },
+      { 0x0, 0x3, 0x0, 0xF }, { 0xA, 0xB, 0x0, 0x1, 0x0, 0x1, 0x0, 0x1 }, 0, 0 },
+   { "272: a VRC4 without a fifth bit for CHR", 272, 0, 16, 32,
+      { { 0x8000, 0x03 }, { 0xB002, 0x05 }, { 0xB003, 0x01 } },
+      { 0x3, 0x0, 0x1E, 0x1F }, { 0x0, 0x15, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0 }, 0, 0 },
+   { "272: one nametable by another register", 272, 0, 16, 32,
+      { { 0xE001, 0x02 }, { 0x8004, 0x03 } },
+      { 0x3, 0x0, 0x1E, 0x1F }, { 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x20, 0x0 }, 0, 0 },
+   { "274: the last 256 KiB", 274, 0, 136, 0,
+      { { 0x8000, 0x03 }, { 0xA000, 0x21 } },
+      { 0x6, 0x7, 0x42, 0x43 }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "274: or all of them", 274, 0, 136, 0,
+      { { 0x8000, 0x03 }, { 0xC000, 0x21 } },
+      { 0x46, 0x47, 0x42, 0x43 }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "280: 32 KiB of PRG", 280, 0, 32, 0,
+      { { 0x8099, 0x00 } },
+      { 0xC, 0xD, 0xE, 0xF }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "280: $C000 is the first bank", 280, 0, 32, 0,
+      { { 0x8018, 0x00 } },
+      { 0xC, 0xD, 0x0, 0x1 }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "283: 32 KiB of PRG", 283, 0, 32, 0,
+      { { 0x8000, 0x05 } },
+      { 0x14, 0x15, 0x16, 0x17 }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "286: the address has what a jumper lets through", 286, 0, 8, 8,
+      { { 0x8405, 0x00 }, { 0xA813, 0x00 }, { 0xA823, 0x00 } },
+      { 0xF, 0xF, 0x3, 0xF }, { 0x0, 0x1, 0xA, 0xB, 0x0, 0x1, 0x0, 0x1 }, 0, 0 },
+   { "289: UNROM", 289, 0, 32, 0,
+      { { 0x6000, 0x02 }, { 0x6001, 0x15 }, { 0x8000, 0x03 } },
+      { 0x26, 0x27, 0x2E, 0x2F }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "289: 32 KiB of PRG", 289, 0, 32, 0,
+      { { 0x6000, 0x01 }, { 0x6001, 0x15 } },
+      { 0x28, 0x29, 0x2A, 0x2B }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "293: UNROM, by 32 KiB", 293, 0, 64, 0,
+      { { 0x8000, 0x53 }, { 0xC000, 0x05 } },
+      { 0x58, 0x59, 0x5E, 0x5F }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "293: 16 KiB of PRG", 293, 0, 64, 0,
+      { { 0xA000, 0x31 }, { 0xC000, 0x0D } },
+      { 0x7A, 0x7B, 0x7A, 0x7B }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "294: games of 128 KiB", 294, 0, 32, 0,
+      { { 0x4100, 0x02 }, { 0x8000, 0x03 } },
+      { 0x26, 0x27, 0x2E, 0x2F }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "303: PRG after a write to another address", 303, 0, 8, 1,
+      { { 0x4A44, 0x00 }, { 0x5100, 0x00 } },
+      { 0xA, 0xB, 0x4, 0x5 }, { 0x0, 0x1, 0x2, 0x3, 0x4, 0x5, 0x6, 0x7 }, 0, 0 },
+   { "304: PRG at $6000", 304, 0, 4, 1,
+      { { 0x4027, 0x01 } },
+      { 0x0, 0x1, 0x2, 0x3 }, { 0x0, 0x1, 0x2, 0x3, 0x4, 0x5, 0x6, 0x7 }, 0x7FF0, 0x05 },
+   { "310: 8 KiB four times", 310, 0, 32, 16,
+      { { 0x8000, 0x85 }, { 0xC002, 0x03 } },
+      { 0xB, 0xB, 0xB, 0xB }, { 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F }, 0, 0 },
+   { "312: 16 KiB of PRG", 312, 0, 16, 0,
+      { { 0x6000, 0x05 } },
+      { 0xA, 0xB, 0x1E, 0x1F }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "314: 16 KiB of PRG at first", 314, 0, 128, 32,
+      { { 0x5002, 0x01 } },
+      { 0xE, 0xF, 0xE, 0xF }, { 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27 }, 0, 0 },
+   { "314: or UNROM", 314, 0, 128, 32,
+      { { 0x5000, 0x02 }, { 0x5001, 0x08 }, { 0x8000, 0x03 } },
+      { 0x26, 0x27, 0x2E, 0x2F }, { 0x8, 0x9, 0xA, 0xB, 0xC, 0xD, 0xE, 0xF }, 0, 0 },
+   { "319: a latch for a bit of CHR", 319, 0, 8, 16,
+      { { 0x6000, 0x31 }, { 0x6004, 0x24 }, { 0x8000, 0x01 } },
+      { 0x2, 0x3, 0x2, 0x3 }, { 0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F }, 0, 0 },
+   { "320: games of 128 or 256 KiB", 320, 0, 64, 0,
+      { { 0xF0F2, 0x03 } },
+      { 0x26, 0x27, 0x2E, 0x2F }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "324: until bit 3 is set", 324, 0, 64, 0,
+      { { 0x8000, 0x9A }, { 0x8000, 0xF5 } },
+      { 0x0, 0x1, 0xE, 0xF }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "326: PRG and CHR by the address", 326, 0, 16, 16,
+      { { 0x8000, 0x03 }, { 0xC000, 0x05 }, { 0x8012, 0x09 } },
+      { 0x3, 0x0, 0x5, 0x1F }, { 0x0, 0x0, 0x9, 0x0, 0x0, 0x0, 0x0, 0x0 }, 0, 0 },
+   { "328: 2 KiB of CHR", 328, 0, 1, 1,
+      { { 0x8000, 0x00 } },
+      { 0x0, 0x1, 0x0, 0x1 }, { 0x0, 0x1, 0x0, 0x1, 0x0, 0x1, 0x0, 0x1 }, 0, 0 },
+   { "329: 32 KiB of PRG", 329, 0, 32, 0,
+      { { 0x8000, 0x05 } },
+      { 0x14, 0x15, 0x16, 0x17 }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "330: banks 2 KiB apart", 330, 0, 16, 16,
+      { { 0xE800, 0x03 }, { 0x9000, 0x09 } },
+      { 0x0, 0x3, 0x0, 0x1F }, { 0x0, 0x1, 0x9, 0x3, 0x4, 0x5, 0x6, 0x7 }, 0, 0 },
+   { "331: 4 KiB of CHR", 331, 0, 32, 16,
+      { { 0xA000, 0x2A }, { 0xC000, 0x31 }, { 0xE000, 0x01 } },
+      { 0x14, 0x15, 0x1E, 0x1F }, { 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x1B }, 0, 0 },
+   { "332: outer banks, until locked", 332, 0, 16, 16,
+      { { 0x6001, 0x25 }, { 0x6000, 0x6A }, { 0x6000, 0x00 }, { 0x8000, 0x02 } },
+      { 0x14, 0x15, 0x14, 0x15 }, { 0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67 }, 0, 0 },
+   { "335: 16 KiB of PRG", 335, 0, 16, 16,
+      { { 0x8000, 0x05 }, { 0xC000, 0x5B }, { 0xC000, 0x00 } },
+      { 0xE, 0xF, 0xE, 0xF }, { 0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x2D, 0x2E, 0x2F }, 0, 0 },
+   { "337: 32 KiB of PRG", 337, 0, 32, 0,
+      { { 0x8000, 0x48 }, { 0xC000, 0x02 } },
+      { 0x14, 0x15, 0x16, 0x17 }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "350: games after the first 512 KiB", 350, 0, 64, 1,
+      { { 0x8000, 0x60 }, { 0xC000, 0x01 } },
+      { 0x42, 0x43, 0x4E, 0x4F }, { 0x0, 0x1, 0x2, 0x3, 0x4, 0x5, 0x6, 0x7 }, 0, 0 },
+   { "354: PRG at $6000", 354, 0, 64, 0,
+      { { 0xF005, 0x05 }, { 0xF001, 0x12 } },
+      { 0x24, 0x25, 0x2E, 0x2F }, { X, X, X, X, X, X, X, X }, 0x7FF0, 0x0A },
+   { "354: 8 KiB four times", 354, 1, 64, 0,
+      { { 0xE002, 0x85 } },
+      { 0xB, 0xB, 0xB, 0xB }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "357: a disk that was converted", 357, 0, 8, 1,
+      { { 0x4022, 0x02 }, { 0x4120, 0x01 } },
+      { 0x1, 0x0, 0x5, 0x8 }, { 0x0, 0x1, 0x2, 0x3, 0x4, 0x5, 0x6, 0x7 }, 0, 0 },
+   { "359: outer banks of PRG and CHR", 359, 0, 64, 64,
+      { { 0x9000, 0x10 }, { 0x9001, 0x03 }, { 0x9003, 0x02 }, { 0x8000, 0x05 }, { 0xA001, 0x03 } },
+      { 0x25, 0x20, 0x20, 0x2F }, { 0x100, 0x103, 0x100, 0x100, 0x100, 0x100, 0x100, 0x100 }, 0, 0 },
+   { "360: 8 KiB four times", 360, 1, 36, 4,
+      { { 0x4100, 0x00 } },
+      { 0x40, 0x40, 0x40, 0x40 }, { 0x0, 0x1, 0x2, 0x3, 0x4, 0x5, 0x6, 0x7 }, 0, 0 },
+   { "360: 16 KiB of PRG", 360, 1, 36, 32,
+      { { 0x4100, 0x25 } },
+      { 0xA, 0xB, 0xA, 0xB }, { 0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x2D, 0x2E, 0x2F }, 0, 0 },
+   { "368: a disk that was converted", 368, 0, 8, 1,
+      { { 0x4022, 0x04 } },
+      { 0x1, 0x0, 0x6, 0x8 }, { 0x0, 0x1, 0x2, 0x3, 0x4, 0x5, 0x6, 0x7 }, 0, 0 },
+   { "375: UNROM", 375, 0, 64, 0,
+      { { 0x8A20, 0x03 }, { 0x8000, 0x05 } },
+      { 0x1A, 0x1B, 0x1E, 0x1F }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "375: 32 KiB of PRG", 375, 0, 64, 0,
+      { { 0x8099, 0x00 } },
+      { 0xC, 0xD, 0xE, 0xF }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "380: 32 KiB of PRG", 380, 0, 32, 0,
+      { { 0x8228, 0x00 } },
+      { 0x14, 0x15, 0x16, 0x17 }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "380: UOROM", 380, 1, 32, 0,
+      { { 0x810C, 0x00 } },
+      { 0x6, 0x7, 0x1E, 0x1F }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "382: 32 KiB of PRG, once", 382, 0, 64, 0,
+      { { 0x802A, 0x02 }, { 0x8000, 0x01 } },
+      { 0x20, 0x21, 0x22, 0x23 }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "389: 16 KiB of PRG", 389, 0, 16, 16,
+      { { 0x8010, 0x00 }, { 0x9012, 0x00 }, { 0xA005, 0x00 } },
+      { 0xA, 0xB, 0xE, 0xF }, { 0x48, 0x49, 0x4A, 0x4B, 0x4C, 0x4D, 0x4E, 0x4F }, 0, 0 },
+   { "390: a menu", 390, 0, 16, 16,
+      { { 0x8003, 0x00 }, { 0xC039, 0x00 } },
+      { 0x12, 0x13, 0x12, 0x13 }, { 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F }, 0, 0 },
+   { "396: games of 128 KiB", 396, 0, 64, 0,
+      { { 0xA000, 0x03 }, { 0x8000, 0x05 } },
+      { 0x3A, 0x3B, 0x3E, 0x3F }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "396: the other way around", 396, 3, 64, 0,
+      { { 0x8000, 0x03 }, { 0xC000, 0x05 } },
+      { 0x3A, 0x3B, 0x3E, 0x3F }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "403: CNROM", 403, 0, 16, 16,
+      { { 0x4100, 0x14 }, { 0x4102, 0x04 }, { 0x8000, 0x03 } },
+      { 0x14, 0x15, 0x16, 0x17 }, { 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F }, 0, 0 },
+   { "414: 32 KiB of PRG", 414, 0, 16, 16,
+      { { 0xA018, 0x03 } },
+      { 0x18, 0x19, 0x1A, 0x1B }, { 0x0, 0x1, 0x2, 0x3, 0x4, 0x5, 0x6, 0x7 }, 0, 0 },
+   { "416: 8 KiB four times", 416, 0, 16, 4,
+      { { 0x8000, 0x2A } },
+      { 0xA, 0xA, 0xA, 0xA }, { 0x8, 0x9, 0xA, 0xB, 0xC, 0xD, 0xE, 0xF }, 0, 0 },
+   { "416: a disk that was converted", 416, 0, 16, 4,
+      { { 0x4020, 0x03 } },
+      { 0x0, 0x1, 0x5, 0x3 }, { 0x0, 0x1, 0x2, 0x3, 0x4, 0x5, 0x6, 0x7 }, 0, 0 },
+   { "417: PRG and CHR by the address", 417, 0, 16, 32,
+      { { 0x8001, 0x03 }, { 0x8012, 0x09 }, { 0x8021, 0x05 } },
+      { 0x0, 0x3, 0x0, 0x1F }, { 0x0, 0x0, 0x9, 0x0, 0x0, 0x5, 0x0, 0x0 }, 0, 0 },
+   { "428: a latch for bits of CHR", 428, 0, 8, 8,
+      { { 0x6001, 0x47 }, { 0x6002, 0x40 }, { 0x8000, 0x00 } },
+      { 0x4, 0x5, 0x4, 0x5 }, { 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37 }, 0, 0 },
+   { "431: games of 128 KiB", 431, 0, 32, 0,
+      { { 0x8000, 0x40 }, { 0xC000, 0x03 } },
+      { 0x26, 0x27, 0x2E, 0x2F }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "433: 32 KiB of PRG", 433, 0, 32, 0,
+      { { 0x8000, 0x0B } },
+      { 0x14, 0x15, 0x16, 0x17 }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "434: games of 128 KiB", 434, 0, 32, 0,
+      { { 0x6000, 0x02 }, { 0x8000, 0x03 } },
+      { 0x20, 0x21, 0x2E, 0x2F }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "437: games of 128 KiB", 437, 0, 32, 0,
+      { { 0x5000, 0x02 }, { 0x8000, 0x03 } },
+      { 0x20, 0x21, 0x2E, 0x2F }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "463: an address that a jumper lets through", 463, 0, 16, 16,
+      { { 0x5011, 0x05 }, { 0x5010, 0x04 }, { 0x5012, 0x03 }, { 0x5021, 0x01 } },
+      { 0xA, 0xB, 0xA, 0xB }, { 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F }, 0, 0 },
+   { "465: UNROM", 465, 0, 64, 0,
+      { { 0x8620, 0x00 }, { 0x8000, 0x03 } },
+      { 0x56, 0x57, 0x5E, 0x5F }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "466: UNROM", 466, 0, 64, 0,
+      { { 0x5008, 0x00 }, { 0x8000, 0x03 } },
+      { 0x26, 0x27, 0x2E, 0x2F }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "470: 32 KiB of PRG", 470, 0, 64, 0,
+      { { 0x5000, 0x01 }, { 0x8000, 0x03 } },
+      { 0x2C, 0x2D, 0x2E, 0x2F }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "471: the address selects", 471, 0, 8, 8,
+      { { 0x8002, 0x00 } },
+      { 0x8, 0x9, 0xA, 0xB }, { 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17 }, 0, 0 },
+   { "486: CHR by the address", 486, 0, 8, 8,
+      { { 0x8001, 0x05 }, { 0x8003, 0x09 }, { 0x8006, 0x03 } },
+      { 0x3, 0x1, 0xE, 0xF }, { 0x0, 0x1, 0x4, 0x5, 0x0, 0x9, 0x0, 0x0 }, 0, 0 },
+   { "487: ColorDreams", 487, 0, 16, 16,
+      { { 0x4180, 0x62 }, { 0x8000, 0x51 } },
+      { 0xC, 0xD, 0xE, 0xF }, { 0x68, 0x69, 0x6A, 0x6B, 0x6C, 0x6D, 0x6E, 0x6F }, 0, 0 },
+   { "487: or NINA-03", 487, 0, 16, 16,
+      { { 0x4180, 0x03 }, { 0x4100, 0x02 } },
+      { 0xC, 0xD, 0xE, 0xF }, { 0x70, 0x71, 0x72, 0x73, 0x74, 0x75, 0x76, 0x77 }, 0, 0 },
+   { "493: outer and inner banks", 493, 0, 32, 32,
+      { { 0x6000, 0x02 }, { 0x8000, 0x31 } },
+      { 0x14, 0x15, 0x16, 0x17 }, { 0x98, 0x99, 0x9A, 0x9B, 0x9C, 0x9D, 0x9E, 0x9F }, 0, 0 },
+   { "519: until locked", 519, 0, 32, 16,
+      { { 0x8189, 0x04 }, { 0x8002, 0x0B } },
+      { 0x12, 0x13, 0x12, 0x13 }, { 0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F }, 0, 0 },
+   { "521: 16 KiB of PRG", 521, 0, 9, 1,
+      { { 0x5020, 0x03 } },
+      { 0x6, 0x7, 0x10, 0x11 }, { 0x0, 0x1, 0x2, 0x3, 0x4, 0x5, 0x6, 0x7 }, 0, 0 },
+   { "526: PRG and CHR by the address", 526, 0, 16, 16,
+      { { 0x8001, 0x09 }, { 0x8009, 0x03 } },
+      { 0x1C, 0x3, 0x1E, 0x1F }, { 0x0, 0x9, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0 }, 0, 0 },
+   { "535: PRG at $6000, and RAM in the middle of it", 535, 0, 8, 0,
+      { { 0xF000, 0x03 }, { 0xB9F0, 0x5A } },
+      { 0xC, X, 0xE, 0xF }, { X, X, X, X, X, X, X, X }, 0xB9F0, 0x5A },
+   { "540: 2 KiB of CHR", 540, 0, 16, 32,
+      { { 0x8001, 0x03 }, { 0xA001, 0x05 }, { 0xB002, 0x09 } },
+      { 0x0, 0x3, 0x0, 0x1F }, { 0x0, 0x1, 0xA, 0xB, 0x12, 0x13, 0x0, 0x1 }, 0, 0 },
+   { "548: the address selects PRG", 548, 0, 8, 0,
+      { { 0x4808, 0x00 }, { 0x5000, 0x00 } },
+      { 0xE, 0xF, 0x6, 0x7 }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "551: PRG and CHR", 551, 0, 32, 16,
+      { { 0x4800, 0x02 }, { 0x4801, 0x03 }, { 0x4802, 0x02 }, { 0x4803, 0x05 } },
+      { 0x26, 0x27, 0x2E, 0x2F }, { 0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x2D, 0x2E, 0x2F }, 0, 0 },
+   { "552: PRG with its lines in order", 552, 0, 16, 16,
+      { { 0x7EFA, 0x30 }, { 0x7EF1, 0x0A } },
+      { 0x3, 0x0, 0x0, 0x1F }, { 0x0, 0x1, 0xA, 0xB, 0x0, 0x0, 0x0, 0x0 }, 0, 0 },
+   { "558: 32 KiB of PRG", 558, 0, 64, 0,
+      { { 0x5000, 0x02 }, { 0x5100, 0x02 }, { 0x5300, 0x04 } },
+      { 0x44, 0x45, 0x46, 0x47 }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "582: two banks of 16 KiB", 582, 0, 32, 0,
+      { { 0x8000, 0x03 }, { 0xA000, 0x01 }, { 0xC000, 0x05 }, { 0xE000, 0x02 } },
+      { 0x16, 0x17, 0x2A, 0x2B }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "584: PRG and CHR", 584, 0, 16, 16,
+      { { 0x4100, 0x24 }, { 0x6100, 0x03 } },
+      { 0x8, 0x9, 0xA, 0xB }, { 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F }, 0, 0 },
+   { "587: UNROM", 587, 0, 32, 0,
+      { { 0x8000, 0x92 }, { 0x8000, 0x03 } },
+      { 0x26, 0x27, 0x2E, 0x2F }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "588: PRG at $6000", 588, 0, 16, 16,
+      { { 0xE000, 0x35 }, { 0xF000, 0x02 } },
+      { 0xC, 0xD, 0xE, 0xF }, { 0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x2D, 0x2E, 0x2F }, 0x7FF0, 0x0A },
+   { "595: a bank, a bit at a time", 595, 0, 32, 0,
+      { { 0xC000, 0x01 }, { 0xC000, 0x00 }, { 0xC000, 0x01 }, { 0xC000, 0x00 }, { 0xC000, 0x00 } },
+      { 0xA, 0xB, 0x3E, 0x3F }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "598: data says which register", 598, 0, 32, 0,
+      { { 0x8000, 0x91 }, { 0x8000, 0x03 } },
+      { 0x26, 0x27, 0x2E, 0x2F }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "605: games of 64 KiB", 605, 0, 32, 0,
+      { { 0x8160, 0x00 }, { 0xC000, 0x06 } },
+      { 0x1C, 0x1D, 0x1E, 0x1F }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "609: two lines of PRG from the address", 609, 0, 16, 0,
+      { { 0x4100, 0x64 } },
+      { 0x4, 0x5, 0x6, 0x7 }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "614: 32 KiB of PRG", 614, 0, 64, 0,
+      { { 0x8001, 0x5C } },
+      { 0x38, 0x39, 0x3A, 0x3B }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "615: 64 KiB of PRG", 615, 0, 64, 0,
+      { { 0x6001, 0x2C }, { 0x8000, 0x02 } },
+      { 0x5C, 0x5D, 0x5E, 0x5F }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "640: 32 KiB of PRG", 640, 0, 32, 0,
+      { { 0x8000, 0x10 }, { 0x8100, 0x08 }, { 0xC000, 0x04 } },
+      { 0x28, 0x29, 0x2A, 0x2B }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "640: four bytes of RAM", 640, 0, 32, 0,
+      { { 0x5002, 0x5A }, { 0x5001, 0x11 } },
+      { 0x0, 0x1, 0xE, 0xF }, { X, X, X, X, X, X, X, X }, 0x5002, 0x5A },
+   { "356: CHR ROM, and games of 256 KiB", 356, 0, 64, 64,
+      { { 0xA001, 0x80 }, { 0x6000, 0x00 }, { 0x6000, 0x20 }, { 0x6000, 0x2F }, { 0x6000, 0x20 },
+        { 0x8000, 0x06 }, { 0x8001, 0x05 } },
+      { 0x25, 0x21, 0x3E, 0x3F }, { 0x0, 0x1, 0x2, 0x3, 0x4, 0x5, 0x6, 0x7 }, 0, 0 },
+   { "356: tiles in RAM", 356, 0, 64, 64,
+      { { 0xA001, 0x80 }, { 0x6000, 0x00 }, { 0x6000, 0x00 }, { 0x6000, 0x40 }, { 0x6000, 0x00 },
+        { 0x0400, 0xEE } },
+      { 0x0, 0x1, 0x3E, 0x3F }, { X, RAM, X, X, X, X, X, X }, 0, 0 },
+   { "528: half of the ROM by the address", 528, 0, 32, 64,
+      { { 0xC009, 0x03 }, { 0xC00A, 0x15 }, { 0xC002, 0x05 }, { 0xC008, 0x02 } },
+      { 0x13, 0x25, 0x2E, 0x2F }, { 0x100, 0x101, 0x105, 0x103, 0x104, 0x105, 0x106, 0x107 }, 0x7FF0, 0x03 }
 };
 
 /* The CHR register is not written by the game the state is loaded into. */
@@ -787,6 +1062,52 @@ static const case_t irqs[] = {
    { "565: counts periods of 112 cycles", 565, 0, 16, 16, { { 0xF000, 0xF0 }, { 0xF004, 1 } },
       { 1, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
    { "565: none once off", 565, 0, 16, 16, { { 0xF000, 0xF0 }, { 0xF004, 1 }, { 0xF004, 0 } },
+      { 0, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "264: counts scanlines", 264, 0, 16, 16, { { 0x8C18, 0x40 }, { 0x8400, 0xC0 }, { 0x8800, 0x40 }, { 0x8801, 0x00 } },
+      { 1, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "272: one in two scanlines", 272, 0, 16, 16, { { 0xC008, 0x00 } },
+      { 1, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "272: none once off", 272, 0, 16, 16, { { 0xC008, 0x00 }, { 0xC00C, 0x00 } },
+      { 0, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "303: counts cycles down", 303, 0, 16, 16, { { 0x4020, 0x00 }, { 0x4021, 0x08 } },
+      { 1, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "304: one after 5750 cycles", 304, 0, 16, 16, { { 0x4068, 0x01 } },
+      { 1, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "304: none once off", 304, 0, 16, 16, { { 0x4068, 0x01 }, { 0x4068, 0x00 } },
+      { 0, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "330: counts cycles up", 330, 0, 16, 16, { { 0x8400, 0x00 }, { 0xA400, 0xF8 } },
+      { 1, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "330: none if not on", 330, 0, 16, 16, { { 0x8400, 0x00 }, { 0xA400, 0x78 } },
+      { 0, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "357: one after 4096 cycles", 357, 0, 16, 16, { { 0x4122, 0x01 } },
+      { 1, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "359: counts cycles", 359, 0, 16, 16, { { 0xC002, 0x01 }, { 0xC000, 0x00 }, { 0xC001, 0x08 } },
+      { 1, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "359: counts scanlines", 359, 0, 16, 16, { { 0xC002, 0x03 }, { 0xC000, 0x00 }, { 0xC001, 0x08 } },
+      { 1, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "359: none if not on", 359, 0, 16, 16, { { 0xC002, 0x02 }, { 0xC000, 0x00 }, { 0xC001, 0x08 } },
+      { 0, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "368: one after 4096 cycles", 368, 0, 16, 16, { { 0x4122, 0x01 } },
+      { 1, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "416: one after 4096 cycles", 416, 0, 16, 16, { { 0x4120, 0x01 } },
+      { 1, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "417: one after 1024 cycles", 417, 0, 16, 16, { { 0x8030, 0x00 } },
+      { 1, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "417: none once off", 417, 0, 16, 16, { { 0x8030, 0x00 }, { 0x8040, 0x00 } },
+      { 0, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "471: one each scanline", 471, 0, 16, 16, { { 0x8000, 0x00 } },
+      { 1, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "526: one after 4096 cycles", 526, 0, 16, 16, { { 0x800D, 0x00 } },
+      { 1, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "528: the counter of a VRC", 528, 0, 16, 16, { { 0xA00F, 0xF0 }, { 0xA00D, 2 } },
+      { 1, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "535: one after 7560 cycles", 535, 0, 16, 16, { { 0xE000, 0x02 } },
+      { 1, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "535: none once off", 535, 0, 16, 16, { { 0xE000, 0x02 }, { 0xE000, 0x00 } },
+      { 0, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "548: one after 23680 cycles", 548, 0, 16, 16, { { 0x4800, 0x00 } },
+      { 1, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "548: none once off", 548, 0, 16, 16, { { 0x4800, 0x00 }, { 0x4804, 0x00 } },
       { 0, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 }
 };
 
@@ -1053,7 +1374,7 @@ static int write_rom(const case_t *t)
    {
       rom[7] |= 0x08;
       rom[8]  = (unsigned char)(t->submapper << 4 | t->mapper >> 8);
-      rom[10] = battery ? 0x70 : 0x07;          /* 8 KiB of PRG RAM */
+      rom[10] = battery ? battery << 4 : 7;       /* 8 KiB of PRG RAM, or what is saved */
       rom[11] = (unsigned char)chr_ram;
       if (vs)
       {
@@ -1282,7 +1603,7 @@ static void test_save(void)
    const unsigned char *save;
    int ok;
 
-   battery = 1;
+   battery = 7;
    ok      = play(&t) && c.get_memory_size(RETRO_MEMORY_SAVE_RAM) == 0x8000;
    battery = 0;
    save    = ok ? (const unsigned char *)c.get_memory_data(RETRO_MEMORY_SAVE_RAM) : NULL;
@@ -1296,7 +1617,7 @@ static void test_save(void)
    c.unload_game();
    check(ok && save, t.name);
 
-   battery = 1;
+   battery = 7;
    ok      = play(&banked) && c.get_memory_size(RETRO_MEMORY_SAVE_RAM) == 0x8000;
    battery = 0;
    save    = ok ? (const unsigned char *)c.get_memory_data(RETRO_MEMORY_SAVE_RAM) : NULL;
@@ -1304,7 +1625,7 @@ static void test_save(void)
    c.unload_game();
    check(ok, banked.name);
 
-   battery = 1;
+   battery = 7;
    ok      = play(&tiles) && c.get_memory_size(RETRO_MEMORY_SAVE_RAM) == 0x8000;
    battery = 0;
    save    = ok ? (const unsigned char *)c.get_memory_data(RETRO_MEMORY_SAVE_RAM) : NULL;
@@ -1504,6 +1825,8 @@ static void eeprom_529_code(void)
       code[pc++] = (unsigned char)((lines[i] >> 2 & 4) | (lines[i] >> 1 & 2) | (lines[i] & 1));
 }
 
+static int eeprom_is_558; /* its lines are others, and what it puts out isn't inverted */
+
 static void eeprom_code(void)
 {
    unsigned i, loop;
@@ -1520,7 +1843,7 @@ static void eeprom_code(void)
    op_abs(0x4C, loop);
    op_abs(0x4C, CODE + pc);
    for (i = 0; i < line_count; i++)
-      code[pc++] = lines[i];
+      code[pc++] = !eeprom_is_558 ? lines[i] : (unsigned char)((lines[i] >> 2 & 4) | (lines[i] << 1 & 2) | (lines[i] >> 2 & 1));
 }
 
 /* The byte whose last bit was clocked before entry 'end' */
@@ -1529,14 +1852,12 @@ static unsigned read_out(unsigned end)
    unsigned value = 0;
    unsigned i;
    for (i = end - 16; i < end; i += 2)
-      value = value << 1 | !(ram(0x0600 + i + 1) & 4);
+      value = value << 1 | (!(ram(0x0600 + i + 1) & 4) ^ eeprom_is_558);
    return value;
 }
 
-static void test_eeprom(void)
+static void test_eeprom_of(const case_t *t)
 {
-   static const case_t t = { "164: the EEPROM keeps what is written once allowed", 164, -1, 16, 0,
-      { { 0x5000, 0 } }, { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 };
    const unsigned char *save;
    unsigned at[2];
    int ok;
@@ -1557,13 +1878,29 @@ static void test_eeprom(void)
    deselect();
 
    own_code = eeprom_code;
-   ok       = play(&t) && c.get_memory_size(RETRO_MEMORY_SAVE_RAM) == 0x200;
+   ok       = play(t) && c.get_memory_size(RETRO_MEMORY_SAVE_RAM) == 0x200;
    own_code = NULL;
    save     = ok ? (const unsigned char *)c.get_memory_data(RETRO_MEMORY_SAVE_RAM) : NULL;
    ok       = save && save[0x122] == 0xA5 && save[0x121] != 0x77
          && read_out(at[0]) == save[0x121] && read_out(at[1]) == 0xA5;
    c.unload_game();
-   check(ok, t.name);
+   check(ok, t->name);
+}
+
+static void test_eeprom(void)
+{
+   static const case_t t[2] = {
+      { "164: the EEPROM keeps what is written once allowed", 164, -1, 16, 0,
+         { { 0x5000, 0 } }, { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+      { "558: and that of this one", 558, 0, 16, 0,
+         { { 0x5000, 0 } }, { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 } };
+
+   test_eeprom_of(&t[0]);
+   eeprom_is_558 = 1;
+   battery       = 3;                           /* 512 bytes */
+   test_eeprom_of(&t[1]);
+   battery       = 0;
+   eeprom_is_558 = 0;
 }
 
 /* The same of 128 words */
@@ -1591,7 +1928,7 @@ static void test_eeprom_words(void)
    deselect();
 
    own_code = eeprom_529_code;
-   battery  = 1;
+   battery  = 7;
    ok       = play(&t) && c.get_memory_size(RETRO_MEMORY_SAVE_RAM) == 0x100;
    battery  = 0;
    own_code = NULL;
@@ -1996,7 +2333,7 @@ static void test_state_ram(void)
          { { 0x4803, 2 }, { 0x6000, 0x77 } }, { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0x4000 } };
    unsigned i;
 
-   battery = 1;
+   battery = 7;
    for (i = 0; i < 2; i++)
    {
       int ok        = play(&t[i]);
@@ -2512,11 +2849,19 @@ static void test_jumpers(void)
       { "624: a reset is counted in the low lines of PRG", 624, 0, 16, 0, { { 0x8024, 0 } },
          { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0x9FFA, 0 },
       { "412: a reset is counted at $5000", 412, 0, 16, 16, { { 0x0041, 0 } },
-         { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0x5000, 0 } };
-   static const unsigned expected[3][2] = { { 0, 1 }, { 4, 0 }, { 0, 1 } }; /* $9FF0 has the bank */
+         { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0x5000, 0 },
+      { "319: a reset turns a pad at $5000", 319, 0, 8, 16, { { 0x0041, 0 } },
+         { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0x5000, 0 },
+      { "428: a reset is counted at $6000", 428, 0, 8, 8, { { 0x0041, 0 } },
+         { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0x6000, 0 },
+      { "380: a reset is counted in the low lines of PRG", 380, 0, 32, 0, { { 0x810C, 0 } },
+         { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0x9FF1, 0 },
+      { "519: a reset is counted in the low lines of PRG", 519, 0, 32, 16, { { 0x8142, 0 } },
+         { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0x9FF1, 0 } };
+   static const unsigned expected[7][2] = { { 0, 1 }, { 4, 0 }, { 0, 1 }, { 0, 0x40 }, { 0, 1 }, { 6, 0 }, { 4, 0 } }; /* $9FF0 has the bank */
    unsigned i;
 
-   for (i = 0; i < 3; i++)
+   for (i = 0; i < 7; i++)
    {
       int frames;
       unsigned before;
@@ -2548,21 +2893,43 @@ static void test_chr_ram(void)
    check(ok, t.name);
 }
 
+/* A byte of flash is cleared, by a command that takes three addresses. */
+static void test_flash_595(void)
+{
+   static const case_t t = { "595: writes to its flash", 595, 0, 32, 0,
+      { { 0xC000, 1 }, { 0xC000, 0 }, { 0xC000, 0 }, { 0xC000, 0 }, { 0xC000, 0 }, { 0x9555, 0xAA },
+        { 0xC000, 0 }, { 0xAAAA, 0x55 },
+        { 0xC000, 1 }, { 0xC000, 0 }, { 0xC000, 0 }, { 0xC000, 0 }, { 0xC000, 0 }, { 0x9555, 0xA0 },
+        { 0xC000, 0 }, { 0xBFF0, 0 } },
+      { 0, 0, 0x3E, 0x3F }, { X, X, X, X, X, X, X, X }, 0, 0 };
+   int ok;
+
+   battery = 7;
+   ok      = play(&t) && as_expected(&t);
+   battery = 0;
+   c.unload_game();
+   check(ok, t.name);
+}
+
 /* Reset selects the next game: of 256 KiB, then of 128 KiB each. */
 static void test_games(void)
 {
-   enum { HALVES = 6 };
+   enum { HALVES = 9 };
    static const case_t halves[HALVES] = {
       { "230: a reset selects the other half", 230, -1, 40, 0, { { 0x0041, 0 } }, { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
       { "233: a reset selects the other half", 233, -1, 64, 0, { { 0x0041, 0 } }, { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
       { "235: a reset selects the other mode", 235, -1, 72, 0, { { 0x0041, 0 } }, { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
       { "362: a reset selects the last game", 362, 0, 64, 64, { { 0x0041, 0 } }, { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
       { "374: a reset selects the next game", 374, 0, 32, 64, { { 0x0041, 0 } }, { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
-      { "483: a reset selects the next game", 483, 0, 64, 64, { { 0x0041, 0 } }, { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 }
+      { "483: a reset selects the next game", 483, 0, 64, 64, { { 0x0041, 0 } }, { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+      { "352: a reset selects the next game", 352, 0, 8, 4, { { 0x0041, 0 } }, { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+      { "357: a reset selects the next game", 357, 0, 32, 1, { { 0x0041, 0 } }, { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+      { "360: a reset selects the next game", 360, 0, 32, 32, { { 0x0041, 0 } }, { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 }
    };
    static const unsigned half_last[HALVES][4] = {
       { 0x13, 0x0F, 0x13, 0x0F }, { 3, 0x43, 3, 0x43 }, { 3, 0x8F, 3, 0x8F },
-      { 0x0F, 0x4F, 0x0F, 0x4F }, { 0x0F, 0x1F, 0x2F, 0x3F }, { 0x0F, 0x1F, 0x2F, 0x33 } };
+      { 0x0F, 0x4F, 0x0F, 0x4F }, { 0x0F, 0x1F, 0x2F, 0x3F }, { 0x0F, 0x1F, 0x2F, 0x33 },
+      { 3, 7, 0x0B, 0x0F }, { 0x0A, 0x1F, 0x2F, 0x3F }, { 3, 3, 5, 7 } };
    static const case_t t = { "116: a reset selects the next game", 116, 3, 32, 64, { { 0xA000, 0 } },
       { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 };
    static const unsigned last[] = { 0x1F, 0x2F, 0x3F, 0x1F };
@@ -2678,6 +3045,7 @@ int main(int argc, char **argv)
    test_clock();
    test_jumpers();
    test_chr_ram();
+   test_flash_595();
    test_games();
    test_irq();
 

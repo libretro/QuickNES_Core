@@ -362,6 +362,7 @@ typedef struct timer_mapper
 {
 	timer_state_t s;
 	nes_time_t last_time;
+	uint8_t resets;      /* kept over a reset */
 } timer_mapper_t;
 
 /* J.Y. Company's ASIC */

@@ -99,6 +99,7 @@ static int32_t chr_ram_size( nes_cart_t const* cart, uint8_t const* in )
 		case 512:
 		case 599:
 		case 616:
+		case 356:
 		case 410: return 0x2000; /* for one of the games */
 		case 480: return (cart->submapper == 1) ? 0x2000 : 0;
 		case 268:
@@ -130,7 +131,8 @@ static int32_t chr_ram_size( nes_cart_t const* cart, uint8_t const* in )
 	case 28:
 	case 29:
 	case 30:
-	case 96: return 0x8000;
+	case 96:
+	case 310: return 0x8000;
 	}
 	return 0x2000;
 }
@@ -144,6 +146,7 @@ int nes_cart_eeprom_size( nes_cart_t const* cart )
 	case 159: return 0x80;
 	case 164: return 0x200;
 	case 529: return nes_cart_has_battery_ram( cart ) ? 0x100 : 0;
+	case 558: return cart->submapper ? 0x200 : 0;
 	case 636: return 0x100;
 	}
 	return 0;
@@ -162,10 +165,10 @@ static nes_err_t open_flash( nes_cart_t* cart )
 	
 	if ( !nes_cart_has_battery_ram( cart ) || rom_size > nes_flash_prg_size )
 		return 0;
-	if ( mapper != 111 && (mapper != 30 || cart->submapper == 2 || cart->submapper == 3) )
+	if ( mapper != 111 && mapper != 595 && (mapper != 30 || cart->submapper == 2 || cart->submapper == 3) )
 		return 0;
 	
-	if ( mapper == 30 )
+	if ( mapper != 111 )
 		cart->flash_counts_size = nes_flash_counts_size;
 	cart->flash = (uint8_t*) calloc( 1, (size_t) cart->flash_counts_size + nes_flash_prg_size + prg_padding );
 	if ( !cart->flash )
@@ -173,7 +176,7 @@ static nes_err_t open_flash( nes_cart_t* cart )
 	cart->rom_prg = cart->prg;
 	cart->prg = cart->flash + cart->flash_counts_size;
 	
-	if ( mapper == 30 )
+	if ( mapper != 111 )
 	{
 		nes_cart_restore_flash( cart );
 	}
@@ -340,6 +343,10 @@ nes_err_t nes_cart_load_ines( nes_cart_t* cart, const void* data, size_t size, i
 	/* 529 has an EEPROM if there is something to save */
 	if ( nes_cart_mapper_code( cart ) == 529 )
 		cart->mapper = (cart->mapper & ~2u) | ((in [10] & 0xF0) ? 2 : 0);
+	
+	/* 558 can have an EEPROM and RAM */
+	if ( nes_cart_mapper_code( cart ) == 558 )
+		cart->submapper = (in [10] >> 4 == 3);
 	
 	/* 191 has a register if there is CHR ROM for it to select */
 	if ( (flags2 & 0x0C) != 0x08 && nes_cart_mapper_code( cart ) == 191 )

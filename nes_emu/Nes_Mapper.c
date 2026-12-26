@@ -7596,7 +7596,7 @@ static void mapper176_reset_state( nes_mapper_t* m )
 	/* carts of this size have their menu at the end of the second 512K */
 	if ( m->cart->prg_size == 0x100000 && m->cart->chr_size == 0x100000 )
 		m->u.mmc3.outer [1] = 0x20;
-	if ( nes_cart_mapper_code( m->cart ) == 523 )
+	if ( m->cart->submapper == 1 )
 		m->u.mmc3.outer [1] = 0xFF;
 	INTERCEPT_WRITES( m, 0x4800, 0x1800 );
 	if ( m->cart->submapper == 2 )

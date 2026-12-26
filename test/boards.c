@@ -1358,6 +1358,37 @@ static void test_shared(void)
    check(ok, t.name);
 }
 
+/* A file with CHR ROM isn't for this board, but does no harm either: what is on
+ * the stack stays there. */
+static void stack_code(void)
+{
+   unsigned loop;
+   op(0xA9, 0x55);
+   op(0xA2, 0x00);
+   loop = pc;
+   op_abs(0x9D, 0x0100);
+   op(0xE8, 0xD0);
+   code[pc] = (unsigned char)(loop - pc - 1);
+   pc++;
+   op_abs(0x4C, CODE + pc);
+}
+
+static void test_shared_rom(void)
+{
+   static const case_t t = { "218: CHR ROM does no harm", 218, -1, 2, 32, { { 0x0041, 0 } },
+      { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 };
+   unsigned i;
+   int ok;
+
+   own_code = stack_code;
+   ok       = play(&t);
+   own_code = NULL;
+   for (i = 0; ok && i < 0x100; i++)
+      ok = ram(0x0100 + i) == 0x55;
+   c.unload_game();
+   check(ok, t.name);
+}
+
 /* The clock of the contest, which takes six minutes and a quarter */
 static void test_clock(void)
 {
@@ -1522,6 +1553,7 @@ int main(int argc, char **argv)
    test_latch();
    test_restart();
    test_shared();
+   test_shared_rom();
    test_clock();
    test_chr_ram();
    test_games();

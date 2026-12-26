@@ -29,6 +29,8 @@ void nes_cpu_reset( nes_cpu_t* cpu, void const* unmapped_page )
 	cpu->r.x = 0;
 	cpu->r.y = 0;
 	
+	memset( cpu->low_mem_end, 0xFF, sizeof cpu->low_mem_end );
+	
 	cpu->error_count = 0;
 	cpu->clock_count = 0;
 	cpu->clock_limit = 0;

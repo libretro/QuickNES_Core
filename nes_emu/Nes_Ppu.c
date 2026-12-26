@@ -153,6 +153,8 @@ void nes_ppu_set_nt_chr( nes_ppu_t* ppu, int page, int32_t offset )
 void nes_ppu_chr_ram_changed( nes_ppu_t* ppu, int32_t offset, int32_t size )
 {
 	enum { group = nes_ppu_bytes_per_tile * 8 };
+	if ( offset < ppu->chr_ram_start || size > ppu->chr_size - offset )
+		return; /* it's ROM */
 	ppu->any_tiles_modified = 1;
 	memset( (uint8_t*) ppu->modified_tiles + (offset - ppu->chr_ram_start) / group, ~0, (size_t) size / group );
 }

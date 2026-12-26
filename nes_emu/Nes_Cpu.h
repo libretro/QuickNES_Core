@@ -65,6 +65,9 @@ typedef struct nes_cpu
 	
 	/* low_mem is a full page size so it can be mapped with code_map */
 	uint8_t low_mem [nes_cpu_page_size > 0x800 ? nes_cpu_page_size : 0x800];
+	
+	/* The operand of an instruction at its very end, as crashed games can have */
+	uint8_t low_mem_end [8];
 } nes_cpu_t;
 
 /* Clear registers, unmap memory, and map code pages to unmapped_page. */

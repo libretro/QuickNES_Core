@@ -296,6 +296,7 @@ static void vector_interrupt( nes_core_t* core, nes_addr_t vector )
 	CPU_ADJUST_TIME( core, 7 )
 	core->cpu.r.status |= nes_cpu_irq_inhibit;
 	core->cpu.r.pc = read_vector( core, vector );
+	core->vt.bus = vector + 1;
 }
 
 static nes_time_t earliest_irq( nes_core_t* core, nes_time_t present )

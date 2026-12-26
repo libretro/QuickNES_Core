@@ -1362,7 +1362,26 @@ static const case_t cases[] = {
       { 0xA, 0xB, 0x1E, 0x1F }, { 0xC, 0xD, 0xE, 0xF, 0x10, 0x11, 0x12, 0x13 }, 0, 0 },
    { "436: outer banks by two lines", 436, 0, 128, 32,
       { { 0x4100, 0x40 }, { 0x410F, 0x00 }, { 0x4107, 0x04 } },
-      { 0x4, 0x0, 0x3E, 0x3F }, { 0x0, 0x1, 0x0, 0x1, 0x0, 0x0, 0x0, 0x0 }, 0, 0 }
+      { 0x4, 0x0, 0x3E, 0x3F }, { 0x0, 0x1, 0x0, 0x1, 0x0, 0x0, 0x0, 0x0 }, 0, 0 },
+   { "383: a read takes a line of PRG", 383, 0, 16, 16,
+      { { 0x8100, 0x00 }, { 0x8000, 0x06 }, { 0x8001, 0x08 }, { 0x8000, 0x07 }, { 0x8001, 0x0B } },
+      { 0x8, 0xB, 0xE, 0xF }, { 0x0, 0x1, 0x2, 0x3, 0x4, 0x5, 0x6, 0x7 }, 0, 0 },
+   { "383: or takes it back", 383, 0, 16, 16,
+      { { 0xA100, 0x00 }, { 0x8000, 0x06 }, { 0x8001, 0x09 }, { 0x8000, 0x07 }, { 0x8001, 0x02 } },
+      { 0x9, 0x6, 0x6, 0x7 }, { 0x0, 0x1, 0x2, 0x3, 0x4, 0x5, 0x6, 0x7 }, 0, 0 },
+   { "383: but not in the other games", 383, 0, 32, 32,
+      { { 0x8110, 0x00 }, { 0x8000, 0x06 }, { 0x8001, 0x09 }, { 0x8000, 0x07 }, { 0x8001, 0x02 },
+        { 0x8000, 0x02 }, { 0x8001, 0x85 } },
+      { 0x19, 0x12, 0x1E, 0x1F }, { 0x80, 0x81, 0x82, 0x83, 0x85, 0x85, 0x86, 0x87 }, 0, 0 },
+   { "383: the last one has halves swapped, and PRG at $6000", 383, 0, 32, 32,
+      { { 0x8130, 0x06 }, { 0x8001, 0x09 }, { 0x8000, 0x07 }, { 0x8001, 0x02 } },
+      { 0x3E, 0x3F, 0x39, 0x32 }, { 0x80, 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87 }, 0x7FF0, 0x3B },
+   { "554: a bank by a place that is read", 554, 0, 8, 16,
+      { { 0x0041, 0x00 } },
+      { 0xA, 0xB, 0x6, 0x7 }, { 0x70, 0x71, 0x72, 0x73, 0x74, 0x75, 0x76, 0x77 }, 0xCABA, 0x00 },
+   { "554: that is also at $6000", 554, 0, 8, 16,
+      { { 0x0041, 0x00 } },
+      { 0xA, 0xB, 0x6, 0x7 }, { 0x78, 0x79, 0x7A, 0x7B, 0x7C, 0x7D, 0x7E, 0x7F }, 0x7FF0, 0x0F }
 };
 
 /* The CHR register is not written by the game the state is loaded into. */
@@ -1392,6 +1411,9 @@ static const case_t back  = { "", 116, 0, 16, 32,
 
 /* where the first PRG bank would be is whether there is an interrupt */
 static const case_t irqs[] = {
+   { "383: the counter of its MMC3", 383, 0, 16, 16,
+      { { 0xC000, 9 }, { 0xC001, 0 }, { 0xE001, 0 } },
+      { 1, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
    { "256: a counter of its own", 256, 0, 16, 0,
       { { 0x4101, 20 }, { 0x4102, 0 }, { 0x4104, 0 } },
       { 1, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
@@ -1734,6 +1756,8 @@ static int write_file(const char *path, const unsigned char *data, size_t size)
 static unsigned char code[CODE_SIZE];
 static unsigned pc;
 static unsigned call; /* called after the writes, if not 0 */
+static int routines;           /* whether PRG has some, which only return */
+static const unsigned char *microcode; /* what a microcontroller runs; samples has its size */
 static int tiles_in_prg;       /* whether half of the 1 KiB banks in it have numbers */
 static unsigned swapped;       /* bits of its opcodes that change places, */
 static unsigned swapped_by;    /* with those so many above */
@@ -1924,6 +1948,8 @@ static int write_rom(const case_t *t)
             p[i * CHR_BANK + 1] = (unsigned char)((bank * 8 + i) >> 8);
          }
       }
+      if (routines)
+         p[0x0AB8] = p[0x1FA0] = 0x60;          /* rts */
       p[0x1F90] = 0x43;                         /* what 234 looks at */
       p[0x1F91] = 0x05;
       p[0x1FE8] = 0x31;
@@ -1939,7 +1965,7 @@ static int write_rom(const case_t *t)
       p[1] = (unsigned char)(bank >> 8);
    }
    for (bank = 0; bank < samples; bank++)
-      rom[head + prg + chr + bank] = (unsigned char)(bank ^ 0x5A);
+      rom[head + prg + chr + bank] = microcode ? microcode[bank] : (unsigned char)(bank ^ 0x5A);
    ok = write_file(ROM_NAME, rom, head + prg + chr + samples);
    free(rom);
    return ok;
@@ -4077,6 +4103,95 @@ static void test_console_chips(void)
    test_state_of(&t, &next);
 }
 
+/* Runs something in each half of the lower 16 KiB, and looks at the last 8 */
+static void run_low_code(void)
+{
+   unsigned i;
+
+   op_abs(0x20, 0x9FA0);
+   op_abs(0xAD, 0xE000 + NUMBER);
+   op(0x85, 0x41);
+   op_abs(0x20, 0xBFA0);
+   op_abs(0xAD, 0xE000 + NUMBER);
+   op(0x85, 0x42);
+   i = CODE + pc;
+   op_abs(0x4C, i);
+}
+
+/* Runs something at an address that selects a bank */
+static void run_at_code(void)
+{
+   unsigned i;
+
+   op_abs(0x20, 0xCAB8);
+   op_abs(0xAD, 0x6000 + NUMBER);
+   op(0x85, 0x41);
+   i = CODE + pc;
+   op_abs(0x4C, i);
+}
+
+static unsigned polled; /* address that a program reads over and over */
+
+static void poll_code(void)
+{
+   unsigned i;
+
+   op(0x58, 0xEA);                              /* cli */
+   i = CODE + pc;
+   op_abs(0xAD, polled);
+   op_abs(0x4C, i);
+}
+
+static void test_boards_that_watch(void)
+{
+   static const case_t t383 = { "383: which running code does as well", 383, 0, 16, 16,
+      { { 0x8100, 0 }, { 0x8000, 6 }, { 0x8001, 8 }, { 0x8000, 7 }, { 0x8001, 2 } },
+      { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 };
+   static const case_t t554 = { "554: or that is run", 554, 0, 8, 16, { { 0x0041, 0 } },
+      { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 };
+   static const case_t t355 = { "355: its microcontroller sees addresses", 355, 0, 2, 0, { { 0x4017, 0x40 } },
+      { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 };
+   /* Makes the line of interrupts an output that is high, waits for $C000 to be
+    * the address, then has it low */
+   static const unsigned short program[] = { 0xC01, 0x025, 0xC0E, 0x005, 0x206, 0xF80, 0x743, 0xA04,
+      0x405, 0xA09 };
+   static unsigned char words[0x400];
+   unsigned i;
+   int ok;
+
+   routines = 1;
+   own_code = run_low_code;
+   ok       = play(&t383) && ram(0x41) == 0x0F && ram(0x42) == 0x03;
+   c.unload_game();
+   check(ok, t383.name);
+
+   own_code = run_at_code;
+   ok       = play(&t554) && ram(0x41) == 0x0E;
+   c.unload_game();
+   check(ok, t554.name);
+   routines = 0;
+
+   for (i = 0; i < sizeof(program) / sizeof(program[0]); i++)
+   {
+      words[i * 2]     = (unsigned char)program[i];
+      words[i * 2 + 1] = (unsigned char)(program[i] >> 8);
+   }
+   words[0x3FF] = 0x0A;                         /* it starts at the last word */
+   microcode    = words;
+   samples      = sizeof(words);
+   own_code     = poll_code;
+   polled       = 0x0300;
+   ok           = play(&t355) && !ram(IRQ_SEEN);
+   c.unload_game();
+   polled       = 0xC000;
+   ok           = ok && play(&t355) && ram(IRQ_SEEN);
+   c.unload_game();
+   check(ok, t355.name);
+   microcode    = NULL;
+   samples      = 0;
+   own_code     = NULL;
+}
+
 static void test_irq(void)
 {
    unsigned i;
@@ -4171,6 +4286,7 @@ int main(int argc, char **argv)
    test_samples_and_buttons();
    test_games();
    test_console_chips();
+   test_boards_that_watch();
    test_irq();
 
    c.deinit();

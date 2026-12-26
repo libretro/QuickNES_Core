@@ -132,6 +132,35 @@ typedef struct vt_mapper
 	vt_state_t s;
 } vt_mapper_t;
 
+/* 355: the microcontroller */
+typedef struct pic_state
+{
+	uint16_t pc;
+	uint16_t bus;         /* address that it sees */
+	uint16_t code;        /* that of the instruction of the CPU */
+	uint16_t cycles;      /* since that began; only in a saved state */
+	uint16_t stack [2];   /* last one on top */
+	uint8_t  regs [0x20];
+	uint8_t  w;
+	uint8_t  option;
+	uint8_t  tris_a;      /* 1 if a pin is an input */
+	uint8_t  tris_b;
+	uint8_t  prescaler;
+	uint8_t  timer_delay;
+	uint8_t  wait;        /* instructions that the last one still takes */
+	uint8_t  phase;       /* cycles of the CPU since its last instruction */
+	uint8_t  length;      /* of the instruction of the CPU */
+	uint8_t  unused;
+} pic_state_t;
+
+NES_STATIC_ASSERT( pic_state_size_check, sizeof (pic_state_t) == 54 );
+
+typedef struct pic_mapper
+{
+	pic_state_t s;
+	nes_time_t last_time;
+} pic_mapper_t;
+
 NES_STATIC_ASSERT( mmc3_outer_check, offsetof (mmc3_mapper_t, outer) == sizeof (mmc3_state_t) );
 
 /* Registered (savestated) MMC5 state. All bytes, so no padding. ExRAM is
@@ -756,6 +785,7 @@ struct nes_mapper
 		host_mapper_t host;
 		cool_mapper_t cool;
 		vt_mapper_t vt;
+		pic_mapper_t pic;
 		mapper015_state_t m015;
 		m164_state_t m164;
 		m178_mapper_t m178;

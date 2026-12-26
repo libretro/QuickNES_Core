@@ -312,6 +312,11 @@ nes_err_t nes_cart_load_ines( nes_cart_t* cart, const void* data, size_t size, i
 			size - pos - prg_size - chr_size >= 0x100 )
 		samples_size = 0x100;
 	
+	/* that of a microcontroller */
+	if ( nes_cart_mapper_code( cart ) == 355 && (flags2 & 0x0C) == 0x08 && (in [14] & 3) &&
+			size - pos - prg_size - chr_size >= 0x400 )
+		samples_size = 0x400;
+	
 	/* a program that is loaded before the game */
 	if ( nes_cart_mapper_code( cart ) == 561 || nes_cart_mapper_code( cart ) == 562 )
 		samples_size = NES_MIN( size - pos - prg_size - chr_size, 0x2004 );

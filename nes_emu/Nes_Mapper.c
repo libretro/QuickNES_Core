@@ -22057,6 +22057,7 @@ static void vt_init( nes_mapper_t* m )
 	m->emu->vt.present    = 1;
 	m->emu->vt.scrambling = 0;
 	m->emu->vt.write_ppu  = vt_write_ppu;
+	m->emu->vt.fetch      = NULL;
 	REGISTER_STATE( m, &m->u.vt.s, sizeof m->u.mmc3.s + sizeof m->u.vt.s );
 	m->reset_state       = vt_reset_state;
 	m->apply_mapping     = vt_map;
@@ -22069,6 +22070,562 @@ static void vt_init( nes_mapper_t* m )
 	m->a12_clocked       = mmc3_a12_clocked;
 	m->save_state        = vt_save_state;
 	m->read_state        = vt_read_state;
+}
+
+/* Boards on which reads do something, opcodes included. The CPU they use is the one
+of the consoles on a chip, which can tell a mapper what it fetches. */
+
+static void use_other_cpu( nes_mapper_t* m, void (*fetch)( nes_mapper_t*, nes_addr_t ) )
+{
+	nes_core_t* const core = m->emu;
+	int i;
+	for ( i = 0; i < 0x100; i++ )
+		core->vt.opcodes [i] = (uint8_t) i;
+	core->vt.present   = 1;
+	core->vt.write_ppu = NULL;
+	core->vt.fetch     = fetch;
+	core->vt.bus       = 0;
+}
+
+/* 383: an MMC3 with a PAL. As its first 128K are, reads from the lower half take
+line 16 of PRG from the bank there, for all of PRG. */
+
+enum { /* in outer */
+	pal_a15 = 0,
+	pal_a16 = 1,
+	pal_a17 = 2  /* and 18 */
+};
+
+static void mapper383_map_prg( nes_mapper_t* m )
+{
+	mmc3_state_t const* const s = &m->u.mmc3.s;
+	uint8_t const* const outer  = m->u.mmc3.outer;
+	int const swap = s->mode >> 5 & 2;
+	int const high = outer [pal_a17];
+	int banks [4];
+	int i;
+	banks [swap]     = s->banks [6];
+	banks [1]        = s->banks [7];
+	banks [swap ^ 2] = 0xFE;
+	banks [3]        = 0xFF;
+	for ( i = 0; i < 4; i++ )
+	{
+		int bank = banks [i] & 0x0F;
+		int slot = i;
+		if ( !high )
+			bank = outer [pal_a16] ? (bank & 7) | 8 : (bank & 3) | outer [pal_a15];
+		else if ( high == 0x30 )
+			slot ^= 2;
+		set_prg_bank( m, 0x8000 + slot * 0x2000, bank_8k, high | bank );
+	}
+	if ( high == 0x30 )
+		set_prg_bank( m, 0x6000, bank_8k, 0x3B );
+	else
+		ENABLE_SRAM( m, 1, 0 );
+	WATCH_PRG( m );
+}
+
+static void mapper383_map_chr( nes_mapper_t* m )
+{
+	mmc3_state_t const* const s = &m->u.mmc3.s;
+	int const swap  = (s->mode & 0x80) << 5;
+	int const outer = m->u.mmc3.outer [pal_a17] << 3;
+	int i;
+	for ( i = 0; i < 4; i++ )
+	{
+		int const bank = s->banks [i >> 1];
+		set_chr_bank( m, (i * 0x400) ^ swap, bank_1k, (((bank & ~1) | (i & 1)) & 0x7F) | outer );
+		set_chr_bank( m, (0x1000 + i * 0x400) ^ swap, bank_1k, (s->banks [2 + i] & 0x7F) | outer );
+	}
+}
+
+static void mapper383_apply_mapping( nes_mapper_t* m )
+{
+	mmc3_write( m, 0, 0xA000, m->u.mmc3.s.mirror );
+	mapper383_map_chr( m );
+	mapper383_map_prg( m );
+	m->u.mmc3.next_time = mmc3_first_scanline;
+}
+
+static void mapper383_fetch( nes_mapper_t* m, nes_addr_t addr )
+{
+	mmc3_mapper_t* const h = &m->u.mmc3;
+	int line;
+	if ( (addr & 0xC000) != 0x8000 || h->outer [pal_a17] )
+		return;
+	line = h->s.banks [6 + (addr >> 13 & 1)] & 8;
+	if ( h->outer [pal_a16] != line )
+	{
+		h->outer [pal_a16] = (uint8_t) line;
+		mapper383_map_prg( m );
+	}
+}
+
+static int mapper383_read( nes_mapper_t* m, nes_time_t time, nes_addr_t addr )
+{
+	(void) time;
+	mapper383_fetch( m, addr );
+	return -1;
+}
+
+static void mapper383_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	mmc3_state_t* const s = &m->u.mmc3.s;
+	if ( addr & 0x0100 )
+	{
+		m->u.mmc3.outer [pal_a15] = (uint8_t) (addr >> 11 & 4);
+		m->u.mmc3.outer [pal_a17] = (uint8_t) (addr & 0x30);
+		mapper383_map_prg( m );
+		mapper383_map_chr( m );
+	}
+	switch ( addr & 0xE001 )
+	{
+	case 0x8000:
+		s->mode = (uint8_t) data;
+		mapper383_map_prg( m );
+		mapper383_map_chr( m );
+		break;
+	
+	case 0x8001: {
+		int const index = s->mode & 7;
+		s->banks [index] = (uint8_t) data;
+		if ( index < 6 )
+			mapper383_map_chr( m );
+		else
+			mapper383_map_prg( m );
+		break;
+	}
+	
+	case 0xA001: /* its RAM is always there */
+		break;
+	
+	default:
+		mmc3_write( m, time, addr, data );
+	}
+}
+
+static void mapper383_reset_state( nes_mapper_t* m )
+{
+	mmc3_reset_state( m );
+	INTERCEPT_READS( m, 0x8000, 0x4000 );
+}
+
+static void mapper383_init( nes_mapper_t* m )
+{
+	use_other_cpu( m, mapper383_fetch );
+	REGISTER_STATE( m, &m->u.mmc3, sizeof (mmc3_state_t) + 3 );
+	m->reset_state   = mapper383_reset_state;
+	m->apply_mapping = mapper383_apply_mapping;
+	m->write         = mapper383_write;
+	m->read          = mapper383_read;
+	m->run_until     = mmc3_run_until;
+	m->end_frame     = mmc3_end_frame;
+	m->next_irq      = mmc3_next_irq;
+	m->a12_clocked   = mmc3_a12_clocked;
+}
+
+/* 554 (KS-7010): the bank at $6000 and that of CHR come from the address of some
+places in PRG, when they are read */
+
+static void mapper554_apply_mapping( nes_mapper_t* m )
+{
+	int const bank = m->u.regs [0];
+	set_prg_bank( m, 0x6000, bank_8k, bank );
+	set_prg_bank( m, 0x8000, bank_16k, 5 );
+	set_prg_bank( m, 0xC000, bank_16k, 3 );
+	set_chr_bank( m, 0, bank_8k, bank );
+	WATCH_PRG( m );
+}
+
+static int mapper554_read( nes_mapper_t* m, nes_time_t time, nes_addr_t addr )
+{
+	int const even = addr & ~1;
+	(void) time;
+	if ( addr - 0xCAB6u < 0x22u || even == 0xEBE2 || even == 0xEE32 || even == 0xFFFC )
+	{
+		int const bank = addr >> 2 & 0x0F;
+		if ( m->u.regs [0] != bank )
+		{
+			m->u.regs [0] = (uint8_t) bank;
+			mapper554_apply_mapping( m );
+		}
+	}
+	return -1;
+}
+
+static void mapper554_fetch( nes_mapper_t* m, nes_addr_t addr )
+{
+	int length;
+	int i;
+	if ( addr < 0xCAB4 )
+		return;
+	length = nes_cpu_opcode_length( *nes_cpu_get_code( &m->emu->cpu, addr ) );
+	for ( i = 0; i < length; i++ )
+		mapper554_read( m, 0, (addr + i) & 0xFFFF );
+}
+
+static void mapper554_reset_state( nes_mapper_t* m )
+{
+	m->u.regs [0] = 0x0F; /* the CPU has just read where to start */
+	INTERCEPT_READS( m, 0xC800, 0x3800 );
+}
+
+static void mapper554_init( nes_mapper_t* m )
+{
+	use_other_cpu( m, mapper554_fetch );
+	REGISTER_STATE( m, m->u.regs, 1 );
+	m->reset_state   = mapper554_reset_state;
+	m->apply_mapping = mapper554_apply_mapping;
+	m->read          = mapper554_read;
+}
+
+/* 355 (3D-BLOCK): NROM with a microcontroller, a PIC16C54 that watches lines 4 to 14
+of the address and gives interrupts. Its program comes with the image. It does an
+instruction in four cycles of the CPU. */
+
+enum { /* registers of it */
+	pic_timer  = 1,
+	pic_pcl    = 2,
+	pic_status = 3,
+	pic_fsr    = 4,
+	pic_port_a = 5,
+	pic_port_b = 6
+};
+
+enum { /* in status */
+	pic_c     = 0x01,
+	pic_dc    = 0x02,
+	pic_z     = 0x04,
+	pic_awake = 0x08,
+	pic_to    = 0x10
+};
+
+static int pic_read( pic_state_t const* s, int n )
+{
+	int const bus = s->bus;
+	if ( !n )
+		n = s->regs [pic_fsr] & 0x1F;
+	switch ( n )
+	{
+	case 0: return 0;
+	case pic_pcl: return s->pc & 0xFF;
+	case pic_fsr: return s->regs [pic_fsr] | 0xE0;
+	case pic_port_a: {
+		int const in = 1 | (bus >> 5 & 2) | (bus >> 3 & 4) | (bus >> 1 & 8);
+		return ((in & s->tris_a) | (s->regs [n] & ~s->tris_a)) & 0x0F;
+	}
+	case pic_port_b: {
+		int const in = (bus >> 12 & 0x01) | (bus >> 6 & 0x02) | (bus >> 8 & 0x04) | (bus >> 8 & 0x08) |
+				(bus >> 5 & 0x10) | (bus >> 3 & 0x20) | (bus >> 7 & 0xC0);
+		return (in & s->tris_b) | (s->regs [n] & ~s->tris_b & 0xFF);
+	}
+	}
+	return s->regs [n];
+}
+
+static void pic_write( pic_state_t* s, int n, int data )
+{
+	if ( !n )
+		n = s->regs [pic_fsr] & 0x1F;
+	switch ( n )
+	{
+	case 0: return;
+	case pic_timer:
+		s->timer_delay = 2;
+		if ( !(s->option & 8) )
+			s->prescaler = 0;
+		break;
+	
+	case pic_pcl:
+		s->pc = (uint16_t) data;
+		s->wait++;
+		return;
+	
+	case pic_port_a: data &= 0x0F; break;
+	
+	case pic_status:
+		data = (data & ~(pic_to | pic_awake)) | (s->regs [n] & (pic_to | pic_awake));
+		break;
+	}
+	s->regs [n] = (uint8_t) data;
+}
+
+static void pic_flag( pic_state_t* s, int flag, int on )
+{
+	s->regs [pic_status] = (uint8_t) ((s->regs [pic_status] & ~flag) | (on ? flag : 0));
+}
+
+static void pic_step( pic_state_t* s, uint8_t const* rom )
+{
+	int op, n, old, out, carry;
+	
+	s->wait = 0;
+	if ( !(s->regs [pic_status] & pic_awake) )
+		return;
+	
+	op = (rom [s->pc * 2] | rom [s->pc * 2 + 1] << 8) & 0xFFF;
+	s->pc = (s->pc + 1) & 0x1FF;
+	n   = op & 0x1F;
+	old = 0;
+	if ( op < 0x800 && op >= 0x080 )
+		old = pic_read( s, n );
+	carry = s->regs [pic_status] & pic_c;
+	out   = -1;
+	
+	switch ( op >> 8 )
+	{
+	case 0: case 1: case 2: case 3:
+		switch ( op >> 6 )
+		{
+		case 0x0:
+			if ( op & 0x20 )
+			{
+				pic_write( s, n, s->w );
+				break;
+			}
+			switch ( op )
+			{
+			case 2: s->option = s->w & 0x3F; break;
+			case 3:
+				if ( s->option & 8 )
+					s->prescaler = 0;
+				pic_flag( s, pic_to, 1 );
+				pic_flag( s, pic_awake, 0 );
+				break;
+			case 4:
+				if ( s->option & 8 )
+					s->prescaler = 0;
+				pic_flag( s, pic_to | pic_awake, 1 );
+				break;
+			case 5: s->tris_a = s->w | 0xF0; break;
+			case 6: s->tris_b = s->w; break;
+			}
+			break;
+		
+		case 0x1: out = 0; break;
+		case 0x2: out = old - s->w; break;
+		case 0x3:
+		case 0xB: out = old - 1; break;
+		case 0x4: out = old | s->w; break;
+		case 0x5: out = old & s->w; break;
+		case 0x6: out = old ^ s->w; break;
+		case 0x7: out = old + s->w; break;
+		case 0x8: out = old; break;
+		case 0x9: out = ~old; break;
+		case 0xA:
+		case 0xF: out = old + 1; break;
+		case 0xC: out = old >> 1 | carry << 7; break;
+		case 0xD: out = old << 1 | carry; break;
+		case 0xE: out = old << 4 | old >> 4; break;
+		}
+		if ( op >= 0x40 )
+		{
+			int const w = s->w;
+			out &= 0xFF;
+			if ( op & 0x20 )
+				pic_write( s, n, out );
+			else
+				s->w = (uint8_t) out;
+			switch ( op >> 6 )
+			{
+			case 0x2:
+				pic_flag( s, pic_c, old >= w );
+				pic_flag( s, pic_dc, (old & 0x0F) >= (w & 0x0F) );
+				pic_flag( s, pic_z, !out );
+				break;
+			case 0x7:
+				pic_flag( s, pic_c, old + w > 0xFF );
+				pic_flag( s, pic_dc, (old & 0x0F) + (w & 0x0F) > 0x0F );
+				pic_flag( s, pic_z, !out );
+				break;
+			case 0xB:
+			case 0xF:
+				if ( !out )
+				{
+					s->pc = (s->pc + 1) & 0x1FF;
+					s->wait++;
+				}
+				break;
+			case 0xC: pic_flag( s, pic_c, old & 1 ); break;
+			case 0xD: pic_flag( s, pic_c, old & 0x80 ); break;
+			case 0xE: break;
+			default: pic_flag( s, pic_z, !out );
+			}
+		}
+		break;
+	
+	case 4: pic_write( s, n, old & ~(1 << (op >> 5 & 7)) ); break;
+	case 5: pic_write( s, n, old | 1 << (op >> 5 & 7) ); break;
+	case 6:
+	case 7:
+		if ( (old >> (op >> 5 & 7) & 1) == (op >> 8 & 1) )
+		{
+			s->pc = (s->pc + 1) & 0x1FF;
+			s->wait++;
+		}
+		break;
+	
+	case 8:
+		s->w = (uint8_t) op;
+		s->pc = s->stack [1];
+		s->stack [1] = s->stack [0];
+		s->wait++;
+		break;
+	
+	case 9:
+		s->stack [0] = s->stack [1];
+		s->stack [1] = s->pc;
+		s->pc = op & 0xFF;
+		s->wait++;
+		break;
+	
+	case 10:
+	case 11:
+		s->pc = op & 0x1FF;
+		s->wait++;
+		break;
+	
+	default:
+		switch ( op >> 8 )
+		{
+		case 12: s->w  = (uint8_t) op; break;
+		case 13: s->w |= op & 0xFF; break;
+		case 14: s->w &= op & 0xFF; break;
+		case 15: s->w ^= op & 0xFF; break;
+		}
+		if ( op >= 0xD00 )
+			pic_flag( s, pic_z, !s->w );
+	}
+	
+	if ( !(s->option & 0x20) ) /* the timer counts instructions, not a pin */
+	{
+		if ( s->timer_delay )
+		{
+			s->timer_delay--;
+		}
+		else if ( s->option & 8 )
+		{
+			s->regs [pic_timer] = (uint8_t) (s->regs [pic_timer] + s->wait + 1);
+		}
+		else
+		{
+			int const shift = (s->option & 7) + 1;
+			int const count = s->prescaler + s->wait + 1;
+			s->regs [pic_timer] = (uint8_t) (s->regs [pic_timer] + (count >> shift));
+			s->prescaler = (uint8_t) (count & ((1 << shift) - 1));
+		}
+	}
+}
+
+/* Its pin holds the line of interrupts low */
+#define PIC_IRQ( s ) (!((s)->tris_a & 1) && !((s)->regs [pic_port_a] & 1))
+
+/* Before each instruction: the time that the last one took. The CPU first reads that
+from PRG, then has another address if it uses one. */
+static void mapper355_fetch( nes_mapper_t* m, nes_addr_t addr )
+{
+	nes_core_t* const core = m->emu;
+	pic_mapper_t* const h  = &m->u.pic;
+	pic_state_t* const s   = &h->s;
+	int const irq          = PIC_IRQ( s );
+	nes_time_t const now   = nes_core_clock( core );
+	int const cycles       = (int) (now - h->last_time);
+	int i;
+	h->last_time = now;
+	/* only every fourth cycle matters */
+	for ( i = 3 - s->phase; i < cycles; i += 4 )
+	{
+		if ( s->wait )
+		{
+			s->wait--;
+			continue;
+		}
+		s->bus = (i < s->length) ? s->code : (uint16_t) core->vt.bus;
+		pic_step( s, m->cart->samples );
+	}
+	s->phase     = (uint8_t) ((s->phase + cycles) & 3);
+	s->code      = (uint16_t) addr;
+	s->length    = (uint8_t) nes_cpu_opcode_length( *nes_cpu_get_code( &core->cpu, addr ) );
+	core->vt.bus = addr;
+	if ( irq != PIC_IRQ( s ) )
+		IRQ_CHANGED( m );
+}
+
+static nes_time_t mapper355_next_irq( nes_mapper_t* m, nes_time_t present )
+{
+	(void) present;
+	return PIC_IRQ( &m->u.pic.s ) ? 0 : NES_MAPPER_NO_IRQ;
+}
+
+static void mapper355_end_frame( nes_mapper_t* m, nes_time_t time )
+{
+	m->u.pic.last_time -= time;
+}
+
+static void mapper355_apply_mapping( nes_mapper_t* m )
+{
+	set_prg_bank( m, 0x8000, bank_32k, 0 );
+	set_chr_bank( m, 0, bank_8k, 0 );
+}
+
+static void mapper355_reset_state( nes_mapper_t* m )
+{
+	pic_state_t* const s = &m->u.pic.s;
+	s->pc     = 0x1FF;
+	s->option = 0x3F;
+	s->tris_a = 0xFF;
+	s->tris_b = 0xFF;
+	s->regs [pic_status] = pic_to | pic_awake;
+	m->u.pic.last_time   = nes_core_clock( m->emu );
+}
+
+static void mapper355_save_state( nes_mapper_t* m, uint8_t* out )
+{
+	pic_state_t s = m->u.pic.s;
+	s.bus    = (uint16_t) m->emu->vt.bus;
+	s.cycles = (uint16_t) (nes_core_clock( m->emu ) - m->u.pic.last_time);
+	STATE_IN_LE16( s.pc );
+	STATE_IN_LE16( s.bus );
+	STATE_IN_LE16( s.code );
+	STATE_IN_LE16( s.cycles );
+	STATE_IN_LE16( s.stack [0] );
+	STATE_IN_LE16( s.stack [1] );
+	memcpy( out, &s, sizeof s );
+}
+
+static void mapper355_read_state( nes_mapper_t* m, const void* data, unsigned size )
+{
+	pic_state_t* const s = &m->u.pic.s;
+	if ( size < sizeof *s )
+		return;
+	memcpy( s, data, sizeof *s );
+	STATE_IN_LE16( s->pc );
+	STATE_IN_LE16( s->bus );
+	STATE_IN_LE16( s->code );
+	STATE_IN_LE16( s->cycles );
+	STATE_IN_LE16( s->stack [0] );
+	STATE_IN_LE16( s->stack [1] );
+	s->pc        &= 0x1FF;
+	s->stack [0] &= 0x1FF;
+	s->stack [1] &= 0x1FF;
+	s->phase     &= 3;
+	m->emu->vt.bus     = s->bus;
+	m->u.pic.last_time = nes_core_clock( m->emu ) - s->cycles;
+	mapper355_apply_mapping( m );
+}
+
+static void mapper355_init( nes_mapper_t* m )
+{
+	m->apply_mapping = mapper355_apply_mapping;
+	if ( m->cart->samples_size < 0x400 )
+		return; /* some images lack its program */
+	use_other_cpu( m, mapper355_fetch );
+	REGISTER_STATE( m, &m->u.pic.s, sizeof m->u.pic.s );
+	m->reset_state = mapper355_reset_state;
+	m->next_irq    = mapper355_next_irq;
+	m->end_frame   = mapper355_end_frame;
+	m->save_state  = mapper355_save_state;
+	m->read_state  = mapper355_read_state;
 }
 
 /* The sound chip of a disk system, on conversions that have it. It answers at
@@ -22738,6 +23295,9 @@ static int mapper_start( nes_mapper_t* m, nes_cart_t const* cart, struct nes_cor
 		case 514:
 		case 518: init = keyboard_init; break;
 		case 342: init = cool_init; break;
+		case 355: init = mapper355_init; break;
+		case 383: init = mapper383_init; break;
+		case 554: init = mapper554_init; break;
 		case 256:
 		case 270:
 		case 408:

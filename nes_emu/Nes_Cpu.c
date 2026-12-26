@@ -58,6 +58,16 @@ void nes_cpu_map_code( nes_cpu_t* cpu, nes_addr_t start, unsigned size, const vo
 		nes_core_patch_pages( (nes_core_t*) cpu, first_page, size / nes_cpu_page_size );
 }
 
+int nes_cpu_opcode_length( int opcode )
+{
+	uint32_t const bit = (uint32_t) 1 << (opcode & 0x1F);
+	if ( opcode == 0x20 || (bit & 0xFA00F000) )
+		return 3;
+	if ( opcode == 0x40 || opcode == 0x60 || (bit & 0x05040500) || (opcode & 0x9F) == 0x02 )
+		return 1;
+	return 2;
+}
+
 #endif
 
 /* Memory access. The CPU is the first member of the emulator core, which
@@ -143,7 +153,7 @@ static void cpu_write( nes_core_t* core, nes_addr_t addr, int data, nes_time_t t
 	if ( addr < 0x4000 )
 	{
 #ifdef NES_CPU_VT
-		if ( (addr & 0xFFF0) == 0x2010 )
+		if ( (addr & 0xFFF0) == 0x2010 && core->vt.write_ppu )
 		{
 			core->clock_ = time;
 			core->vt.write_ppu( &core->mapper, addr, data );
@@ -187,20 +197,29 @@ static void cpu_write( nes_core_t* core, nes_addr_t addr, int data, nes_time_t t
 /* Note: 'addr' is evaulated more than once in the following macros, so it
 must not contain side-effects. */
 
-#define READ_LIKELY_PPU( addr ) (cpu_read_ppu( core, (addr), (clock_count) ))
-#define READ( addr )            (cpu_read( core, (addr), (clock_count) ))
+#ifdef NES_CPU_VT
+/* sprite DMA ends with a write to the PPU */
+#define ON_BUS( addr )          ((void) (core->vt.bus = ((addr) == 0x4014) ? 0x2004 : (nes_addr_t) (addr)))
+#else
+#define ON_BUS( addr )          ((void) 0)
+#endif
+
+#define READ_LIKELY_PPU( addr ) (ON_BUS( addr ), cpu_read_ppu( core, (addr), (clock_count) ))
+#define READ( addr )            (ON_BUS( addr ), cpu_read( core, (addr), (clock_count) ))
 #define WRITE( addr, data ) {\
+	ON_BUS( addr );\
 	cpu->loop_pc = nes_cpu_no_loop;\
 	if ( (addr) < 0x800 ) cpu->low_mem [addr] = (uint8_t) (data);\
 	else if ( (addr) == 0x2007 ) cpu_write_2007( core, (data) );\
 	else cpu_write( core, (addr), (data), (clock_count) );\
 }
 
-#define READ_LOW( addr )        (cpu->low_mem [(int) (addr)])
+#define READ_LOW( addr )        (ON_BUS( addr ), cpu->low_mem [(int) (addr)])
 #define WRITE_LOW( addr, data ) \
-	((void) (cpu->loop_pc = nes_cpu_no_loop), (void) (READ_LOW( addr ) = (uint8_t) (data)))
+	((void) (cpu->loop_pc = nes_cpu_no_loop), ON_BUS( addr ),\
+			(void) (cpu->low_mem [(int) (addr)] = (uint8_t) (data)))
 
-#define READ_PROG( addr )   (cpu->code_map [(addr) >> nes_cpu_page_bits] [addr])
+#define READ_PROG( addr )   (ON_BUS( addr ), cpu->code_map [(addr) >> nes_cpu_page_bits] [addr])
 #define GET_LE16( p )       retro_get_unaligned_16le( p )
 
 #define SET_SP( v )     (sp = ((v) + 1) | 0x100)
@@ -305,6 +324,9 @@ the same registers, and nothing was written or read from other than memory
 since, then the CPU waits for an interrupt or a change of $2002, and each lap
 is like the last until there is one: all that end before are taken at once. */
 looped:
+#ifdef NES_CPU_VT
+	if ( !core->vt.fetch )
+#endif
 	{
 		uint32_t const regs  = (uint32_t) a | (uint32_t) x << 8 | (uint32_t) y << 16 | (uint32_t) sp << 24;
 		int32_t const  flags = status | (c & 0x100);
@@ -332,6 +354,13 @@ dec_clock_loop:
 	clock_count--;
 loop:
 	
+#ifdef NES_CPU_VT
+	if ( core->vt.fetch && clock_count < cpu->clock_limit && pc < 0x10000 )
+	{
+		core->clock_ = clock_count + core->cpu_time_offset;
+		core->vt.fetch( &core->mapper, (nes_addr_t) pc );
+	}
+#endif
 	page = cpu->code_map [pc >> nes_cpu_page_bits];
 	opcode = page [pc];
 #ifdef NES_CPU_VT

@@ -132,14 +132,16 @@ typedef struct nes_core
 		nes_fds_apu_t apu;
 	} disk_sound;
 	
-	/* For consoles on a chip, whose CPU isn't the usual one. Last, so that what
-	others use stays where it is. */
+	/* For consoles on a chip, and boards on which reads do something: their CPU isn't
+	the usual one. Last, so that what others use stays where it is. */
 	struct
 	{
 		int present;
 		int32_t scrambling;       /* how opcodes are; what the table was made for */
 		uint8_t opcodes [0x100];  /* what each is */
-		void (*write_ppu)( nes_mapper_t*, nes_addr_t, int data ); /* $2010-$201F */
+		void (*write_ppu)( nes_mapper_t*, nes_addr_t, int data ); /* $2010-$201F, or NULL */
+		void (*fetch)( nes_mapper_t*, nes_addr_t ); /* before each opcode, or NULL */
+		nes_addr_t bus;           /* address of the last read or write */
 	} vt;
 } nes_core_t;
 

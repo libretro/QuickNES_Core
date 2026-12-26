@@ -195,10 +195,8 @@ static void default_reset_state( nes_mapper_t* m )
 	
 	INTERCEPT_WRITES( m, 0x8000, 0x8000 );
 	
-	m->emu->extra_ram_size      = 0;
 	m->emu->cpu.io_size         = nes_cpu_io_size;
 	m->emu->ppu.tiles_by_row    = 0;
-	m->emu->ppu.chr_rom_written = NULL;
 	m->emu->ppu.chr_write_start = m->emu->ppu.chr_ram_start;
 	
 	memset( m->state, 0, m->state_size );
@@ -214,6 +212,10 @@ void nes_mapper_reset( nes_mapper_t* m, int full_reset )
 		game = 2;
 	if ( game >= games )
 		game = 0;
+	
+	/* loading a state doesn't come here, so what reset_state has set stays */
+	m->emu->extra_ram_size      = 0;
+	m->emu->ppu.chr_rom_written = NULL;
 	
 	m->full_reset = full_reset;
 	default_reset_state( m );

@@ -1586,6 +1586,36 @@ static void test_reads(void)
    check(ok, t.name);
 }
 
+/* RAM that only some boards have is still part of states, and of what a battery
+ * keeps, once a state was loaded. */
+static void test_state_ram(void)
+{
+   static const case_t t[] = {
+      { "176: all RAM is kept after loading a state", 176, -1, 16, 0,
+         { { 0xA001, 0xA3 }, { 0x6000, 0x77 } }, { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0x6000 },
+      { "178: all RAM is kept after loading a state", 178, -1, 16, 0,
+         { { 0x4803, 2 }, { 0x6000, 0x77 } }, { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0x4000 } };
+   unsigned i;
+
+   battery = 1;
+   for (i = 0; i < 2; i++)
+   {
+      int ok        = play(&t[i]);
+      size_t size   = ok ? c.serialize_size() : 0;
+      void *first   = calloc(1, size + 1);
+      void *second  = calloc(1, size + 1);
+      ok = ok && first && second && c.serialize(first, size) && c.unserialize(first, size)
+            && c.serialize(second, size) && !memcmp(first, second, size)
+            && c.get_memory_size(RETRO_MEMORY_SAVE_RAM) == 0x8000
+            && ((const unsigned char *)c.get_memory_data(RETRO_MEMORY_SAVE_RAM))[t[i].extra_value] == 0x77;
+      free(first);
+      free(second);
+      c.unload_game();
+      check(ok, t[i].name);
+   }
+   battery = 0;
+}
+
 /* A reset changes the pads that are read in place of two bits of PRG. */
 static void test_pads(void)
 {
@@ -1719,6 +1749,7 @@ int main(int argc, char **argv)
    test_state();
    test_code();
    test_save();
+   test_state_ram();
    test_pictures();
    test_hit();
    test_eeprom();

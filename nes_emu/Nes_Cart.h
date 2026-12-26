@@ -30,6 +30,7 @@ typedef struct nes_cart
 	const uint8_t* samples; /* another ROM after those, or NULL */
 	int32_t samples_size;   /* a power of 2 */
 	const uint8_t* trainer; /* nes_trainer_size bytes, or NULL */
+	int console; /* what a NES 2.0 header says of a console on a chip, 0 if nothing */
 } nes_cart_t;
 
 extern const char nes_cart_not_ines_file [];

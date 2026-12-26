@@ -221,6 +221,12 @@ void nes_ppu_update_tiles( nes_ppu_t* );
 /* Use a page of CHR for the nametable at $2000 + page * $400; page is 0 to 7 */
 void nes_ppu_set_nt_chr( nes_ppu_t*, int page, int32_t offset );
 
+/* Write to the palette from $3F20, which nearly always repeats what is below */
+void nes_ppu_write_high_palette( nes_ppu_t*, int addr, int data );
+
+/* Convert a tile to the form that is in the cache, and to a mirrored one */
+void nes_ppu_decode_tile( uint8_t const* in, uint8_t* out, uint8_t* flipped_out );
+
 /* Must be called when CHR RAM was changed other than through $0000-$1FFF */
 void nes_ppu_chr_ram_changed( nes_ppu_t*, int32_t offset, int32_t size );
 
@@ -311,6 +317,10 @@ static INLINE int nes_ppu_write_2007( nes_ppu_t* ppu, int data )
 	else if ( addr < 0x3f00 )
 	{
 		ppu->nt_writes [addr >> 10 & 7] [addr & 0x3ff] = (uint8_t) data;
+	}
+	else if ( addr >= 0x3f20 )
+	{
+		nes_ppu_write_high_palette( ppu, addr, data & 0x3f );
 	}
 	else
 	{

@@ -2,7 +2,7 @@
 
 /* Nes_Emu 0.7.0. http://www.slack.net/~ant/ */
 
-#include "Nes_Ppu.h"
+#include "Nes_Core.h"
 
 #include <retro_endianness.h>
 
@@ -533,6 +533,12 @@ void nes_ppu_draw_scanlines( nes_ppu_t* ppu, int start, int count,
 	
 	ppu->scanline_pixels = pixels + nes_ppu_image_left;
 	ppu->scanline_row_bytes = pitch;
+	
+	if ( ppu->emu->vt.video.mode )
+	{
+		nes_vt_draw_scanlines( ppu, start, count, mode );
+		return;
+	}
 	
 	if ( !(draw_mode & bg_mask) )
 	{

@@ -11,6 +11,7 @@
 #include "Nes_Ppu.h"
 #include "Nes_Mapper.h"
 #include "Nes_Cart.h"
+#include "Nes_Vt.h"
 
 enum { nes_core_sram_size = 0x2000 };
 enum { nes_core_open_bus_size = 0x4000 };
@@ -152,6 +153,7 @@ typedef struct nes_core
 		void (*fetch)( nes_mapper_t*, nes_addr_t ); /* before each opcode, or NULL */
 		nes_addr_t bus;           /* address of the last read or write */
 		int32_t writes;           /* how many there were, until a mapper takes them */
+		nes_vt_video_t video;
 	} vt;
 	
 	/* The four switches of the board of 105, from bit 0 */

@@ -130,6 +130,8 @@ typedef struct vt_mapper
 	nes_time_t last_time;
 	uint8_t resets; /* kept over them */
 	vt_state_t s;
+	uint8_t palette [0xE0]; /* from $3F20, with more bits of all colors from $3F80 */
+	uint8_t cleared [sizeof (mmc3_state_t)]; /* with the state, whose size has these */
 } vt_mapper_t;
 
 /* 355: the microcontroller */

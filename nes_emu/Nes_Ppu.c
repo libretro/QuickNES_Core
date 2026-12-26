@@ -238,6 +238,12 @@ void nes_ppu_reset( nes_ppu_t* ppu, int full_reset )
 
 void nes_ppu_capture_palette( nes_ppu_t* ppu )
 {
+	if ( ppu->emu->vt.video.mode )
+	{
+		nes_vt_capture_palette( ppu );
+		return;
+	}
+	
 	if ( ppu->palette_size + nes_ppu_palette_increment <= ppu->max_palette_size )
 	{
 		short* out = ppu->host_palette + ppu->palette_size;
@@ -280,11 +286,8 @@ void nes_ppu_run_hblank( nes_ppu_t* ppu, int count )
 
 #define REORDER( n ) ((((n) | (n) << 7) << 14) | ((n) | (n) << 7))
 
-static void update_tile( nes_ppu_t* ppu, int index )
+static INLINE void decode_tile( uint8_t const* in, uint8_t* out, uint8_t* flipped_out )
 {
-	const uint8_t* in = ppu->chr_data + index * nes_ppu_bytes_per_tile;
-	uint8_t* out = ppu->tile_cache + index * nes_ppu_bytes_per_tile;
-	uint8_t* flipped_out = ppu->flipped_tiles + index * nes_ppu_bytes_per_tile;
 	uint32_t const bit_mask = 0x11111111;
 	int n;
 	
@@ -321,6 +324,18 @@ static void update_tile( nes_ppu_t* ppu, int index )
 		retro_set_unaligned_32be( flipped_out, c );
 		flipped_out += 4;
 	}
+}
+
+static void update_tile( nes_ppu_t* ppu, int index )
+{
+	decode_tile( ppu->chr_data + index * nes_ppu_bytes_per_tile,
+			ppu->tile_cache + index * nes_ppu_bytes_per_tile,
+			ppu->flipped_tiles + index * nes_ppu_bytes_per_tile );
+}
+
+void nes_ppu_decode_tile( uint8_t const* in, uint8_t* out, uint8_t* flipped_out )
+{
+	decode_tile( in, out, flipped_out );
 }
 
 void nes_ppu_rebuild_chr( nes_ppu_t* ppu, uint32_t begin, uint32_t end )
@@ -672,6 +687,9 @@ static int first_opaque_sprite_line( nes_ppu_t* ppu )
 	int line = 0;
 	int tile;
 	
+	if ( ppu->emu->vt.video.mode )
+		return 0; /* not worth finding out */
+	
 	SPRITE_TILE_INDEX( ppu, ppu->spr_ram, tile )
 	NES_PPU_MAP_CHR_ADDR( ppu, tile * 16, offset )
 	p = ppu->chr_data + offset;
@@ -826,6 +844,18 @@ void nes_ppu_dma_sprites( nes_ppu_t* ppu, nes_time_t time, void const* in )
 	memcpy( ppu->spr_ram, (char const*) in + 0x100 - ppu->st.w2003, ppu->st.w2003 );
 }
 
+void nes_ppu_write_high_palette( nes_ppu_t* ppu, int addr, int data )
+{
+	uint8_t* entry = &ppu->st.palette [NES_PPU_MAP_PALETTE( addr )];
+	if ( ppu->emu->vt.video.colors )
+		entry = &ppu->emu->mapper.u.vt.palette [addr - 0x3f20];
+	if ( *entry != data )
+	{
+		*entry = (uint8_t) data;
+		ppu->palette_changed = 0x18;
+	}
+}
+
 /* Read */
 
 static int read_2007( nes_ppu_t* ppu, int addr )
@@ -835,11 +865,15 @@ static int read_2007( nes_ppu_t* ppu, int addr )
 	{
 		ptrdiff_t offset;
 		NES_PPU_MAP_CHR_ADDR( ppu, addr, offset )
+		if ( ppu->emu->vt.video.mode )
+			offset = nes_vt_chr_offset( ppu, addr );
 		ppu->st.r2007 = ppu->chr_data [offset];
 	}
 	else
 	{
 		ppu->st.r2007 = ppu->nt_reads [addr >> 10 & 7] [addr & 0x3ff];
+		if ( addr >= 0x3f20 && ppu->emu->vt.video.colors )
+			return ppu->emu->mapper.u.vt.palette [addr - 0x3f20] | ( ppu->st.open_bus & 0xC0 );
 		if ( addr >= 0x3f00 )
 			return ppu->st.palette [NES_PPU_MAP_PALETTE( addr )] | ( ppu->st.open_bus & 0xC0 );
 	}
@@ -1068,7 +1102,7 @@ int nes_ppu_light_seen( nes_ppu_t* ppu, nes_time_t cpu_time, int x, int y, uint8
 			continue;
 		}
 		for ( i = NES_MAX( x - width, 0 ); i <= NES_MIN( x + width, 255 ); i++ )
-			if ( age < light [ppu->host_palette [pixels [i] - ppu->palette_begin] & 0x1FF] )
+			if ( age < light [NES_VT_NEAREST( ppu->host_palette [pixels [i] - ppu->palette_begin] )] )
 				return 1;
 	}
 	return 0;

@@ -21645,9 +21645,8 @@ static void cool_init( nes_mapper_t* m )
 
 /* 256, 270, 408 and 436: consoles on a chip (VT02 and later), whose own registers
 at $2010 and $4100 select the banks. Those of an MMC3 are names for some of them.
-PRG and CHR are the same ROM, unless an image has them apart. This has what games
-in the picture modes of the NES use; there are others with more colors, which
-aren't supported. */
+PRG and CHR are the same ROM, unless an image has them apart. Nes_Vt.c has their
+picture modes with more colors. */
 
 enum { /* in cpu */
 	vt_outer      = 0,
@@ -21796,6 +21795,45 @@ static void vt_map_prg( nes_mapper_t* m )
 #undef VT_PRG
 }
 
+/* What tiles are found by in the picture modes that the NES doesn't have. Called
+once what is before was drawn. */
+static void vt_set_video( nes_mapper_t* m, int block, int bits, int mask, int outer )
+{
+	vt_state_t const* const s = &m->u.vt.s;
+	nes_vt_video_t* const v   = &m->emu->vt.video;
+	int const console = m->cart->console;
+	int const swap    = (s->cpu [vt_mode] & 0x80) >> 5;
+	int const middle  = (s->ppu [vt_chr_mask] & ~bits) << 3 | (s->cpu [vt_outer] & 0x0F) << 11;
+	int mode = s->ppu [0] & nes_vt_modes;
+	int i;
+	if ( console && console < nes_vt_console_vt03 )
+		mode &= (console == nes_vt_console_vt02) ? nes_vt_bg_banks | nes_vt_sprite_banks : 0;
+	if ( console < nes_vt_console_vt09 )
+		mode &= ~nes_vt_wide_bus;
+	if ( !(mode & ~(nes_vt_wide_sprites | nes_vt_wide_bus)) )
+		mode = 0; /* they do nothing on their own */
+	if ( v->mode != mode )
+	{
+		v->mode = mode;
+		m->emu->ppu.palette_changed = 0x18;
+	}
+	if ( !mode )
+		return;
+	
+	v->mask       = (int32_t) mask << 13 | 0x1FFF;
+	v->outer      = (int32_t) outer << 13;
+	v->bg_bank    = ((s->ppu [1] & 1) ? s->cpu [vt_mirroring] & 1 : s->ppu [vt_chr_middle] >> 3 & 1) << 2;
+	v->vram_bank  = s->ppu [vt_chr_middle] & 7;
+	for ( i = 0; i < 8; i++ )
+	{
+		int const page = i ^ swap;
+		int bank = (page < 4) ? (s->ppu [vt_chr_2k + (page >> 1)] & ~1) | (page & 1) : s->ppu [vt_chr_1k + page - 4];
+		bank &= bits;
+		v->pages [0] [i] = block | bank;
+		v->pages [1] [i] = middle | bank << 3;
+	}
+}
+
 static void vt_map_chr( nes_mapper_t* m )
 {
 	static uint8_t const sizes [8] = { 0, 1, 2, 0, 3, 4, 5, 0 };
@@ -21816,11 +21854,14 @@ static void vt_map_chr( nes_mapper_t* m )
 	if ( (mapper == 270 && (s->reg_4242 & 1)) || (mapper == 408 && (s->cpu [vt_outer] & 0x08)) )
 	{
 		set_chr_bank( m, 0, bank_8k, m->cart->chr_size >> bank_8k );
+		m->emu->vt.video.mode = 0; /* too small for others */
 		return;
 	}
 	
 	if ( mask == 0xF3FF )
 		outer |= (s->cpu [vt_outer] & 0x04) << 9;
+	nes_ppu_render_until( &m->emu->ppu, nes_core_clock( m->emu ) )
+	vt_set_video( m, block, bits, mask, outer );
 	mask   = mask << 3 | 7;
 	outer *= 8;
 	/* the RAM of some comes after the ROM */
@@ -22224,15 +22265,19 @@ static void vt_save_state( nes_mapper_t* m, uint8_t* out )
 	STATE_IN_LE16( s.serial_pos );
 	memcpy( out, &m->u.mmc3.s, sizeof m->u.mmc3.s );
 	memcpy( out + sizeof m->u.mmc3.s, &s, sizeof s );
+	memcpy( out + sizeof m->u.mmc3.s + sizeof s, m->u.vt.palette, sizeof m->u.vt.palette );
 }
 
 static void vt_read_state( nes_mapper_t* m, const void* data, unsigned size )
 {
 	vt_state_t* const s = &m->u.vt.s;
-	if ( size < m->state_size )
+	unsigned const others = sizeof m->u.mmc3.s + sizeof *s;
+	if ( size < others )
 		return;
 	memcpy( &m->u.mmc3.s, data, sizeof m->u.mmc3.s );
 	memcpy( s, (uint8_t const*) data + sizeof m->u.mmc3.s, sizeof *s );
+	if ( size >= m->state_size ) /* the first ones didn't have it */
+		memcpy( m->u.vt.palette, (uint8_t const*) data + others, sizeof m->u.vt.palette );
 	STATE_IN_LE16( s->pcm_addr );
 	STATE_IN_LE16( s->pcm_size );
 	STATE_IN_LE16( s->pcm_wait );
@@ -22252,7 +22297,8 @@ static void vt_init( nes_mapper_t* m )
 	m->emu->vt.scrambling = 0;
 	m->emu->vt.write_ppu  = vt_write_ppu;
 	m->emu->vt.fetch      = NULL;
-	REGISTER_STATE( m, &m->u.vt.s, sizeof m->u.mmc3.s + sizeof m->u.vt.s );
+	m->emu->vt.video.colors = !m->cart->console || m->cart->console >= nes_vt_console_vt03;
+	REGISTER_STATE( m, &m->u.vt.s, sizeof m->u.mmc3.s + sizeof m->u.vt.s + sizeof m->u.vt.palette );
 	m->reset_state       = vt_reset_state;
 	m->apply_mapping     = vt_map;
 	m->write             = vt_write;

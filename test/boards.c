@@ -1773,6 +1773,17 @@ static unsigned chr_ram; /* NES 2.0 header byte 11 */
 static const unsigned char *trainer; /* 16 bytes that go before PRG as part of 512, or NULL */
 static int vs;           /* if set, for the Vs. System, with these for 13 and 15 */
 static unsigned vs_type, expansion;
+static unsigned console;       /* if not 0, for this kind of console on a chip */
+static int solid_tiles;        /* CHR has tiles of one color, that of solid() */
+
+/* The color, 0 to 3, of a tile in CHR for that */
+static unsigned solid(unsigned long tile)
+{
+   unsigned n = 0;
+   for (; tile; tile >>= 2)
+      n ^= (unsigned)tile & 3;
+   return n;
+}
 
 static void op(unsigned o, unsigned v)
 {
@@ -1928,6 +1939,11 @@ static int write_rom(const case_t *t)
          rom[7] |= 0x01;
          rom[13] = (unsigned char)vs_type;
       }
+      if (console)
+      {
+         rom[7] |= 0x03;
+         rom[13] = (unsigned char)console;
+      }
       rom[14] = (unsigned char)(samples != 0);
       rom[15] = (unsigned char)expansion;
    }
@@ -1978,6 +1994,15 @@ static int write_rom(const case_t *t)
       unsigned char *p = rom + head + prg + bank * CHR_BANK;
       p[0] = (unsigned char)bank;
       p[1] = (unsigned char)(bank >> 8);
+      if (solid_tiles)
+      {
+         unsigned i;
+         for (i = 0; i < CHR_BANK; i++)
+         {
+            unsigned const color = solid(((unsigned long)bank * CHR_BANK + i) / 16);
+            p[i] = (color >> (i >> 3 & 1) & 1) ? 0xFF : 0;
+         }
+      }
    }
    for (bank = 0; bank < samples; bank++)
       rom[head + prg + chr + bank] = microcode ? microcode[bank] : (unsigned char)(bank ^ 0x5A);
@@ -4120,6 +4145,231 @@ static void test_console_chips(void)
    test_state_of(&t, &next);
 }
 
+/* A picture of tile 'mode', whose 128 colors tell which they are on a VT32. A
+ * sprite is in the upper half, and the second half of one of 16 pixels in the
+ * lower. */
+static unsigned sprite_attr;
+
+static void colors_code(void)
+{
+   unsigned i, loop;
+   ppu_addr(0x3F00);
+   for (i = 0; i < 2; i++)
+   {
+      op(0xA2, 0x00);
+      loop = pc;
+      code[pc++] = 0x8A;                        /* txa */
+      if (i)
+      {
+         code[pc++] = 0x0A;                     /* bit 6 */
+         code[pc++] = 0x0A;
+         op(0xA9, 0x00);
+         code[pc++] = 0x2A;
+      }
+      else
+         op(0x29, 0x3F);
+      op_abs(0x8D, 0x2007);
+      code[pc++] = 0xE8;
+      op(0xE0, 0x80);
+      op(0xD0, 0);
+      code[pc - 1] = (unsigned char)(loop - pc);
+   }
+   ppu_addr(0x3F00);                            /* has $3F10 */
+   store(0x2007, 0x00);
+   for (i = 0; i < 4; i++)
+      fill(0x2000 + i * 0x100, 0x100, mode);
+   fill(0x23C0, 0x40, 0xE4);
+   op(0xA9, 0xFF);
+   op(0xA2, 0x00);
+   loop = pc;
+   op_abs(0x9D, 0x0700);
+   op(0xE8, 0xD0);
+   code[pc] = (unsigned char)(loop - pc - 1);
+   pc++;
+   for (i = 0; i < 2; i++)
+   {
+      store(0x0700 + i * 4, i ? 188 : 68);
+      store(0x0701 + i * 4, 0x83);
+      store(0x0702 + i * 4, sprite_attr);
+      store(0x0703 + i * 4, i ? 40 : 48);
+   }
+   loop = CODE + pc;
+   op_abs(0xAD, 0x2002);
+   op(0x10, 0xFB);
+   op(0x29, 0x40);
+   op(0x85, 0x41);                              /* a hit in the last frame */
+   store(0x4014, 0x07);
+   store(0x2000, 0x08);
+   store(0x2005, 0x00);
+   store(0x2005, 0x00);
+   store(0x2001, 0x1E);
+   op_abs(0x4C, loop);
+}
+
+/* The entry of the palette that has the color of a pixel */
+static unsigned entry_of(unsigned long pixel)
+{
+   uint16_t n;
+   unsigned char bytes[2];
+   bytes[0] = (unsigned char)(pixel >> 8);
+   bytes[1] = (unsigned char)pixel;
+   memcpy(&n, bytes, 2);
+   return n >> 12 | (n >> 7 & 15) << 4;
+}
+
+/* The color of a tile at an address in CHR, as bits of an entry */
+static unsigned color_at(unsigned long addr, int planes, int wide_bus)
+{
+   unsigned long const tile = addr / 16;
+   if (wide_bus)
+      return ((solid(tile) & 1) | (solid(tile + 1) & 1) << 1) * 0x21;
+   return solid(tile) | (planes ? solid(tile + 1) << 5 : 0);
+}
+
+static int shows(unsigned bits, unsigned bg0, unsigned bg1, unsigned bg_low, unsigned sprite, unsigned right)
+{
+   unsigned const front = (sprite && !((sprite_attr & 0x20) && (bg_low & 0x63))) ? sprite | 0x14 : bg_low;
+   unsigned const other = (right && !((sprite_attr & 0x20) && (bg_low & 0x63))) ? right | 0x14 : bg_low;
+   unsigned want[6];
+   unsigned i;
+   int ok = 1;
+   want[0] = want[2] = bg0;
+   want[1] = want[3] = bg1;
+   want[4] = front;
+   want[5] = other;
+   for (i = 0; i < 6; i++)
+   {
+      if (!(want[i] & 0x63))
+         want[i] = 0;
+      if (entry_of(pixels[i]) != want[i])
+      {
+         printf("  $%02X, tile $%02X: spot %u has $%02X, not $%02X\n", bits, mode, i,
+               entry_of(pixels[i]), want[i]);
+         ok = 0;
+      }
+   }
+   if ((ram(0x41) != 0) != ((sprite || right) && (bg_low & 0x63)))   /* of either half */
+   {
+      printf("  $%02X, tile $%02X: %s hit\n", bits, mode, ram(0x41) ? "a" : "no");
+      ok = 0;
+   }
+   return ok;
+}
+
+static void test_more_colors(void)
+{
+   /* where the tiles are: 16 bytes each, or 32 with four planes */
+   static const struct
+   {
+      case_t t;
+      unsigned long bg, sprite;
+      unsigned bits;
+   } modes[] = {
+#define VT_CASE(name, bits, eva, a, b) \
+      { { name, 256, 0, 16, 128, { { 0x2016, 0x12 }, { 0x2014, 0x25 }, { 0x2018, 0x10 }, { 0x2011, eva }, \
+         { 0x4106, eva }, { 0x2010, bits } }, { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 }, a, b, bits }
+      VT_CASE("256: 4096 colors",                0x80, 0, 0x44C00, 0x49400),
+      VT_CASE("256: a background of 16 colors",  0x82, 0, 0x89800, 0x49400),
+      VT_CASE("256: sprites of 16 colors",       0x84, 0, 0x44C00, 0x92800),
+      VT_CASE("256: both",                       0x86, 0, 0x89800, 0x92800),
+      VT_CASE("256: sprites of 16 pixels",       0x85, 0, 0x44C00, 0x92800),
+      VT_CASE("256: a bank for each tile",       0x92, 0, 0x4C000, 0x49400),
+      VT_CASE("256: with a bit of $4106",        0x92, 1, 0x4E000, 0x49400),
+      VT_CASE("256: a bank for each sprite",     0x8C, 0, 0x44C00, 0x96800),
+      VT_CASE("256: of four colors",             0x88, 0, 0x44C00, 0x4B400),
+      VT_CASE("256: planes that alternate",      0xC6, 0, 0x89800, 0x92800)
+#undef VT_CASE
+   };
+   static const case_t next = { "", 256, 0, 16, 128, { { 0x4107, 1 } },
+      { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 };
+   static const case_t vt02[2] = {
+      { "256: none of it on a VT02", 256, 0, 16, 128, { { 0x2010, 0x86 } },
+         { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+      { "", 256, 0, 16, 128, { { 0x2010, 0x00 } }, { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 } };
+   unsigned long before[6];
+   size_t size = 0;
+   void *state = NULL;
+   unsigned i;
+   int ok;
+
+   own_code    = colors_code;
+   solid_tiles = 1;
+   console     = 9;
+   for (i = 0; i < sizeof(modes) / sizeof(modes[0]); i++)
+   {
+      unsigned const bits = modes[i].bits;
+      int const bg4       = (bits & 0x02) != 0;
+      int const sp4       = (bits & 0x04) != 0;
+      int const alternate = (bits & 0x40) != 0;
+      ok = 1;
+      for (mode = 0x44; mode < 0x54 && ok; mode++)
+      {
+         unsigned long const tile_size = bg4 ? 32 : 16;
+         unsigned long bg = modes[i].bg + (mode & 0x3F) * tile_size;
+         unsigned long sp = modes[i].sprite + 3 * (sp4 ? 32 : 16);
+         unsigned seen[3];
+         unsigned sprite, right = 0;
+         unsigned k;
+         if (mode >= 0x50)
+            sprite_attr = 0x15 | (mode & 3) << 5;  /* behind, and mirrored */
+         else
+            sprite_attr = 0x15;
+         for (k = 0; k < 3; k++)
+         {
+            /* attributes at the spots: 2, 3, and at the sprites 1 */
+            unsigned const attr = (k == 0) ? 2 : (k == 1) ? 3 : 1;
+            seen[k] = (bits & 0x10) ? color_at(bg + attr * (tile_size * 64), bg4, alternate) :
+                  color_at(bg, bg4, alternate) | attr << 2;
+         }
+         sprite = color_at(sp, sp4, alternate);
+         if (bits & 1)
+         {
+            right  = sprite >> 5;
+            sprite = sprite & 3;
+            if (sprite_attr & 0x40)
+            {
+               right  ^= sprite;
+               sprite ^= right;
+               right  ^= sprite;
+            }
+         }
+         ok = play(&modes[i].t) && shows(bits, seen[0], seen[1], seen[2], sprite, right);
+         if (ok && bits == 0x86 && mode == 0x44 && !state)
+         {
+            size  = c.serialize_size();
+            state = malloc(size);
+            if (state && !c.serialize(state, size))
+               size = 0;
+            memcpy(before, pixels, sizeof(before));
+         }
+         c.unload_game();
+      }
+      check(ok, modes[i].t.name);
+   }
+
+   own_code = NULL;
+   ok = state && size && play(&next) && c.unserialize(state, size);
+   for (i = 0; i < 3; i++)
+      c.run();
+   check(ok && !memcmp(before, pixels, sizeof(before)), "256: a state has the colors");
+   c.unload_game();
+   free(state);
+
+   own_code = colors_code;
+   console  = 6;
+   mode     = 0x44;
+   ok       = play(&vt02[1]);
+   memcpy(before, pixels, sizeof(before));
+   c.unload_game();
+   ok       = ok && play(&vt02[0]) && !memcmp(before, pixels, sizeof(before));
+   c.unload_game();
+   check(ok, vt02[0].name);
+
+   console     = 0;
+   solid_tiles = 0;
+   own_code    = NULL;
+}
+
 /* Runs something in each half of the lower 16 KiB, and looks at the last 8 */
 static void run_low_code(void)
 {
@@ -4515,6 +4765,7 @@ int main(int argc, char **argv)
    test_samples_and_buttons();
    test_games();
    test_console_chips();
+   test_more_colors();
    test_boards_that_watch();
    test_counted_writes();
    test_dual();

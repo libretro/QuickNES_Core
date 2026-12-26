@@ -306,6 +306,7 @@ nes_err_t nes_cart_load_ines( nes_cart_t* cart, const void* data, size_t size, i
 	if ( (flags2 & 0x0C) == 0x08 )
 		cart->mapper |= (in [8] & 0x0Fu) << 16;
 	cart->submapper = ((flags2 & 0x0C) == 0x08) ? in [8] >> 4 : 0;
+	cart->console   = ((flags2 & 0x0F) == 0x0B) ? in [13] & 0x0F : 0;
 	
 	if ( nes_cart_mapper_code( cart ) == 413 && size - pos > prg_size + chr_size )
 	{

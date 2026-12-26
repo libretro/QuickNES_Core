@@ -1150,6 +1150,23 @@ static void show_gun_options(bool show)
  * follow those of the palettes. */
 #define VS_PALETTE_INDEX(ppu) (NUM_PALETTES_TOTAL - 1 + (int)(ppu))
 
+/* The RGB of a color of a frame. Some consoles on a chip have more than the NES. */
+static const nes_emu_rgb_t *frame_color(int color)
+{
+   static nes_emu_rgb_t others[nes_vt_color_count];
+   static int others_of = -1;
+   int console;
+   if (color < nes_emu_color_table_size)
+      return &current_nes_colors[color];
+   console = nes_emu_cart(emu)->console;
+   if (others_of != console)
+   {
+      nes_vt_colors(console, (uint8_t*)others);
+      others_of = console;
+   }
+   return &others[color - nes_vt_first_color];
+}
+
 static void set_current_palette(void)
 {
    if (palette_index > NUM_EXTRA_PALETTES)
@@ -1779,11 +1796,10 @@ static INLINE void convert_frame(const nes_emu_frame_t *frame, palette_cache_t *
         || palette_index != cache->index
         || memcmp(cache->from, frame->palette, sizeof(cache->from)) != 0 )
    {
-      const nes_emu_rgb_t *const colors = current_nes_colors;
       unsigned i;
       for (i = 0; i < 256; i++)
       {
-         const nes_emu_rgb_t *rgb = &colors[frame->palette[i]];
+         const nes_emu_rgb_t *rgb = frame_color(frame->palette[i]);
 #if defined(ABGR1555)
          cache->colors[i] = (uint16_t)(((rgb->blue & 0xf8) << 7) | ((rgb->green & 0xf8) << 2) | ((rgb->red & 0xf8) >> 3));
 #else
@@ -1861,7 +1877,7 @@ static void video_present(const nes_emu_frame_t *frame)
 
    for (i = 0; i < 256; i++)
    {
-      const nes_emu_rgb_t *rgb = &current_nes_colors[frame->palette[i]];
+      const nes_emu_rgb_t *rgb = frame_color(frame->palette[i]);
       retro_palette[i] = ((rgb->blue & 0xf8) << 8) | ((rgb->green & 0xfc) << 3) | ((rgb->red & 0xf8) >> 3);
    }
 
@@ -1920,7 +1936,7 @@ static void video_present(const nes_emu_frame_t *frame)
    }
 
    for (i = 0; i < 256; i++) {
-      const nes_emu_rgb_t *rgb = &current_nes_colors[frame->palette[i]];
+      const nes_emu_rgb_t *rgb = frame_color(frame->palette[i]);
       int dest_index = i;
       int modi = i & 63;
       if ((modi >= 8 && modi < 16) || (modi >= 40 && modi < 48)) {

@@ -79,6 +79,8 @@ nes_err_t nes_core_open( nes_core_t* core, nes_cart_t const* new_cart )
 	memset( core->data_writer_mapped, 0, sizeof core->data_writer_mapped );
 	
 	core->vt.present = 0;
+	core->vt.video.mode   = 0;
+	core->vt.video.colors = 0;
 	if ( !nes_mapper_create( &core->mapper, new_cart, core ) )
 		return nes_unsupported_mapper;
 	

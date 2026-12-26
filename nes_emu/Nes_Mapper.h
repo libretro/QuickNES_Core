@@ -55,6 +55,47 @@ typedef struct host_mapper
 	nes_time_t last_time;
 } host_mapper_t;
 
+/* 342 */
+enum { cool_prg_6000 = 4 };
+
+typedef struct cool_state
+{
+	uint16_t chr [8];     /* 9 bits */
+	uint16_t irq_count;
+	uint16_t irq_latch;
+	uint16_t irq_dots;    /* of the prescaler of a VRC4 */
+	uint8_t  base [2];    /* of PRG, in 16K; the high byte first */
+	uint8_t  prg_mask;    /* which bits are those of the base only */
+	uint8_t  chr_mask;
+	uint8_t  prg [5];     /* the last is for $6000 */
+	uint8_t  prg_mode;
+	uint8_t  chr_mode;
+	uint8_t  logic;
+	uint8_t  flags;       /* variants of that */
+	uint8_t  mirroring;   /* vertical, horizontal, one page, the other */
+	uint8_t  four_screen;
+	uint8_t  ram_enabled;
+	uint8_t  ram_page;
+	uint8_t  prg_at_6000;
+	uint8_t  chr_writable;
+	uint8_t  locked;
+	uint8_t  index;       /* of the register that a write goes to */
+	uint8_t  load;        /* bits of an MMC1, or a toggle of others */
+	uint8_t  regs [6];
+	uint8_t  irq_control;
+	uint8_t  irq_pending;
+	uint8_t  unused [2];
+} cool_state_t;
+
+NES_STATIC_ASSERT( cool_state_size_check, sizeof (cool_state_t) == 54 );
+
+typedef struct cool_mapper
+{
+	mmc3_mapper_t mmc3; /* same place as that of others, for its counter */
+	cool_state_t s;
+	nes_time_t last_time;
+} cool_mapper_t;
+
 NES_STATIC_ASSERT( mmc3_outer_check, offsetof (mmc3_mapper_t, outer) == sizeof (mmc3_state_t) );
 
 /* Registered (savestated) MMC5 state. All bytes, so no padding. ExRAM is
@@ -677,6 +718,7 @@ struct nes_mapper
 		mmc5_mapper_t mmc5;
 		two_chips_t two;
 		host_mapper_t host;
+		cool_mapper_t cool;
 		mapper015_state_t m015;
 		m164_state_t m164;
 		m178_mapper_t m178;

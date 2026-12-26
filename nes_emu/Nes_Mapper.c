@@ -20392,6 +20392,1063 @@ static void host_init( nes_mapper_t* m )
 	m->set_treble        = host_set_treble;
 }
 
+/* 342, COOLGIRL: a menu selects what the board does, as with those above, but all
+of it uses one set of banks and the menu sets these up in advance. So the game's
+writes are only decoded here; what they change is always mapped in the same way.
+$5000-$5007 are the board's own registers until they get locked.
+
+The 8M of flash ROM for saves, apart from PRG, isn't supported. */
+
+enum { /* what logic can be */
+	cool_unrom = 1, cool_cnrom = 2, cool_m78 = 3, cool_m97 = 4, cool_m93 = 5, cool_nanjing = 6, cool_m18 = 7,
+	cool_axrom = 8, cool_m228 = 9, cool_m11 = 0x0A, cool_m66 = 0x0B, cool_m87 = 0x0C, cool_jy = 0x0D,
+	cool_h3001 = 0x0E, cool_mmc5 = 0x0F, cool_mmc1 = 0x10, cool_mmc2 = 0x11, cool_m152 = 0x12, cool_vrc3 = 0x13,
+	cool_mmc3 = 0x14, cool_m112 = 0x15, cool_tc0190 = 0x16, cool_m42 = 0x17, cool_vrc4 = 0x18, cool_fme7 = 0x19,
+	cool_g101 = 0x1A, cool_m79 = 0x1B, cool_m133 = 0x1C, cool_m36 = 0x1D, cool_m70 = 0x1E, cool_m184 = 0x1F,
+	cool_m38 = 0x20, cool_vrc1 = 0x22, cool_m83 = 0x23, cool_sunsoft3 = 0x24, cool_m89 = 0x25
+};
+
+/* Have the bits of var that are in mask be those of value */
+#define COOL_SET( var, mask, value ) ((var) = (uint8_t) (((var) & ~(mask)) | ((value) & (mask))))
+#define COOL_SET16( var, mask, value ) ((var) = (uint16_t) (((var) & ~(mask)) | ((value) & (mask))))
+
+/* Three of the counters are those of an MMC3 */
+#define COOL_HAS_MMC3( s ) \
+	((s)->logic == cool_mmc3 || (s)->logic == cool_tc0190 || (s)->logic == cool_jy)
+
+static void cool_map( nes_mapper_t* m )
+{
+	/* which bank is where in 8K, by mode; 4 is for the next 8K of the same */
+	static uint8_t const layouts [8] [4] = {
+		{ 0, 4, 2, 4 }, { 2, 4, 0, 4 }, { 0, 4, 2, 4 }, { 0, 4, 2, 4 },
+		{ 0, 1, 2, 3 }, { 2, 1, 0, 3 }, { 1, 4, 4, 4 }, { 0, 4, 4, 4 }
+	};
+	cool_state_t const* const s = &m->u.cool.s;
+	nes_ppu_t* const ppu = &m->emu->ppu;
+	uint8_t const* const layout = layouts [s->prg_mode & 7];
+	int const base     = (s->base [0] << 8 | s->base [1]) << 1;
+	int const and_     = (~(s->prg_mask << 1) & 0xFE) | 1;
+	int const chr_and  = ((~s->chr_mask & 0x3F) + 1) * 8 - 1;
+	int const shift    = s->logic == cool_vrc4 && (s->flags & 2);
+	uint16_t const* const chr = s->chr;
+	int bank = 0;
+	int i;
+	
+	for ( i = 0; i < 4; i++ )
+	{
+		static uint8_t const align [8] = { 1, 1, 1, 1, 0, 0, 3, 3 };
+		if ( layout [i] < 4 )
+			bank = (base | (s->prg [layout [i]] & and_)) & ~align [s->prg_mode & 7];
+		else
+			bank++;
+		set_prg_bank( m, 0x8000 + i * 0x2000, bank_8k, bank );
+	}
+	
+	if ( s->prg_at_6000 )
+	{
+		set_prg_bank( m, 0x6000, bank_8k, base | (s->prg [cool_prg_6000] & and_) );
+	}
+	else if ( s->ram_enabled )
+	{
+		nes_core_enable_prg_6000( m->emu );
+		nes_cpu_map_code( &m->emu->cpu, 0x6000, 0x2000, m->emu->extra_ram + (s->ram_page & 3) * 0x2000 );
+	}
+	else
+	{
+		ENABLE_SRAM( m, 0, 0 );
+		m->emu->lrom_readable = 0;
+	}
+	
+	nes_ppu_render_until( ppu, nes_core_clock( m->emu ) )
+	ppu->mmc24_enabled = 0;
+	for ( i = 0; i < 8; i++ )
+	{
+		int low = 0; /* bits that come from the address */
+		int n   = i;
+		switch ( s->chr_mode & 7 )
+		{
+		case 0: low = 7; n = 0; break;
+		case 1: low = 7; n = -1; break;
+		case 2:
+		case 3:
+			n = (s->chr_mode & 1) ? i ^ 4 : i;
+			low = !(n & 4);
+			n &= (n & 4) ? 7 : 6;
+			break;
+		case 4:
+		case 5: low = 3; n = i & 4; break;
+		case 6: low = 1; n = i & 6; break;
+		}
+		if ( n < 0 ) /* the first 4K, then the second, by scanline */
+			bank = i;
+		else
+			bank = ((chr [n] & ~low) >> shift & ~low) | (i & low);
+		set_chr_bank( m, i * 0x400, bank_1k, bank & chr_and );
+		if ( (s->chr_mode & 7) == 5 ) /* one more for each half, by tiles as on the MMC2 */
+			set_chr_bank_ex( m, i * 0x400, bank_1k, ((chr [n + 1] & ~low) | (i & low)) & chr_and );
+	}
+	set_tiles_by_row( m, ((s->chr_mode & 7) == 1) ? nes_ppu_rows_select_chr : 0 );
+	protect_chr_ram( m, !s->chr_writable );
+	
+	if ( s->four_screen && ppu->chr_size >= 0x40000 )
+	{
+		for ( i = 0; i < 8; i++ )
+			set_nt_chr( m, i, 0xFC + (i & 3) );
+	}
+	else if ( s->logic == cool_mmc3 && (s->flags & 1) ) /* TxSROM */
+	{
+		int pages [4];
+		for ( i = 0; i < 4; i++ )
+			pages [i] = chr [(s->chr_mode == 3) ? 4 + i : i & 2] >> 7 & 1;
+		mirror_manual( m, pages [0], pages [1], pages [2], pages [3] );
+	}
+	else switch ( s->mirroring & 3 )
+	{
+	case 0: mirror_vert( m ); break;
+	case 1: mirror_horiz( m ); break;
+	default: mirror_single( m, s->mirroring & 1 ); break;
+	}
+}
+
+/* CPU cycles until the counter of the logic gives an interrupt */
+static int32_t cool_cycles( cool_state_t const* s )
+{
+	int const count = s->irq_count;
+	switch ( s->logic )
+	{
+	case cool_m18: {
+		int const mask = (s->irq_control & 8) ? 0x0F : (s->irq_control & 4) ? 0xFF : (s->irq_control & 2) ? 0xFFF : 0xFFFF;
+		return (s->irq_control & 1) ? (count & mask) + 1 : NO_IRQ;
+	}
+	case cool_h3001: return (s->irq_control && count) ? count : NO_IRQ;
+	case cool_fme7: return (s->irq_control & 2) ? count + 1 : NO_IRQ;
+	case cool_m83:
+	case cool_sunsoft3: return s->irq_control ? count + 1 : NO_IRQ;
+	case cool_m42: return s->irq_control ? 0x6000 - count : NO_IRQ;
+	case cool_vrc3: {
+		int const mask = (s->irq_control & 4) ? 0xFF : 0xFFFF;
+		return (s->irq_control & 2) ? mask + 1 - (count & mask) : NO_IRQ;
+	}
+	case cool_vrc4:
+		if ( !(s->irq_control & 2) )
+			break;
+		if ( s->irq_control & 4 )
+			return 0x100 - (count & 0xFF);
+		return ((0x100 - (count & 0xFF)) * nes_ppu_scanline_len - s->irq_dots + 2) / ppu_overclock;
+	}
+	return NO_IRQ;
+}
+
+static void cool_count( cool_state_t* s, int32_t cycles )
+{
+	for ( ;; )
+	{
+		int32_t const until = cool_cycles( s );
+		int32_t const ran   = NES_MIN( until, cycles );
+		int const fired     = (until <= cycles);
+		if ( until == NO_IRQ )
+			return;
+		if ( s->logic == cool_m42 )
+		{
+			if ( s->irq_count >= 0x6000 ) /* it goes on for so long */
+			{
+				int32_t const left = 0x8000 - s->irq_count;
+				if ( cycles < left )
+				{
+					s->irq_count = (uint16_t) (s->irq_count + cycles);
+					return;
+				}
+				s->irq_count   = 0;
+				s->irq_pending = 0;
+				cycles -= left;
+				continue;
+			}
+			s->irq_count = (uint16_t) (s->irq_count + ran);
+		}
+		else if ( s->logic == cool_vrc3 )
+		{
+			int const mask = (s->irq_control & 4) ? 0xFF : 0xFFFF;
+			COOL_SET16( s->irq_count, mask, fired ? s->irq_latch : s->irq_count + ran );
+		}
+		else if ( s->logic == cool_vrc4 && fired )
+		{
+			s->irq_count = s->irq_latch & 0xFF;
+			s->irq_dots  = 0;
+		}
+		else if ( s->logic == cool_vrc4 && !(s->irq_control & 4) )
+		{
+			int32_t const dots = s->irq_dots + ran * ppu_overclock;
+			s->irq_count = (uint16_t) (s->irq_count + dots / nes_ppu_scanline_len);
+			s->irq_dots  = (uint16_t) (dots % nes_ppu_scanline_len);
+		}
+		else if ( s->logic == cool_vrc4 )
+		{
+			s->irq_count = (uint16_t) (s->irq_count + ran);
+		}
+		else if ( s->logic == cool_m18 )
+		{
+			int const mask = (s->irq_control & 8) ? 0x0F : (s->irq_control & 4) ? 0xFF : (s->irq_control & 2) ? 0xFFF : 0xFFFF;
+			COOL_SET16( s->irq_count, mask, s->irq_count - ran );
+		}
+		else
+		{
+			s->irq_count = (uint16_t) (s->irq_count - ran);
+		}
+		cycles -= ran;
+		if ( !fired )
+			return;
+		s->irq_pending |= (s->logic != cool_fme7 || (s->irq_control & 1));
+		if ( s->logic == cool_sunsoft3 )
+			s->irq_control = 0;
+	}
+}
+
+static void cool_run_until( nes_mapper_t* m, nes_time_t time )
+{
+	cool_mapper_t* const h = &m->u.cool;
+	if ( COOL_HAS_MMC3( &h->s ) )
+		mmc3_run_until( m, time );
+	if ( time > h->last_time )
+	{
+		if ( h->s.logic == cool_mmc5 )
+		{
+			/* a scanline in the frame */
+			nes_time_t const at = MMC5_IRQ_COMPARE_TIME( h->s.irq_count );
+			if ( h->s.irq_count && h->s.irq_count < 240 && at > h->last_time && at <= time && PPU_ENABLED( m ) )
+				h->s.irq_pending = h->s.irq_control != 0;
+		}
+		else
+		{
+			cool_count( &h->s, time - h->last_time );
+		}
+		h->last_time = time;
+	}
+}
+
+static nes_time_t cool_next_irq( nes_mapper_t* m, nes_time_t present )
+{
+	cool_mapper_t* const h = &m->u.cool;
+	int32_t cycles;
+	if ( COOL_HAS_MMC3( &h->s ) )
+		return mmc3_next_irq( m, present );
+	if ( h->s.irq_pending )
+		return 0;
+	if ( h->s.logic == cool_mmc5 )
+	{
+		nes_time_t const at = MMC5_IRQ_COMPARE_TIME( h->s.irq_count );
+		return (h->s.irq_control && h->s.irq_count && h->s.irq_count < 240 && at > h->last_time && PPU_ENABLED( m )) ?
+				at : NO_IRQ;
+	}
+	cycles = cool_cycles( &h->s );
+	if ( h->s.logic == cool_fme7 && !(h->s.irq_control & 1) )
+		cycles = NO_IRQ;
+	return (cycles == NO_IRQ) ? NO_IRQ : h->last_time + cycles;
+}
+
+static void cool_end_frame( nes_mapper_t* m, nes_time_t time )
+{
+	cool_run_until( m, time );
+	m->u.cool.last_time -= time;
+	m->u.mmc3.next_time = mmc3_first_scanline;
+}
+
+static void cool_a12_clocked( nes_mapper_t* m )
+{
+	if ( COOL_HAS_MMC3( &m->u.cool.s ) )
+		mmc3_a12_clocked( m );
+}
+
+static void cool_write_mmc1( cool_state_t* s, nes_addr_t addr, int data )
+{
+	int value;
+	if ( data & 0x80 )
+	{
+		s->load     = 0x20;
+		s->prg_mode = 0;
+		COOL_SET( s->prg [2], 0x1F, 0x1E );
+		return;
+	}
+	s->load = (uint8_t) ((s->load >> 1 & 0x1F) | (data << 5 & 0x20));
+	if ( !(s->load & 1) )
+		return;
+	value   = s->load >> 1 & 0x1F;
+	s->load = 0x20;
+	switch ( addr >> 13 & 3 )
+	{
+	case 0:
+		if ( (value & 0x0C) == 0x0C )
+		{
+			s->prg_mode = 0;
+			COOL_SET( s->prg [2], 0x1E, 0x1E );
+		}
+		else if ( (value & 0x0C) == 8 )
+		{
+			s->prg_mode = 1;
+			COOL_SET( s->prg [2], 0x1E, 0 );
+		}
+		else
+		{
+			s->prg_mode = 7;
+		}
+		s->chr_mode  = (value & 0x10) ? 4 : 0;
+		s->mirroring = (value & 3) ^ 2;
+		break;
+	
+	case 1:
+		COOL_SET16( s->chr [0], 0x7C, value << 2 );
+		if ( s->flags & 1 ) /* 16K of RAM */
+			s->ram_page = 2 | (~value >> 3 & 1);
+		COOL_SET( s->prg [0], 0x20, value << 1 );
+		COOL_SET( s->prg [2], 0x20, value << 1 );
+		break;
+	
+	case 2: COOL_SET16( s->chr [4], 0x7C, value << 2 ); break;
+	
+	case 3:
+		COOL_SET( s->prg [0], 0x1E, value << 1 );
+		s->ram_enabled = !(value & 0x10);
+		break;
+	}
+}
+
+static void cool_write_mmc3( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	static uint8_t const chr_regs [6] = { 0, 2, 4, 5, 6, 7 };
+	cool_state_t* const s = &m->u.cool.s;
+	switch ( addr & 0xE001 )
+	{
+	case 0x8000:
+		s->index = data & 7;
+		if ( !(s->flags & 6) )
+			s->prg_mode = (data & 0x40) ? 5 : 4;
+		if ( !(s->flags & 4) )
+			s->chr_mode = (data & 0x80) ? 3 : 2;
+		break;
+	case 0x8001:
+		if ( s->index < 6 )
+			COOL_SET16( s->chr [chr_regs [s->index]], 0xFF, data );
+		else if ( !(s->flags & 2) )
+			s->prg [s->index - 6] = (uint8_t) data;
+		break;
+	case 0xA000:
+		if ( !(s->flags & 4) )
+			s->mirroring = data & 1;
+		break;
+	case 0xA001: break;
+	case 0xE001:
+		if ( s->flags & 4 )
+			break;
+		/* fall through */
+	default: mmc3_write( m, time, addr, data ); break;
+	}
+}
+
+/* Registers of the VRC2 and VRC4 are on various lines */
+static void cool_write_vrc4( nes_mapper_t* m, nes_addr_t addr, int data )
+{
+	static uint8_t const lines [4] [2] = { { 0x40 | 2, 0x80 | 4 }, { 2, 1 }, { 0x15, 0x2A }, { 0x0A, 5 } };
+	cool_state_t* const s = &m->u.cool.s;
+	uint8_t const* const line = lines [(s->flags & 1) | (s->flags >> 1 & 2)];
+	int const reg = ((addr & line [1]) != 0) << 1 | ((addr & line [0]) != 0);
+	switch ( addr >> 12 & 7 )
+	{
+	case 0: COOL_SET( s->prg [0], 0x1F, data ); break;
+	case 1:
+		if ( reg & 2 )
+			COOL_SET( s->prg_mode, 1, data >> 1 );
+		else if ( data != 0xFF )
+			s->mirroring = data & 3;
+		break;
+	case 2: COOL_SET( s->prg [1], 0x1F, data ); break;
+	case 7:
+		if ( reg < 2 )
+		{
+			COOL_SET16( s->irq_latch, 0x0F << (reg * 4), data << (reg * 4) );
+			break;
+		}
+		s->irq_pending = 0;
+		if ( reg == 3 )
+		{
+			COOL_SET( s->irq_control, 2, s->irq_control << 1 );
+			break;
+		}
+		s->irq_control = data & 7;
+		if ( data & 2 )
+		{
+			s->irq_count = s->irq_latch & 0xFF;
+			s->irq_dots  = 0;
+		}
+		break;
+	default:
+		COOL_SET16( s->chr [((addr >> 12 & 7) - 3) * 2 | reg >> 1], 0x0F << ((reg & 1) * 4), data << ((reg & 1) * 4) );
+		break;
+	}
+}
+
+static void cool_write_m18( cool_state_t* s, nes_addr_t addr, int data )
+{
+	int const reg   = (addr >> 10 & 0x1C) | (addr & 3);
+	int const shift = (reg & 1) * 4;
+	if ( reg < 6 )
+		COOL_SET( s->prg [reg >> 1], 0x0F << shift, data << shift );
+	else if ( reg >= 8 && reg < 0x18 )
+		COOL_SET16( s->chr [(reg - 8) >> 1], 0x0F << shift, data << shift );
+	else if ( reg >= 0x18 && reg < 0x1C )
+		COOL_SET16( s->irq_latch, 0x0F << (reg & 3) * 4, data << (reg & 3) * 4 );
+	else if ( reg == 0x1C || reg == 0x1D )
+	{
+		s->irq_pending = 0;
+		if ( reg & 1 )
+			s->irq_control = data & 0x0F;
+		else
+			s->irq_count = s->irq_latch;
+	}
+	else if ( reg == 0x1E )
+		s->mirroring = (uint8_t) ((data & 2) ? data & 3 : ~data & 1);
+}
+
+static void cool_write_fme7( cool_state_t* s, nes_addr_t addr, int data )
+{
+	if ( addr < 0xA000 )
+	{
+		s->index = data & 0x0F;
+		return;
+	}
+	if ( addr >= 0xC000 )
+		return;
+	switch ( s->index )
+	{
+	case 8:
+		s->ram_enabled = (uint8_t) (data >> 7);
+		s->prg_at_6000 = !(data & 0x40);
+		s->prg [cool_prg_6000] = data & 0x3F;
+		break;
+	case 9:
+	case 10:
+	case 11: COOL_SET( s->prg [s->index - 9], 0x3F, data ); break;
+	case 12: s->mirroring = data & 3; break;
+	case 13:
+		s->irq_pending = 0;
+		s->irq_control = (uint8_t) ((data >> 6 & 2) | (data & 1)); /* counts, and tells */
+		break;
+	case 14: COOL_SET16( s->irq_count, 0x00FF, data ); break;
+	case 15: COOL_SET16( s->irq_count, 0xFF00, data << 8 ); break;
+	default: COOL_SET16( s->chr [s->index], 0xFF, data ); break;
+	}
+}
+
+static void cool_write_jy( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	cool_state_t* const s = &m->u.cool.s;
+	switch ( addr >> 12 )
+	{
+	case 0x8: COOL_SET( s->prg [addr & 3], 0x3F, data ); break;
+	case 0x9: COOL_SET16( s->chr [addr & 7], 0xFF, data ); break;
+	case 0xD:
+		if ( (addr & 3) == 1 )
+			s->mirroring = data & 3;
+		break;
+	case 0xC:
+		switch ( addr & 7 )
+		{
+		case 0: mmc3_write( m, time, (data & 1) ? 0xE001 : 0xE000, 0 ); break;
+		case 2: mmc3_write( m, time, 0xE000, 0 ); break;
+		case 3: mmc3_write( m, time, 0xE001, 0 ); break;
+		case 5:
+			mmc3_write( m, time, 0xC000, data ^ s->regs [0] );
+			mmc3_write( m, time, 0xC001, 0 );
+			break;
+		case 6: s->regs [0] = (uint8_t) data; break;
+		}
+		break;
+	}
+}
+
+static void cool_write_m83( cool_state_t* s, nes_addr_t addr, int data )
+{
+	switch ( addr >> 8 & 3 )
+	{
+	case 0: COOL_SET( s->prg [0], 0x1E, data << 1 ); break;
+	case 1:
+		s->mirroring = data & 3;
+		COOL_SET( s->prg_mode, 4, data >> 2 );
+		s->prg_at_6000 = data >> 5 & 1;
+		s->load        = (uint8_t) (data >> 7);
+		break;
+	case 2:
+		if ( addr & 1 )
+		{
+			s->irq_control = s->load;
+			COOL_SET16( s->irq_count, 0xFF00, data << 8 );
+		}
+		else
+		{
+			s->irq_pending = 0;
+			COOL_SET16( s->irq_count, 0x00FF, data );
+		}
+		break;
+	case 3:
+		if ( !(addr & 0x10) )
+		{
+			static uint8_t const banks [4] = { 0, 1, 2, cool_prg_6000 };
+			s->prg [banks [addr & 3]] = (uint8_t) data;
+		}
+		else if ( !(s->flags & 4) )
+		{
+			COOL_SET16( s->chr [addr & 7], 0xFF, data );
+		}
+		else if ( !((addr >> 1 ^ addr >> 2) & 1) ) /* 2K, by registers 0, 1, 6 and 7 */
+		{
+			COOL_SET16( s->chr [(addr >> 1 & 2) * 2 | (addr & 1) << 1], 0x1FE, data << 1 );
+		}
+		break;
+	}
+}
+
+static void cool_write_sunsoft3( cool_state_t* s, nes_addr_t addr, int data )
+{
+	int const reg = addr >> 12 & 7;
+	if ( !(addr & 0x800) )
+	{
+		s->irq_pending = 0;
+		return;
+	}
+	switch ( reg )
+	{
+	case 4:
+		s->load ^= 1;
+		if ( s->load )
+			COOL_SET16( s->irq_count, 0xFF00, data << 8 );
+		else
+			COOL_SET16( s->irq_count, 0x00FF, data );
+		break;
+	case 5:
+		s->load        = 0;
+		s->irq_control = data >> 4 & 1;
+		break;
+	case 6: s->mirroring = data & 3; break;
+	case 7: COOL_SET( s->prg [0], 0x1E, data << 1 ); break;
+	default: COOL_SET16( s->chr [reg * 2], 0x7E, data << 1 ); break;
+	}
+}
+
+static void cool_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	cool_state_t* const s = &m->u.cool.s;
+	int const reg = addr >> 12 & 7;
+	cool_run_until( m, time );
+	switch ( s->logic )
+	{
+	case cool_unrom:
+		if ( (s->flags & 1) && reg == 1 ) /* Codemasters */
+		{
+			s->mirroring = 2 | (data >> 4 & 1);
+			break;
+		}
+		COOL_SET( s->prg [0], 0x3E, data << 1 );
+		if ( s->flags & 2 ) /* UNROM 512 */
+		{
+			s->mirroring = (uint8_t) (2 | data >> 7);
+			COOL_SET16( s->chr [0], 3, data >> 5 ); /* which the usual CHR mode ignores */
+		}
+		break;
+	case cool_cnrom: COOL_SET16( s->chr [0], 0xF8, data << 3 ); break;
+	case cool_m78:
+		COOL_SET( s->prg [0], 0x0E, data << 1 );
+		COOL_SET16( s->chr [0], 0x78, data >> 1 );
+		s->mirroring = !(data & 8);
+		break;
+	case cool_m97:
+		COOL_SET( s->prg [0], 0x3E, data << 1 );
+		s->mirroring = !(data & 0x80);
+		break;
+	case cool_m93:
+		COOL_SET( s->prg [0], 0x0E, data >> 3 );
+		s->chr_writable = data & 1;
+		break;
+	case cool_m18: cool_write_m18( s, addr, data ); break;
+	case cool_axrom:
+		COOL_SET( s->prg [0], 0x3C, data << 2 );
+		if ( !(s->flags & 1) )
+			s->mirroring = 2 | (data >> 4 & 1);
+		break;
+	case cool_m228:
+		COOL_SET( s->prg [0], 0x3C, addr >> 5 );
+		COOL_SET16( s->chr [0], 0xF8, addr << 5 | (data << 3 & 0x18) );
+		s->mirroring = addr >> 13 & 1;
+		break;
+	case cool_m11:
+		COOL_SET( s->prg [0], 0x0C, data << 2 );
+		COOL_SET16( s->chr [0], 0x78, data >> 1 );
+		break;
+	case cool_m66:
+		COOL_SET( s->prg [0], 0x0C, data >> 2 );
+		COOL_SET16( s->chr [0], 0x18, data << 3 );
+		break;
+	case cool_jy: cool_write_jy( m, time, addr, data ); break;
+	case cool_h3001:
+		switch ( reg << 3 | (addr & 7) )
+		{
+		case 0x00: COOL_SET( s->prg [0], 0x3F, data ); break;
+		case 0x09: s->mirroring = (uint8_t) (data >> 7); break;
+		case 0x0B:
+			s->irq_pending = 0;
+			s->irq_control = (uint8_t) (data >> 7);
+			break;
+		case 0x0C:
+			s->irq_pending = 0;
+			s->irq_count   = s->irq_latch;
+			break;
+		case 0x0D: COOL_SET16( s->irq_latch, 0xFF00, data << 8 ); break;
+		case 0x0E: COOL_SET16( s->irq_latch, 0x00FF, data ); break;
+		case 0x10: COOL_SET( s->prg [1], 0x3F, data ); break;
+		case 0x20: COOL_SET( s->prg [2], 0x3F, data ); break;
+		default:
+			if ( reg == 3 )
+				COOL_SET16( s->chr [addr & 7], 0xFF, data );
+			break;
+		}
+		break;
+	case cool_mmc1: cool_write_mmc1( s, addr, data ); break;
+	case cool_mmc2:
+		switch ( reg )
+		{
+		case 2:
+			if ( s->flags & 1 ) /* MMC4 */
+				COOL_SET( s->prg [0], 0x1F, data << 1 & 0x1E );
+			else
+				COOL_SET( s->prg [0], 0x0F, data );
+			break;
+		case 3:
+		case 4: COOL_SET16( s->chr [reg - 3], 0x7C, data << 2 ); break;
+		case 5:
+		case 6: COOL_SET16( s->chr [reg - 1], 0x7C, data << 2 ); break;
+		case 7: s->mirroring = data & 1; break;
+		}
+		break;
+	case cool_m152:
+		COOL_SET16( s->chr [0], 0x78, data << 3 );
+		COOL_SET( s->prg [0], 0x0E, data >> 3 );
+		if ( s->flags & 1 )
+			s->mirroring = (uint8_t) (2 | data >> 7);
+		else
+			COOL_SET( s->prg [0], 0x10, data >> 3 );
+		break;
+	case cool_vrc3:
+		if ( reg < 4 )
+		{
+			COOL_SET16( s->irq_latch, 0x0F << reg * 4, data << reg * 4 );
+		}
+		else if ( reg == 7 )
+		{
+			COOL_SET( s->prg [0], 0x0E, data << 1 );
+		}
+		else if ( reg < 6 )
+		{
+			s->irq_pending = 0;
+			if ( reg == 5 )
+				COOL_SET( s->irq_control, 2, s->irq_control << 1 );
+			else if ( (s->irq_control = data & 7) & 2 )
+				s->irq_count = s->irq_latch;
+		}
+		break;
+	case cool_mmc3: cool_write_mmc3( m, time, addr, data ); break;
+	case cool_m112:
+		if ( reg < 2 )
+		{
+			s->index = data & 7;
+		}
+		else if ( reg < 4 )
+		{
+			static uint8_t const chr_regs [6] = { 0, 2, 4, 5, 6, 7 };
+			if ( s->index < 2 )
+				COOL_SET( s->prg [s->index], 0x3F, data );
+			else
+				COOL_SET16( s->chr [chr_regs [s->index - 2]], 0xFF, data );
+		}
+		else if ( reg >= 6 )
+		{
+			s->mirroring = data & 1;
+		}
+		break;
+	case cool_tc0190: {
+		int const at = (addr >> 11 & 0x0C) | (addr & 3);
+		if ( at < 2 )
+			COOL_SET( s->prg [at], 0x3F, data );
+		else if ( at < 4 )
+			COOL_SET16( s->chr [(at - 2) * 2], 0xFE, data << 1 );
+		else if ( at < 8 )
+			COOL_SET16( s->chr [at], 0xFF, data );
+		else if ( at == 8 )
+			mmc3_write( m, time, 0xC000, data ^ 0xFF );
+		else if ( at < 12 )
+			mmc3_write( m, time, (at == 9) ? 0xC001 : (at == 10) ? 0xE001 : 0xE000, 0 );
+		if ( at == ((s->flags & 1) ? 12 : 0) )
+			s->mirroring = data >> 6 & 1;
+		break;
+	}
+	case cool_m42:
+		if ( !(addr & 0x4000) )
+		{
+			if ( !(addr & 3) )
+				COOL_SET16( s->chr [0], 0xF8, data << 3 );
+		}
+		else if ( !(addr & 3) )
+		{
+			COOL_SET( s->prg [cool_prg_6000], 0x0F, data );
+		}
+		else if ( (addr & 3) == 1 )
+		{
+			s->mirroring = data >> 3 & 1;
+		}
+		else if ( (addr & 3) == 2 )
+		{
+			s->irq_control = data >> 1 & 1;
+			if ( !s->irq_control )
+				s->irq_count = s->irq_pending = 0;
+		}
+		break;
+	case cool_vrc4: cool_write_vrc4( m, addr, data ); break;
+	case cool_fme7: cool_write_fme7( s, addr, data ); break;
+	case cool_g101:
+		if ( reg == 0 || reg == 2 )
+			COOL_SET( s->prg [reg >> 1], 0x3F, data );
+		else if ( reg == 1 )
+		{
+			COOL_SET( s->prg_mode, 1, data >> 1 );
+			s->mirroring = data & 1;
+		}
+		else if ( reg == 3 )
+			COOL_SET16( s->chr [addr & 7], 0xFF, data );
+		break;
+	case cool_m36:
+		if ( addr >= 0xFFFE )
+			break;
+		COOL_SET( s->prg [0], 0x3C, data >> 2 );
+		COOL_SET16( s->chr [0], 0x78, data << 3 );
+		break;
+	case cool_m70:
+		COOL_SET( s->prg [0], 0x1E, data >> 3 );
+		COOL_SET16( s->chr [0], 0x78, data << 3 );
+		break;
+	case cool_vrc1:
+		if ( reg == 1 )
+		{
+			s->mirroring = data & 1;
+			COOL_SET16( s->chr [0], 0x40, data << 5 );
+			COOL_SET16( s->chr [4], 0x40, data << 4 );
+		}
+		else if ( reg >= 6 )
+			COOL_SET16( s->chr [(reg & 1) * 4], 0x3C, data << 2 );
+		else if ( !(reg & 1) )
+			COOL_SET( s->prg [reg >> 1], 0x0F, data );
+		break;
+	case cool_m83: cool_write_m83( s, addr, data ); break;
+	case cool_sunsoft3: cool_write_sunsoft3( s, addr, data ); break;
+	case cool_m89:
+		COOL_SET( s->prg [0], 0x0E, data >> 3 );
+		COOL_SET16( s->chr [0], 0x78, (data >> 1 & 0x40) | (data << 3 & 0x38) );
+		s->mirroring = 2 | (data >> 3 & 1);
+		break;
+	default: return;
+	}
+	cool_map( m );
+	IRQ_CHANGED( m );
+}
+
+static void cool_write_own( cool_state_t* s, int reg, int data )
+{
+	switch ( reg )
+	{
+	case 0:
+	case 1: s->base [reg] = (uint8_t) data; break;
+	case 2:
+		s->prg_mask = data & 0x7F;
+		COOL_SET( s->chr_mask, 0x20, data >> 2 );
+		break;
+	case 3:
+		s->prg_mode = (uint8_t) (data >> 5);
+		COOL_SET16( s->chr [0], 0xF8, data << 3 );
+		break;
+	case 4:
+		s->chr_mode = (uint8_t) (data >> 5);
+		COOL_SET( s->chr_mask, 0x1F, data );
+		break;
+	case 5:
+		COOL_SET16( s->chr [0], 0x100, data << 1 );
+		COOL_SET( s->prg [0], 0x3E, data >> 1 );
+		s->ram_page = data & 3;
+		break;
+	case 6:
+		s->flags = (uint8_t) (data >> 5);
+		COOL_SET( s->logic, 0x1F, data );
+		break;
+	case 7:
+		s->locked       = (uint8_t) (data >> 7);
+		COOL_SET( s->logic, 0x20, data >> 1 );
+		s->four_screen  = data >> 5 & 1;
+		s->mirroring    = data >> 3 & 3;
+		s->chr_writable = data >> 1 & 1;
+		s->ram_enabled  = data & 1;
+		if ( s->logic == cool_mmc2 )
+			s->prg [1] = 0xFD;
+		if ( s->logic == cool_m42 )
+			s->prg_at_6000 = 1;
+		if ( s->logic == cool_h3001 )
+			s->prg [1] = 1;
+		break;
+	}
+}
+
+static void cool_write_mmc5( nes_mapper_t* m, nes_addr_t addr, int data )
+{
+	cool_state_t* const s = &m->u.cool.s;
+	switch ( addr )
+	{
+	case 0x5105:
+		s->four_screen = (data == 0xFF);
+		if ( !s->four_screen )
+		{
+			static uint8_t const modes [4] = { 2, 0, 1, 3 };
+			s->mirroring = modes [(data >> 3 & 2) | (data >> 2 & 1)];
+		}
+		break;
+	case 0x5115:
+		COOL_SET( s->prg [0], 0x1F, data & 0x1E );
+		COOL_SET( s->prg [1], 0x1F, data | 1 );
+		break;
+	case 0x5116:
+	case 0x5117: COOL_SET( s->prg [addr & 3], 0x1F, data ); break;
+	case 0x5203:
+		s->irq_pending = 0;
+		s->irq_count   = (uint16_t) data;
+		break;
+	case 0x5204:
+		s->irq_pending = 0;
+		s->irq_control = (uint8_t) (data >> 7);
+		break;
+	default:
+		if ( addr >= 0x5120 && addr <= 0x512B && !(addr & 4) )
+			COOL_SET16( s->chr [(addr >> 1 & 4) | (addr & 3)], 0xFF, data );
+		break;
+	}
+}
+
+static void cool_write_nanjing( cool_state_t* s, nes_addr_t addr, int data )
+{
+	uint8_t* const regs = s->regs;
+	if ( addr == 0x5101 )
+	{
+		if ( regs [4] && !data )
+			regs [5] ^= 1;
+		regs [4] = (uint8_t) data;
+	}
+	else if ( addr == 0x5100 && data == 6 )
+	{
+		s->prg_mode &= ~1;
+		s->prg [1]   = 0x0C;
+	}
+	else if ( (addr & 0xF000) == 0x5000 )
+	{
+		switch ( addr >> 8 & 3 )
+		{
+		case 0:
+			s->prg_mode |= 1;
+			COOL_SET( s->prg [0], 0x3C, data << 2 );
+			COOL_SET( s->chr_mode, 1, data >> 7 );
+			regs [1] = (uint8_t) data;
+			break;
+		case 1: regs [3] = (uint8_t) data; break;
+		case 2:
+			s->prg_mode |= 1;
+			COOL_SET( s->prg [0], 0xC0, data << 6 );
+			regs [0] = (uint8_t) data;
+			break;
+		case 3: regs [2] = (uint8_t) data; break;
+		}
+	}
+}
+
+static int cool_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	cool_state_t* const s = &m->u.cool.s;
+	int const is_79 = (addr & 0x6100) == 0x4100; /* where that and its like have a register */
+	if ( addr < 0x4020 || addr > 0x7FFF )
+		return 0;
+	cool_run_until( m, time );
+	if ( addr >= 0x6000 && s->ram_enabled && !s->prg_at_6000 )
+		m->emu->extra_ram [(s->ram_page & 3) * 0x2000 + (addr & 0x1FFF)] = (uint8_t) data;
+	if ( (addr & 0xF000) == 0x5000 && !s->locked )
+		cool_write_own( s, addr & 7, data );
+	
+	switch ( s->logic )
+	{
+	case cool_nanjing: cool_write_nanjing( s, addr, data ); break;
+	case cool_m87:
+		if ( addr >= 0x6000 )
+			COOL_SET16( s->chr [0], 0x18, (data << 4 & 0x10) | (data << 2 & 8) );
+		break;
+	case cool_jy: /* multiplies */
+		if ( addr == 0x5800 || addr == 0x5801 )
+			s->regs [1 + (addr & 1)] = (uint8_t) data;
+		break;
+	case cool_mmc5: cool_write_mmc5( m, addr, data ); break;
+	case cool_mmc3:
+		if ( (s->flags & 2) && addr >= 0x4120 ) /* 189 */
+			COOL_SET( s->prg [0], 0x3C, (data | data >> 4) << 2 );
+		break;
+	case cool_m79:
+		if ( is_79 )
+		{
+			COOL_SET16( s->chr [0], 0x38, data << 3 );
+			COOL_SET( s->prg [0], 4, data >> 1 );
+		}
+		break;
+	case cool_m133:
+		if ( is_79 )
+		{
+			COOL_SET16( s->chr [0], 0x18, data << 3 );
+			COOL_SET( s->prg [0], 4, data );
+		}
+		break;
+	case cool_m184:
+		if ( addr >= 0x6000 )
+		{
+			COOL_SET16( s->chr [0], 0x1C, data << 2 );
+			COOL_SET16( s->chr [4], 0x1C, 0x10 | (data >> 2 & 0x0C) );
+		}
+		break;
+	case cool_m38:
+		if ( addr >= 0x7000 )
+		{
+			COOL_SET( s->prg [0], 0x0C, data << 2 );
+			COOL_SET16( s->chr [0], 0x18, data << 1 );
+		}
+		break;
+	}
+	if ( addr < 0x6000 || s->logic == cool_m87 || s->logic == cool_mmc3 || s->logic == cool_m184 || s->logic == cool_m38 )
+	{
+		cool_map( m );
+		IRQ_CHANGED( m );
+	}
+	return 1;
+}
+
+static int cool_read( nes_mapper_t* m, nes_time_t time, nes_addr_t addr )
+{
+	cool_state_t* const s = &m->u.cool.s;
+	uint8_t const* const regs = s->regs;
+	switch ( s->logic )
+	{
+	case 0:
+		if ( (addr & 0xF000) == 0x5000 )
+			return 0;
+		break;
+	case cool_nanjing:
+		if ( (addr & 0x7700) == 0x5100 )
+			return (regs [2] | regs [0] | regs [1] | ~regs [3]) & 0xFF;
+		if ( (addr & 0x7700) == 0x5500 )
+			return (regs [5] & 1) ? regs [2] : regs [1];
+		break;
+	case cool_jy:
+		if ( addr == 0x5800 || addr == 0x5801 )
+			return regs [1] * regs [2] >> (addr & 1) * 8 & 0xFF;
+		break;
+	case cool_mmc5:
+		if ( addr == 0x5204 )
+		{
+			int result;
+			cool_run_until( m, time );
+			result = s->irq_pending << 7;
+			if ( PPU_ENABLED( m ) && time > MMC5_IRQ_COMPARE_TIME( 1 ) - 114 && time <= MMC5_IRQ_COMPARE_TIME( 239 ) + 114 )
+				result |= 0x40;
+			s->irq_pending = 0;
+			IRQ_CHANGED( m );
+			return result;
+		}
+		break;
+	case cool_m36:
+		if ( (addr & 0xE100) == 0x4100 )
+			return s->prg [0] << 2 & 0x30;
+		break;
+	case cool_m83:
+		if ( (addr & 0xF000) == 0x5000 )
+			return s->flags & 3;
+		break;
+	}
+	return -1;
+}
+
+static void cool_reset_state( nes_mapper_t* m )
+{
+	static uint8_t const prg [5] = { 0, 1, 0xFE, 0xFF, 0 };
+	cool_state_t* const s = &m->u.cool.s;
+	int i;
+	memset( s, 0, sizeof *s );
+	memset( &m->u.mmc3.s, 0, sizeof m->u.mmc3.s );
+	m->u.mmc3.next_time = 0;
+	m->u.mmc3.counter_just_clocked = 0;
+	m->u.cool.last_time = 0;
+	memcpy( s->prg, prg, sizeof prg );
+	for ( i = 0; i < 8; i++ )
+		s->chr [i] = (uint16_t) i;
+	s->prg_mask = 0x78;
+	m->emu->extra_ram_size = nes_core_large_ram_size;
+	INTERCEPT_WRITES( m, 0x4000, 0x4000 );
+	INTERCEPT_READS( m, 0x4000, 0x2000 );
+}
+
+static void cool_save_state( nes_mapper_t* m, uint8_t* out )
+{
+	cool_state_t s = m->u.cool.s;
+	int i;
+	for ( i = 0; i < 8; i++ )
+		STATE_IN_LE16( s.chr [i] );
+	STATE_IN_LE16( s.irq_count );
+	STATE_IN_LE16( s.irq_latch );
+	STATE_IN_LE16( s.irq_dots );
+	memcpy( out, &m->u.mmc3.s, sizeof m->u.mmc3.s );
+	memcpy( out + sizeof m->u.mmc3.s, &s, sizeof s );
+}
+
+static void cool_read_state( nes_mapper_t* m, const void* data, unsigned size )
+{
+	cool_state_t* const s = &m->u.cool.s;
+	int i;
+	cool_reset_state( m );
+	if ( size < m->state_size )
+		return;
+	memcpy( &m->u.mmc3.s, data, sizeof m->u.mmc3.s );
+	memcpy( s, (uint8_t const*) data + sizeof m->u.mmc3.s, sizeof *s );
+	for ( i = 0; i < 8; i++ )
+		STATE_IN_LE16( s->chr [i] );
+	STATE_IN_LE16( s->irq_count );
+	STATE_IN_LE16( s->irq_latch );
+	STATE_IN_LE16( s->irq_dots );
+	s->index    &= 0x0F;
+	s->irq_dots %= nes_ppu_scanline_len;
+	if ( s->logic == cool_mmc3 || s->logic == cool_m112 )
+		s->index &= 7;
+	if ( s->logic == cool_m42 )
+		s->irq_count &= 0x7FFF;
+}
+
+static void cool_init( nes_mapper_t* m )
+{
+	REGISTER_STATE( m, &m->u.cool.s, sizeof m->u.mmc3.s + sizeof m->u.cool.s );
+	m->reset_state       = cool_reset_state;
+	m->apply_mapping     = cool_map;
+	m->write             = cool_write;
+	m->write_intercepted = cool_write_intercepted;
+	m->read              = cool_read;
+	m->run_until         = cool_run_until;
+	m->next_irq          = cool_next_irq;
+	m->end_frame         = cool_end_frame;
+	m->a12_clocked       = cool_a12_clocked;
+	m->save_state        = cool_save_state;
+	m->read_state        = cool_read_state;
+}
+
 /* The sound chip of a disk system, on conversions that have it. It answers at
 $4040-$4097 before the mapper does; the rest is passed on. */
 
@@ -21058,6 +22115,7 @@ static int mapper_start( nes_mapper_t* m, nes_cart_t const* cart, struct nes_cor
 		case 631: init = outer_board_init; break;
 		case 514:
 		case 518: init = keyboard_init; break;
+		case 342: init = cool_init; break;
 		case 594: init = mapper594_init; break;
 		case 446:
 		case 468: init = host_init; break;

@@ -131,11 +131,14 @@ static int32_t chr_ram_size( nes_cart_t const* cart, uint8_t const* in )
 	if ( (in [7] & 0x0C) == 0x08 && in [11] )
 	{
 		int32_t const size = header_chr_ram_size( in );
-		return (mapper == 176 || mapper == 268 || size <= 0x8000) ? size : 0x8000;
+		if ( mapper == 342 && (in [11] & 0x0F) > 12 )
+			return 0x80000;
+		return (mapper == 342 || mapper == 176 || mapper == 268 || size <= 0x8000) ? size : 0x8000;
 	}
 	
 	switch ( mapper )
 	{
+	case 342: return 0x40000;
 	case 111:
 	case 543:
 		return 0x8000;

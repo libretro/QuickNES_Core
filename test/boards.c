@@ -5,8 +5,9 @@
  * banks and 1 KiB CHR banks it sees, and one more address. Every bank holds
  * its number. Besides the registers of the boards this covers what is in place
  * of PRG or can be run outside it, a state that is loaded into another game,
- * what boards show, say and save in ways of their own, and the interrupts of a game played after one with an MMC3A, on which a
- * latch of 0 gives none.
+ * what boards show, say and save in ways of their own, the sound of a disk
+ * system, and the interrupts of a game played after one with an MMC3A, on
+ * which a latch of 0 gives none.
  *
  * Linux:
  *   cc -std=c89 -pedantic -Wall -O1 \
@@ -1308,6 +1309,8 @@ static const unsigned char spots[6][2] = {
 static unsigned long pixels[6];
 static size_t pixel_size = 2;
 static int quietest, loudest;
+static int rise_middle, rise_last;
+static unsigned rises; /* past the middle */
 
 static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
 {
@@ -1331,6 +1334,9 @@ static void audio_cb(int16_t l, int16_t r)
       quietest = l;
    if (l > loudest)
       loudest = l;
+   if (l > rise_middle && rise_last <= rise_middle)
+      rises++;
+   rise_last = l;
 }
 
 static size_t audio_batch_cb(const int16_t *d, size_t frames)
@@ -3230,6 +3236,127 @@ static void test_large_ram(void)
    check(ok, t.name);
 }
 
+/* ---- the sound of a disk system ---- */
+
+static const write_t *sound_writes; /* until address 0 */
+
+/* Half of the wave is at its highest, the other at 0. */
+static void sound_code(void)
+{
+   unsigned i;
+   store(0x4015, 0x00);
+   store(0x4089, 0x80);
+   for (i = 0; i < 2; i++)
+   {
+      unsigned loop;
+      op(0xA2, 0x1F);
+      op(0xA9, i ? 0x3F : 0x00);
+      loop = pc;
+      op_abs(0x9D, 0x4040 + i * 0x20);
+      op(0xCA, 0x10);
+      code[pc] = (unsigned char)(loop - pc - 1);
+      pc++;
+   }
+   store(0x4089, 0x00);
+   for (i = 0; sound_writes[i].addr; i++)
+      store(sound_writes[i].addr, sound_writes[i].data);
+   i = CODE + pc;
+   op_abs(0xAD, 0x4090);
+   op(0x85, 0x41);
+   op_abs(0x4C, i);
+}
+
+/* How often it goes up in a second, and by how much */
+static unsigned sound_rises(const case_t *t, const write_t *writes, int state)
+{
+   size_t size;
+   void *saved;
+   int frames;
+   int ok;
+
+   sound_writes = writes;
+   own_code     = sound_code;
+   ok           = play(t);
+   own_code     = NULL;
+   size         = ok ? c.serialize_size() : 0;
+   saved        = malloc(size + 1);
+   for (frames = 0; ok && saved && frames < 60; frames++)
+      c.run();
+   quietest = 0x7FFF;
+   loudest  = -0x7FFF;
+   for (frames = 0; ok && saved && frames < 30; frames++)
+      c.run();
+   rises       = 0;
+   rise_middle = (quietest + loudest) / 2;
+   for (frames = 0; ok && saved && frames < 60; frames++)
+   {
+      if (state)
+         ok = c.serialize(saved, size) && c.unserialize(saved, size);
+      c.run();
+   }
+   free(saved);
+   return ok ? rises : 0;
+}
+
+static void test_disk_sound(void)
+{
+   static const unsigned short mappers[] = {
+      42, 103, 125, 303, 306, 307, 309, 347, 353, 359, 535, 538, 539, 540, 548, 549 };
+   /* 1789773 * $400 / 2^22 = 437 */
+   static const write_t tone[]   = { { 0x4080, 0xA0 }, { 0x4082, 0x00 }, { 0x4083, 0x04 }, { 0, 0 } };
+   static const write_t half[]   = { { 0x4080, 0x90 }, { 0x4082, 0x00 }, { 0x4083, 0x04 }, { 0, 0 } };
+   static const write_t master[] = { { 0x4080, 0xA0 }, { 0x4089, 2 }, { 0x4082, 0x00 }, { 0x4083, 0x04 }, { 0, 0 } };
+   static const write_t bent[]   = { { 0x4080, 0xA0 }, { 0x4084, 0x90 }, { 0x4085, 0x20 }, { 0x4082, 0x00 },
+      { 0x4083, 0x04 }, { 0, 0 } };
+   static const write_t rising[] = { { 0x4080, 0x80 }, { 0x408A, 1 }, { 0x4080, 0x40 }, { 0x4082, 0x00 },
+      { 0x4083, 0x04 }, { 0, 0 } };
+   static const write_t halted[] = { { 0x4080, 0xA0 }, { 0x4082, 0x00 }, { 0x4083, 0x84 }, { 0, 0 } };
+   case_t t = { "", 42, 0, 16, 1, { { 0x0041, 0 } }, { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 };
+   unsigned count;
+   unsigned i;
+   int level;
+   int ok = 1;
+
+   for (i = 0; i < sizeof(mappers) / sizeof(mappers[0]); i++)
+   {
+      t.mapper = mappers[i];
+      count    = sound_rises(&t, tone, 0);
+      ok       = ok && count >= 434 && count <= 440 && loudest - quietest > 8000;
+      c.unload_game();
+   }
+   check(ok, "disk sound: the pitch of a tone, on each board");
+   level    = loudest - quietest;
+   t.mapper = 42;
+
+   count = sound_rises(&t, tone, 1);
+   ok    = count >= 434 && count <= 440;
+   c.unload_game();
+   check(ok, "disk sound: goes on after loading a state");
+
+   sound_rises(&t, half, 0);
+   ok = abs((loudest - quietest) * 2 - level) < level / 20;
+   c.unload_game();
+   sound_rises(&t, master, 0);
+   ok = ok && abs((loudest - quietest) * 2 - level) < level / 20;
+   c.unload_game();
+   check(ok, "disk sound: both volumes");
+
+   count = sound_rises(&t, bent, 0);             /* by a half */
+   ok    = count >= 652 && count <= 658;
+   c.unload_game();
+   check(ok, "disk sound: a bent pitch");
+
+   sound_rises(&t, rising, 0);
+   ok = ram(0x41) == 0x60 && abs(loudest - quietest - level) < level / 20;
+   c.unload_game();
+   check(ok, "disk sound: the volume rises until it's full");
+
+   sound_rises(&t, halted, 0);
+   ok = loudest - quietest < level / 100;
+   c.unload_game();
+   check(ok, "disk sound: a halted wave is silent");
+}
+
 /* A byte of flash is cleared, by a command that takes three addresses. */
 static void test_flash_commands(void)
 {
@@ -3429,6 +3556,7 @@ int main(int argc, char **argv)
    test_keyboards();
    test_nametable_tiles();
    test_large_ram();
+   test_disk_sound();
    test_flash_commands();
    test_samples_and_buttons();
    test_games();

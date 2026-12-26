@@ -101,6 +101,19 @@ typedef struct nes_core
 	uint8_t gun_light [512]; /* for how many scanlines it sees each color */
 	
 	nes_mapper_t chips [3]; /* of boards that have several, only one in use at a time */
+	
+	/* The sound chip of a disk system, which some conversions of its games
+	have. It takes the place of the functions of the mapper that it needs, and
+	calls these. */
+	struct
+	{
+		int present;
+		void (*reset_state)( nes_mapper_t* );
+		int (*read)( nes_mapper_t*, nes_time_t, nes_addr_t );
+		int (*write_intercepted)( nes_mapper_t*, nes_time_t, nes_addr_t, int data );
+		void (*end_frame)( nes_mapper_t*, nes_time_t );
+		nes_fds_apu_t apu;
+	} disk_sound;
 } nes_core_t;
 
 /* An EEPROM is there if a board also has the usual 8K */

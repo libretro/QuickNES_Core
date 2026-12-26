@@ -13243,7 +13243,7 @@ static void latch_board_apply_mapping( nes_mapper_t* m )
 		HORIZ_IF( !(addr & 1) );
 		break;
 	
-	case 549: /* without the sound of a disk system */
+	case 549:
 		PRG_32K( 2 );
 		map.prg_6000 = addr >> 2 | (addr >> 3 & 4);
 		break;
@@ -18052,9 +18052,9 @@ static void mmc1_board_init( nes_mapper_t* m )
 }
 
 /* Conversions of disk games, by Kaiser and others, and some that are as simple.
-Those with the sound chip of a disk system lack it here. Many have RAM or small
-banks of PRG in odd places, so the first eight registers are banks and the others
-as follows. Where a page of the CPU has RAM and PRG, extra_ram has all of it. */
+Many have RAM or small banks of PRG in odd places, so the first eight registers
+are banks and the others as follows. Where a page of the CPU has RAM and PRG,
+extra_ram has all of it. */
 
 enum { disk_index = 8, disk_mirror = 9 };
 
@@ -19252,6 +19252,98 @@ static void two_chips_init( nes_mapper_t* m )
 
 static uint8_t no_state;
 
+/* The sound chip of a disk system, on conversions that have it. It answers at
+$4040-$4097 before the mapper does; the rest is passed on. */
+
+static int has_disk_sound( int mapper )
+{
+	switch ( mapper )
+	{
+	case 42:
+	case 103:
+	case 125:
+	case 303:
+	case 306:
+	case 307:
+	case 309:
+	case 347:
+	case 353:
+	case 359:
+	case 535:
+	case 538:
+	case 539:
+	case 540:
+	case 548:
+	case 549: return 1;
+	}
+	return 0;
+}
+
+static void disk_sound_reset_state( nes_mapper_t* m )
+{
+	if ( m->emu->disk_sound.reset_state )
+		m->emu->disk_sound.reset_state( m );
+	nes_fds_apu_reset( &m->emu->disk_sound.apu );
+	INTERCEPT_WRITES( m, 0x4000, 0x0800 );
+	INTERCEPT_READS( m, 0x4000, 0x0800 );
+}
+
+static int disk_sound_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	if ( addr >= 0x4040 && addr <= 0x408A )
+	{
+		nes_fds_apu_write( &m->emu->disk_sound.apu, time, addr, data );
+		return 1;
+	}
+	return m->emu->disk_sound.write_intercepted ?
+			m->emu->disk_sound.write_intercepted( m, time, addr, data ) : 0;
+}
+
+static int disk_sound_read( nes_mapper_t* m, nes_time_t time, nes_addr_t addr )
+{
+	if ( addr >= 0x4040 && addr <= 0x4097 )
+	{
+		int const data = nes_fds_apu_read( &m->emu->disk_sound.apu, time, addr );
+		if ( data >= 0 )
+			return data | 0x40; /* two bits are open */
+	}
+	return m->emu->disk_sound.read ? m->emu->disk_sound.read( m, time, addr ) : -1;
+}
+
+static void disk_sound_end_frame( nes_mapper_t* m, nes_time_t time )
+{
+	if ( m->emu->disk_sound.end_frame )
+		m->emu->disk_sound.end_frame( m, time );
+	nes_fds_apu_end_frame( &m->emu->disk_sound.apu, time );
+}
+
+static void disk_sound_set_channel_buf( nes_mapper_t* m, int i, blip_buffer_t* b )
+{
+	(void) i;
+	m->emu->disk_sound.apu.output = b;
+}
+
+static void disk_sound_set_treble( nes_mapper_t* m, blip_eq_t const* eq )
+{
+	nes_fds_apu_treble_eq( &m->emu->disk_sound.apu, eq );
+}
+
+static void disk_sound_add( nes_mapper_t* m )
+{
+	nes_fds_apu_init( &m->emu->disk_sound.apu );
+	m->emu->disk_sound.reset_state       = m->reset_state;
+	m->emu->disk_sound.read              = m->read;
+	m->emu->disk_sound.write_intercepted = m->write_intercepted;
+	m->emu->disk_sound.end_frame         = m->end_frame;
+	m->reset_state       = disk_sound_reset_state;
+	m->read              = disk_sound_read;
+	m->write_intercepted = disk_sound_write_intercepted;
+	m->end_frame         = disk_sound_end_frame;
+	m->channel_count     = fds_osc_count;
+	m->set_channel_buf   = disk_sound_set_channel_buf;
+	m->set_treble        = disk_sound_set_treble;
+}
+
 int nes_mapper_create( nes_mapper_t* m, nes_cart_t const* cart, struct nes_core* emu )
 {
 	void (*init)( nes_mapper_t* ) = NULL;
@@ -19840,6 +19932,10 @@ int nes_mapper_create( nes_mapper_t* m, nes_cart_t const* cart, struct nes_core*
 	m->cart = cart;
 	m->state = &no_state;
 	init( m );
+	
+	emu->disk_sound.present = has_disk_sound( nes_cart_mapper_code( cart ) );
+	if ( emu->disk_sound.present )
+		disk_sound_add( m );
 	
 	return 1;
 }

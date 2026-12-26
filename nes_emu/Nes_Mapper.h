@@ -10,6 +10,7 @@
 #include "Nes_Cart.h"
 #include "nes_data.h"
 #include "Nes_Vrc6_Apu.h"
+#include "Nes_Fds_Apu.h"
 #include "Nes_Fme7_Apu.h"
 #include "Nes_Namco_Apu.h"
 #include "Nes_Vrc7.h"

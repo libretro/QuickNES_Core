@@ -421,7 +421,37 @@ static const case_t cases[] = {
       { 0, 1, 2, 3 }, { 0, 1, 2, 3, 4, 5, 6, 7 }, 0x0000, 0x00 },
    { "151: banks as on a VRC1", 151, -1, 8, 8,
       { { 0x8000, 3 }, { 0xA000, 5 }, { 0xC000, 7 }, { 0xE000, 2 }, { 0xF000, 9 } },
-      { 3, 5, 7, 15 }, { 0x08, 0x09, 0x0A, 0x0B, 0x24, 0x25, 0x26, 0x27 }, 0x0000, 0x00 }
+      { 3, 5, 7, 15 }, { 0x08, 0x09, 0x0A, 0x0B, 0x24, 0x25, 0x26, 0x27 }, 0x0000, 0x00 },
+   { "6: a latch for PRG and CHR", 6, -1, 16, 4, { { 0x8000, 0x2E } },
+      { 22, 23, 14, 15 }, { 16, 17, 18, 19, 20, 21, 22, 23 }, 0x0000, 0x00 },
+   { "8: a latch for 32 KiB of PRG", 8, -1, 16, 4, { { 0x8000, 0x21 } },
+      { 8, 9, 10, 11 }, { 8, 9, 10, 11, 12, 13, 14, 15 }, 0x0000, 0x00 },
+   { "17: 8 KiB of PRG and 1 KiB of CHR at a time", 17, -1, 16, 4,
+      { { 0x4504, 3 }, { 0x4505, 7 }, { 0x4506, 9 }, { 0x4507, 31 }, { 0x4510, 9 }, { 0x4517, 6 } },
+      { 3, 7, 9, 31 }, { 9, 1, 2, 3, 4, 5, 6, 6 }, 0x0000, 0x00 },
+   { "17: PRG is RAM", 17, -1, 16, 4, { { 0x42FD, 0x20 }, { 0x8123, 0x5A } },
+      { 28, 29, 30, 31 }, { X, X, X, X, X, X, X, X }, 0x8123, 0x5A },
+   { "17: and can be protected", 17, -1, 16, 4,
+      { { 0x42FD, 0x20 }, { 0x8123, 0x5A }, { 0x42FF, 0x20 }, { 0x8123, 0xA5 } },
+      { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0x8123, 0x5A },
+   { "17: CHR is RAM", 17, -1, 16, 4, { { 0x1000, 0x34 } },
+      { X, X, X, X }, { 0, 1, 2, 3, 0x34, 5, 6, 7 }, 0x0000, 0x00 },
+   { "17: a write to CHR locks it", 17, -1, 16, 4,
+      { { 0x42FE, 0xB0 }, { 0x1000, 0x34 }, { 0x42FF, 0x30 }, { 0x1000, 0x34 } },
+      { X, X, X, X }, { 0, 1, 2, 3, 4, 5, 6, 7 }, 0x0000, 0x00 },
+   { "17: or unlocks it", 17, -1, 16, 4,
+      { { 0x42FE, 0xB0 }, { 0x1000, 0x34 }, { 0x42FE, 0xA0 }, { 0x1000, 0x34 },
+        { 0x42FF, 0x30 }, { 0x1000, 0x34 } },
+      { X, X, X, X }, { 0, 1, 2, 3, 0x34, 5, 6, 7 }, 0x0000, 0x00 },
+   { "17: 4 KiB of RAM at $5000", 17, -1, 16, 4, { { 0x5FFF, 0x5A } },
+      { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0x5FFF, 0x5A },
+   { "27: the address selects CHR", 27, -1, 2, 1, { { 0x8001, 0 } },
+      { 0, 1, 2, 3 }, { 4, 5, 6, 7, 4, 5, 6, 7 }, 0x0000, 0x00 },
+   { "27: but data does at $8000", 27, -1, 2, 1, { { 0x8001, 0 }, { 0x8000, 0 } },
+      { 0, 1, 2, 3 }, { 0, 1, 2, 3, 0, 1, 2, 3 }, 0x0000, 0x00 },
+   { "27: a VRC4 with 9 bits for a bank of CHR", 27, -1, 16, 64,
+      { { 0x8000, 3 }, { 0xA000, 7 }, { 0xB000, 5 }, { 0xB001, 0x12 }, { 0xE002, 9 }, { 0xE003, 1 } },
+      { 3, 7, 30, 31 }, { 0x125, X, X, X, X, X, X, 0x19 }, 0x0000, 0x00 }
 };
 
 /* The CHR register is not written by the game the state is loaded into. */
@@ -519,7 +549,13 @@ static const case_t irqs[] = {
       { 0x01, X, X, X }, { X, X, X, X, X, X, X, X }, 0x0000, 0x00 },
    { "168: none while held back", 168, -1, 4, 0,
       { { 0xC001, 0xFF } },
-      { 0x00, X, X, X }, { X, X, X, X, X, X, X, X }, 0x0000, 0x00 }
+      { 0x00, X, X, X }, { X, X, X, X, X, X, X, X }, 0x0000, 0x00 },
+   { "17: counts cycles up", 17, -1, 16, 4, { { 0x4502, 0 }, { 0x4503, 0xFF } },
+      { 1, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "17: none once off", 17, -1, 16, 4, { { 0x4502, 0 }, { 0x4503, 0xFF }, { 0x4501, 0 } },
+      { 0, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "17: one for each byte of a disk", 17, -1, 16, 4, { { 0x4025, 0xC0 } },
+      { 1, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 }
 };
 
 /* ---- frontend ---- */
@@ -581,6 +617,9 @@ static unsigned pressed[2]; /* by port, a bit for each button */
 static int16_t input_state_cb(unsigned port, unsigned dev, unsigned idx, unsigned id)
 {
    (void)idx;
+   if (dev == RETRO_DEVICE_POINTER)
+      return id == RETRO_DEVICE_ID_POINTER_PRESSED ? 1
+            : id == RETRO_DEVICE_ID_POINTER_X ? 0 : 0x4000;
    return port < 2 && dev == RETRO_DEVICE_JOYPAD && id < 16 && (pressed[port] >> id & 1);
 }
 
@@ -589,6 +628,7 @@ static void log_cb(enum retro_log_level level, const char *fmt, ...)
    (void)level; (void)fmt;
 }
 
+static retro_keyboard_event_t type_key;
 static int switches_on; /* two of the eight of a Vs. System */
 
 static bool env_cb(unsigned cmd, void *data)
@@ -604,6 +644,9 @@ static bool env_cb(unsigned cmd, void *data)
          return true;
       case RETRO_ENVIRONMENT_GET_LOG_INTERFACE:
          ((struct retro_log_callback *)data)->log = log_cb;
+         return true;
+      case RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK:
+         type_key = ((struct retro_keyboard_callback *)data)->callback;
          return true;
       case RETRO_ENVIRONMENT_GET_VARIABLE:
       {
@@ -635,6 +678,7 @@ static unsigned call; /* called after the writes, if not 0 */
 static void (*own_code)(void); /* if set, what the image does after the writes */
 static int battery;
 static unsigned chr_ram; /* NES 2.0 header byte 11 */
+static const unsigned char *trainer; /* 16 bytes that go before PRG as part of 512, or NULL */
 static int vs;           /* if set, for the Vs. System, with these for 13 and 15 */
 static unsigned vs_type, vs_sticks;
 
@@ -734,7 +778,8 @@ static int write_rom(const case_t *t)
       0xA9, 0x01, 0x85, IRQ_SEEN, 0x8D, 0x00, 0xE0, 0x40 };
    size_t prg          = (size_t)t->prg * 0x4000;
    size_t chr          = (size_t)t->chr * 0x2000;
-   unsigned char *rom  = (unsigned char *)calloc(1, 16 + prg + chr);
+   size_t head         = trainer ? 16 + 512 : 16;
+   unsigned char *rom  = (unsigned char *)calloc(1, head + prg + chr);
    unsigned bank;
    int ok;
 
@@ -750,6 +795,11 @@ static int write_rom(const case_t *t)
    rom[7] = (unsigned char)(t->mapper & 0xF0);
    if (battery)
       rom[6] |= 0x02;
+   if (trainer)
+   {
+      rom[6] |= 0x04;
+      memcpy(rom + 16, trainer, 16);
+   }
    if (t->submapper >= 0)
    {
       rom[7] |= 0x08;
@@ -765,7 +815,7 @@ static int write_rom(const case_t *t)
    }
    for (bank = 0; bank < prg / PRG_BANK; bank++)
    {
-      unsigned char *p = rom + 16 + bank * PRG_BANK;
+      unsigned char *p = rom + head + bank * PRG_BANK;
       memcpy(p + PROGRAM, code, sizeof(code));
       memcpy(p + 0x1F00, boot, sizeof(boot));
       memcpy(p + 0x1F80, irq, sizeof(irq));
@@ -780,11 +830,11 @@ static int write_rom(const case_t *t)
    }
    for (bank = 0; bank < chr / CHR_BANK; bank++)
    {
-      unsigned char *p = rom + 16 + prg + bank * CHR_BANK;
+      unsigned char *p = rom + head + prg + bank * CHR_BANK;
       p[0] = (unsigned char)bank;
       p[1] = (unsigned char)(bank >> 8);
    }
-   ok = write_file(ROM_NAME, rom, 16 + prg + chr);
+   ok = write_file(ROM_NAME, rom, head + prg + chr);
    free(rom);
    return ok;
 }
@@ -1299,13 +1349,47 @@ static void test_latch(void)
       { { 0x8000, 0 }, { 0x8001, 0x14 }, { 0x8000, 1 }, { 0x8001, 0x18 },
         { 0x8000, 2 }, { 0x8001, 0x20 }, { 0x8000, 4 }, { 0x8001, 0x24 } },
       { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 };
+   static const case_t copier = { "17: a tile selects a bank of its half", 17, -1, 16, 16,
+      { { 0x4500, 0x43 }, { 0x4510, 0x14 }, { 0x4512, 0x18 }, { 0x4514, 0x20 }, { 0x4516, 0x24 } },
+      { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 };
    int ok;
 
    own_code = latch_code;
    ok       = play(&t) && ram(0x0041) == 0x18 && ram(0x0042) == 0x20;
-   own_code = NULL;
    c.unload_game();
    check(ok, t.name);
+   ok       = play(&copier) && ram(0x0041) == 0x18 && ram(0x0042) == 0x20;
+   own_code = NULL;
+   c.unload_game();
+   check(ok, copier.name);
+}
+
+/* A trainer runs before the game: called at its fourth byte, or started at its
+ * first, wherever it is. Here it counts, then goes on with the game. */
+static void test_trainer(void)
+{
+   static const unsigned char program[16] = {
+      0x50, 0x05, 0xEA,                         /* bvc to the last part */
+      0xE6, 0x41, 0x60, 0xEA,                   /* inc $41; rts */
+      0xE6, 0x41, 0xE6, 0x41, 0x6C, 0xFC, 0xFF }; /* twice; jmp ($FFFC) */
+   static const case_t t[] = {
+      { "6: a trainer is called", 6, -1, 16, 4, { { 0x0042, 1 } },
+         { 0, 1, 14, 15 }, { X, X, X, X, X, X, X, X }, 0, 1 },
+      { "17: a trainer is started", 17, -1, 16, 4, { { 0x0042, 1 } },
+         { 28, 29, 30, 31 }, { X, X, X, X, X, X, X, X }, 0, 2 },
+      { "17: a trainer at $5E00", 17, 2, 16, 4, { { 0x0042, 1 } },
+         { 28, 29, 30, 31 }, { X, X, X, X, X, X, X, X }, 0, 2 } };
+   unsigned i;
+
+   trainer = program;
+   for (i = 0; i < 3; i++) /* RAM is filled with $FF at first */
+   {
+      int ok = play(&t[i]) && as_expected(&t[i])
+            && ram(0x0041) == ((0xFF + (unsigned)t[i].extra_value) & 0xFF);
+      c.unload_game();
+      check(ok, t[i].name);
+   }
+   trainer = NULL;
 }
 
 /* Selects a game, and starts it through $FFFC. That runs this once more. */
@@ -1616,6 +1700,217 @@ static void test_state_ram(void)
    battery = 0;
 }
 
+/* Tile 0 of each of the four banks has another color, or none, and the row of the
+ * nametable selects one of them. */
+static void quarters_code(void)
+{
+   static const unsigned char colors[] = { 0x0F, 0x16, 0x2A, 0x12 };
+   unsigned i, loop;
+   for (i = 0; i < 4; i++)
+   {
+      ppu_addr(0x2000 + i * 0x100);             /* selects a bank for $0000 */
+      fill(0x0000, 8, (i & 1) ? 0xFF : 0);
+      fill(0x0008, 8, (i & 2) ? 0xFF : 0);
+   }
+   for (i = 0; i < 4; i++)
+   {
+      ppu_addr(0x3F00 + i);
+      store(0x2007, colors[i]);
+      fill(0x2000 + i * 0x100, 0x100, 0);
+   }
+   loop = CODE + pc;
+   op_abs(0x2C, 0x2002);
+   op(0x10, 0xFB);
+   store(0x2005, 0x00);
+   store(0x2005, 0x00);
+   store(0x2001, 0x0A);
+   op_abs(0x4C, loop);
+}
+
+/* The 18 bits of the tablet: the first 8 to $0041, then to $0042, then two */
+static void tablet_code(void)
+{
+   unsigned i, loop;
+   loop = CODE + pc;
+   store(0x4016, 0x00);
+   store(0x4016, 0x01);
+   for (i = 0; i < 3; i++)
+   {
+      unsigned next;
+      op(0xA2, i < 2 ? 8 : 2);
+      next = pc;
+      store(0x4016, 0x03);
+      op_abs(0xAD, 0x4017);
+      op(0x29, 0x08);
+      op(0xC9, 0x01);                           /* carry set if it is 0 */
+      op(0x26, 0x44 + i);
+      store(0x4016, 0x01);
+      op(0xCA, 0xD0);
+      code[pc] = (unsigned char)(next - pc - 1);
+      pc++;
+   }
+   for (i = 0; i < 3; i++)
+   {
+      op(0xA5, 0x44 + i);
+      op(0x49, 0xFF);
+      op(0x85, 0x41 + i);
+   }
+   op_abs(0x4C, loop);
+}
+
+static void test_tablet(void)
+{
+   static const case_t t[] = {
+      { "96: the quarters of a nametable have their tiles", 96, -1, 4, 0, { { 0x8000, 0 } },
+         { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+      { "96: the tablet", 96, -1, 4, 0, { { 0x8000, 0 } },
+         { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 } };
+   int ok;
+
+   own_code = quarters_code;
+   ok       = play(&t[0]) && pixels[0] == pixels[1] && pixels[2] == pixels[3]
+         && pixels[0] != pixels[2];
+   c.unload_game();
+   check(ok, t[0].name);
+
+   /* in the middle, and three quarters down */
+   own_code = tablet_code;
+   ok       = play(&t[1]) && ram(0x0041) == 128 && ram(0x0042) >= 170 && ram(0x0042) <= 184
+         && (ram(0x0043) & 3) == 3;
+   own_code = NULL;
+   c.unload_game();
+   check(ok, t[1].name);
+}
+
+/* Counts the changes of the bit that the barcode reader gives */
+static void barcode_code(void)
+{
+   unsigned loop;
+   store(0x0041, 0x00);
+   store(0x0042, 0x00);
+   loop = CODE + pc;
+   op_abs(0xAD, 0x6000);
+   op(0x29, 0x08);
+   op(0xC5, 0x42);
+   op(0xF0, 0x04);
+   op(0x85, 0x42);
+   op(0xE6, 0x41);
+   op_abs(0x4C, loop);
+}
+
+static void test_barcode(void)
+{
+   static const case_t t = { "157: a barcode that is typed", 157, -1, 16, 0, { { 0x8008, 0 } },
+      { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 };
+   static const char *const typed[] = { "4006381333931", "400638133393", "96385074", "12345" };
+   static const unsigned changes[] = { 62, 62, 46, 0 }; /* 30 bars, or 22 */
+   unsigned i;
+   int ok;
+
+   type_key = NULL;
+   own_code = barcode_code;
+   ok       = play(&t) && type_key;
+   own_code = NULL;
+   for (i = 0; ok && i < 4; i++)
+   {
+      const char *digit;
+      unsigned before = ram(0x0041);
+      int frames;
+      for (digit = typed[i]; *digit; digit++)
+         type_key(true, RETROK_0 + (*digit - '0'), 0, 0);
+      type_key(true, RETROK_RETURN, 0, 0);
+      for (frames = 0; frames < 12; frames++)
+         c.run();
+      ok = ((ram(0x0041) - before) & 0xFF) == changes[i];
+   }
+   c.unload_game();
+   check(ok, t.name);
+}
+
+/* What is written to the EEPROMs of the reader and of a game: pairs of the low
+ * byte of a register at $8000, and data */
+static unsigned char pairs[2][256];
+static unsigned pair_count;
+
+static void pair(unsigned reg, unsigned data)
+{
+   pairs[0][pair_count]   = (unsigned char)reg;
+   pairs[1][pair_count++] = (unsigned char)data;
+}
+
+/* The lines of the first are both in $800D; of the second, the clock is in $8000 */
+static void serial(int second, unsigned sda, unsigned scl)
+{
+   if (!second)
+      pair(0x0D, sda << 6 | scl << 5);
+   else
+   {
+      pair(0x00, 0x00);
+      pair(0x0D, sda << 6);
+      pair(0x00, scl << 3);
+   }
+}
+
+static void serial_write(int second, const unsigned char *bytes, unsigned count)
+{
+   unsigned i;
+   int bit;
+   serial(second, 1, 1);
+   pair(0x0D, second ? 0 : 0x20);               /* start */
+   for (i = 0; i < count; i++)
+      for (bit = 8; bit >= 0; bit--)
+      {
+         unsigned sda = bit ? bytes[i] >> (bit - 1) & 1 : 1;
+         if (!second)
+            serial(0, sda, 0);
+         serial(second, sda, 1);
+      }
+   pair(second ? 0x00 : 0x0D, 0x00);
+   pair(0x0D, 0x00);
+   pair(second ? 0x00 : 0x0D, second ? 0x08 : 0x20);
+   pair(0x0D, second ? 0x40 : 0x60);            /* stop */
+   pair(0x00, 0x00);
+}
+
+static void serial_code(void)
+{
+   unsigned i, loop;
+   unsigned const table = CODE + pc + 22;
+   op(0xA2, 0x00);
+   loop = CODE + pc;
+   op_abs(0xBC, table);
+   op_abs(0xBD, table + pair_count);
+   op_abs(0x99, 0x8000);
+   op(0xE8, 0xE0);
+   code[pc++] = (unsigned char)pair_count;
+   op(0xF0, 0x03);
+   op_abs(0x4C, loop);
+   op_abs(0x4C, CODE + pc);
+   for (i = 0; i < pair_count * 2; i++)
+      code[pc++] = pairs[i >= pair_count][i % pair_count];
+}
+
+static void test_two_eeproms(void)
+{
+   static const case_t t = { "157: both EEPROMs are saved", 157, -1, 16, 0, { { 0x8008, 0 } },
+      { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 };
+   static const unsigned char first[]  = { 0xA0, 0x21, 0xA5 };
+   static const unsigned char second[] = { 0x22 << 1, 0x5A };
+   const unsigned char *save;
+   int ok;
+
+   pair_count = 0;
+   serial_write(0, first, 3);
+   serial_write(1, second, 2);
+   own_code = serial_code;
+   ok       = play(&t) && c.get_memory_size(RETRO_MEMORY_SAVE_RAM) == 0x200;
+   own_code = NULL;
+   save     = ok ? (const unsigned char *)c.get_memory_data(RETRO_MEMORY_SAVE_RAM) : NULL;
+   ok       = save && save[0x121] == 0xA5 && save[0x22] == 0x5A;
+   c.unload_game();
+   check(ok, t.name);
+}
+
 /* A reset changes the pads that are read in place of two bits of PRG. */
 static void test_pads(void)
 {
@@ -1758,7 +2053,11 @@ int main(int argc, char **argv)
    test_vs_inputs();
    test_vs_ppu();
    test_reads();
+   test_tablet();
+   test_barcode();
+   test_two_eeproms();
    test_latch();
+   test_trainer();
    test_restart();
    test_shared();
    test_shared_rom();

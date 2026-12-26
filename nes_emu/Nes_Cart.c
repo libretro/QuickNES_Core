@@ -42,6 +42,8 @@ void nes_cart_init( nes_cart_t* cart )
 	cart->mapper = 0;
 	cart->submapper = 0;
 	memset( &cart->vs, 0, sizeof cart->vs );
+	cart->chr_loaded_size = 0;
+	cart->trainer = NULL;
 }
 
 void nes_cart_clear( nes_cart_t* cart )
@@ -91,6 +93,9 @@ static int32_t chr_ram_size( nes_cart_t const* cart, uint8_t const* in )
 	
 	switch ( mapper ) /* whatever the header says */
 	{
+	case 6:
+	case 8:
+	case 17:  return 0x40000;
 	case 168: return 0x10000;
 	case 218: return 0x800; /* that of the nametables */
 	}
@@ -108,7 +113,8 @@ static int32_t chr_ram_size( nes_cart_t const* cart, uint8_t const* in )
 	case 13: return 0x4000;
 	case 28:
 	case 29:
-	case 30: return 0x8000;
+	case 30:
+	case 96: return 0x8000;
 	}
 	return 0x2000;
 }
@@ -118,6 +124,7 @@ int nes_cart_eeprom_size( nes_cart_t const* cart )
 	switch ( nes_cart_mapper_code( cart ) )
 	{
 	case 16:  return (cart->submapper == 4) ? 0 : 0x100;
+	case 157: return 0x200;
 	case 159: return 0x80;
 	case 164: return 0x200;
 	}
@@ -169,6 +176,7 @@ nes_err_t nes_cart_load_ines( nes_cart_t* cart, const void* data, size_t size, i
 	size_t pos = ines_header_size;
 	size_t prg_size, chr_size;
 	unsigned flags, flags2;
+	int is_copier;
 	
 	nes_cart_clear( cart );
 	
@@ -200,8 +208,8 @@ nes_err_t nes_cart_load_ines( nes_cart_t* cart, const void* data, size_t size, i
 		flags2 = 0;
 	}
 	
-	if ( flags & 0x04 ) /* skip trainer */
-		pos += 512;
+	if ( flags & 0x04 )
+		pos += nes_trainer_size;
 	
 	prg_size *= 16 * 1024;
 	chr_size *= 8 * 1024;
@@ -213,7 +221,8 @@ nes_err_t nes_cart_load_ines( nes_cart_t* cart, const void* data, size_t size, i
 	cart->mapper = flags2 * 0x100 + flags;
 	cart->submapper = ((flags2 & 0x0C) == 0x08) ? in [8] >> 4 : 0;
 	
-	if ( borrow && size - pos - prg_size >= prg_padding )
+	is_copier = NES_CART_IS_COPIER( nes_cart_mapper_code( cart ) );
+	if ( borrow && !is_copier && size - pos - prg_size >= prg_padding )
 	{
 		/* enough of the image follows the PRG to stand in for its padding */
 		cart->prg = in + pos;
@@ -221,7 +230,7 @@ nes_err_t nes_cart_load_ines( nes_cart_t* cart, const void* data, size_t size, i
 	}
 	else
 	{
-		uint8_t* p = (uint8_t*) malloc( prg_size + prg_padding + chr_size );
+		uint8_t* p = (uint8_t*) malloc( prg_size + prg_padding + chr_size + nes_trainer_size );
 		if ( !p )
 			return "Out of memory";
 		memcpy( p, in + pos, prg_size );
@@ -230,12 +239,28 @@ nes_err_t nes_cart_load_ines( nes_cart_t* cart, const void* data, size_t size, i
 		cart->owned = p;
 		cart->prg = p;
 		cart->chr = p + prg_size + prg_padding;
+		if ( flags & 0x04 )
+		{
+			p += prg_size + prg_padding + chr_size;
+			memcpy( p, in + pos - nes_trainer_size, nes_trainer_size );
+			cart->trainer = p;
+		}
 	}
 	cart->prg_size = (int32_t) prg_size;
 	cart->chr_size = (int32_t) chr_size;
+	if ( is_copier )
+	{
+		cart->chr_loaded_size = cart->chr_size;
+		cart->chr_size = 0;
+		if ( (flags2 & 0x0C) != 0x08 )
+			cart->submapper = (nes_cart_mapper_code( cart ) == 6);
+	}
 	
 	if ( flags2 ) /* not if it was garbage */
 		nes_vs_identify( &cart->vs, in, &cart->mapper, cart->prg, cart->prg_size, cart->chr, cart->chr_size );
+	
+	if ( (flags2 & 0x0C) == 0x08 && nes_cart_mapper_code( cart ) == 157 )
+		cart->submapper = (in [10] & 0xF0) ? 0 : nes_datach_one_eeprom;
 	
 	/* 191 has a register if there is CHR ROM for it to select */
 	if ( (flags2 & 0x0C) != 0x08 && nes_cart_mapper_code( cart ) == 191 )

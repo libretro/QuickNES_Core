@@ -524,6 +524,29 @@ static void palette_switch_deinit(void)
    palette_opt_values             = NULL;
 }
 
+static void show_message(const char *text)
+{
+   if (libretro_msg_interface_version >= 1)
+   {
+      struct retro_message_ext msg;
+      msg.msg      = text;
+      msg.duration = 2000;
+      msg.priority = 1;
+      msg.level    = RETRO_LOG_INFO;
+      msg.target   = RETRO_MESSAGE_TARGET_OSD;
+      msg.type     = RETRO_MESSAGE_TYPE_NOTIFICATION_ALT;
+      msg.progress = -1;
+      environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE_EXT, &msg);
+   }
+   else
+   {
+      struct retro_message msg;
+      msg.msg    = text;
+      msg.frames = 120;
+      environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &msg);
+   }
+}
+
 static void palette_switch_set_index(int index)
 {
    struct retro_variable var;
@@ -538,26 +561,7 @@ static void palette_switch_set_index(int index)
    var.value = palette_opt_values[index].value;
    environ_cb(RETRO_ENVIRONMENT_SET_VARIABLE, &var);
 
-   /* Display notification message */
-   if (libretro_msg_interface_version >= 1)
-   {
-      struct retro_message_ext msg;
-      msg.msg      = palette_labels[index];
-      msg.duration = 2000;
-      msg.priority = 1;
-      msg.level    = RETRO_LOG_INFO;
-      msg.target   = RETRO_MESSAGE_TARGET_OSD;
-      msg.type     = RETRO_MESSAGE_TYPE_NOTIFICATION_ALT;
-      msg.progress = -1;
-      environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE_EXT, &msg);
-   }
-   else
-   {
-      struct retro_message msg;
-      msg.msg    = palette_labels[index];
-      msg.frames = 120;
-      environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &msg);
-   }
+   show_message(palette_labels[index]);
 }
 
 /* ========================================
@@ -1355,6 +1359,55 @@ static int vs_buttons(void)
    return pressed;
 }
 
+/* The pen of a drawing tablet is a mouse or a finger on the screen. */
+static void update_pen(void)
+{
+   const int left   = use_overscan_h ? 0 : 8;
+   const int top    = use_overscan_v ? 0 : 8;
+   const int width  = nes_emu_image_width  - left * 2;
+   const int height = nes_emu_image_height - top  * 2;
+   const int x = input_state_cb(0, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_X) + 0x8000;
+   const int y = input_state_cb(0, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_Y) + 0x8000;
+   nes_emu_set_pen(emu, left + x * width / 0x10000, top + y * height / 0x10000,
+         input_state_cb(0, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_PRESSED) != 0);
+}
+
+/* The digits of a barcode are typed, then sent with return. */
+static char barcode[13 + 1];
+
+static void RETRO_CALLCONV keyboard_cb(bool down, unsigned key, uint32_t character, uint16_t modifiers)
+{
+   size_t const length = strlen(barcode);
+   int digit = -1;
+   (void)character;
+   (void)modifiers;
+
+   if (!down || !emu || !nes_emu_cart(emu) || !nes_emu_has_barcodes(emu))
+      return;
+
+   if (key >= RETROK_0 && key <= RETROK_9)
+      digit = (int)(key - RETROK_0);
+   else if (key >= RETROK_KP0 && key <= RETROK_KP9)
+      digit = (int)(key - RETROK_KP0);
+
+   if (digit >= 0 && length < sizeof(barcode) - 1)
+   {
+      barcode[length]     = (char)('0' + digit);
+      barcode[length + 1] = '\0';
+      show_message(barcode);
+   }
+   else if (key == RETROK_BACKSPACE && length)
+   {
+      barcode[length - 1] = '\0';
+      show_message(length > 1 ? barcode : "-");
+   }
+   else if ((key == RETROK_RETURN || key == RETROK_KP_ENTER) && length)
+   {
+      show_message(nes_emu_scan_barcode(emu, barcode) ? "Barcode scanned" : "Not a barcode: 7, 8, 12 or 13 digits");
+      barcode[0] = '\0';
+   }
+}
+
 static void update_input(int pads[MAX_PLAYERS])
 {
    unsigned p;
@@ -1437,6 +1490,9 @@ static void update_input(int pads[MAX_PLAYERS])
             pads[p] &= ~(JOY_LEFT | JOY_RIGHT);
       }
    }
+
+   if (nes_emu_has_tablet(emu))
+      update_pen();
 
    if (nes_emu_vs_ppu(emu))
    {
@@ -1943,6 +1999,14 @@ bool retro_load_game(const struct retro_game_info *info)
    {
       close_game();
       return false;
+   }
+
+   barcode[0] = '\0';
+   if (nes_emu_has_barcodes(emu))
+   {
+      struct retro_keyboard_callback keyboard;
+      keyboard.callback = keyboard_cb;
+      environ_cb(RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK, &keyboard);
    }
 
    vs_coin_frames[0] = vs_coin_frames[1] = 0;

@@ -50,7 +50,8 @@ typedef struct nes_core
 	int sram_present;
 	int joypad_read_count;
 	uint32_t current_joypad [2];
-	uint8_t vs_lines [2]; /* what $4016 and $4017 have besides on a Vs. System, else 0 */
+	uint8_t port_lines [2]; /* what $4016 and $4017 have besides the pads */
+	uint8_t tablet [3];     /* pen: across, down, and bit 7 touches, bit 6 pressed */
 	
 	/* APU and Joypad */
 	joypad_state_t joypad;

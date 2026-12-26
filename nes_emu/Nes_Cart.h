@@ -22,11 +22,18 @@ typedef struct nes_cart
 	int32_t chr_ram_size;
 	unsigned submapper; /* NES 2.0 submapper number, 0 if there is none */
 	nes_vs_t vs;
+	
+	/* Copiers have RAM in place of ROM: 'owned' isn't NULL then, so PRG can be
+	written, and what CHR there is in the file is only what's in RAM at first. */
+	int32_t chr_loaded_size;
+	const uint8_t* trainer; /* nes_trainer_size bytes, or NULL */
 } nes_cart_t;
 
 extern const char nes_cart_not_ines_file [];
 
 void nes_cart_init( nes_cart_t* );
+
+enum { nes_trainer_size = 0x200 };
 
 /* Load iNES file image. With 'borrow' set the caller keeps 'data' alive and
 unchanged for as long as the cartridge is loaded, and the cartridge reads
@@ -63,6 +70,12 @@ void nes_cart_write_flash( nes_cart_t const*, int32_t addr, int data );
 /* Size of the serial EEPROM, 0 if it has none. Its contents are at the start of
 save RAM. */
 int nes_cart_eeprom_size( nes_cart_t const* );
+
+/* Submapper given to a 157 whose header says that the game has no EEPROM */
+enum { nes_datach_one_eeprom = 1 };
+
+/* Whether it is what a copier has in its memory */
+#define NES_CART_IS_COPIER( code ) ((code) == 6 || (code) == 8 || (code) == 17)
 
 /* How much at the end of CHR RAM a battery keeps, in place of other RAM */
 int nes_cart_saved_chr_size( nes_cart_t const* );

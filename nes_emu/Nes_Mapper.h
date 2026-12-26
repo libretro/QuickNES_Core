@@ -493,6 +493,42 @@ typedef struct m164_state
 
 NES_STATIC_ASSERT( m164_state_size_check, sizeof (m164_state_t) == 18 );
 
+typedef struct m096_state
+{
+	uint8_t bank;
+	uint8_t quarter;     /* of the nametable */
+	uint8_t bits [3];    /* of the tablet, the high ones first */
+	uint8_t next;        /* how many of them were asked for */
+	uint8_t control;     /* $4016 */
+} m096_state_t;
+
+NES_STATIC_ASSERT( m096_state_size_check, sizeof (m096_state_t) == 7 );
+
+/* Super Magic Card, a copier */
+typedef struct smc_state
+{
+	uint16_t irq_count;
+	uint16_t disk_count;   /* in PPU clocks */
+	uint8_t  irq_enabled;
+	uint8_t  irq_pending;
+	uint8_t  disk_control; /* $4025 */
+	uint8_t  mode;         /* $42FC-$42FF: data bits 4 to 7, address bits 0 and 1 */
+	uint8_t  prg_mode;     /* $43FC-$43FF: the same */
+	uint8_t  chr_mode;     /* $4500 */
+	uint8_t  latch;        /* $8000-$FFFF */
+	uint8_t  chr_locked;
+	uint8_t  prg [4];
+	uint8_t  chr [12];     /* the last four are for nametables */
+} smc_state_t;
+
+NES_STATIC_ASSERT( smc_state_size_check, sizeof (smc_state_t) == 28 );
+
+typedef struct smc_mapper
+{
+	smc_state_t s;
+	nes_time_t last_time;
+} smc_mapper_t;
+
 typedef struct m178_state
 {
 	uint8_t regs [4];
@@ -573,6 +609,7 @@ struct nes_mapper
 	
 	int channel_count; /* number of sound channels */
 	int full_reset;    /* how the last reset was; for boards that count the others */
+	nes_addr_t start;  /* where a reset starts, if not at what $FFFC has, else 0 */
 	
 	union
 	{
@@ -587,6 +624,8 @@ struct nes_mapper
 		mapper015_state_t m015;
 		m164_state_t m164;
 		m178_mapper_t m178;
+		smc_mapper_t smc;
+		m096_state_t m096;
 		namco106_mapper_t namco106;
 		vrc2_mapper_t vrc2;
 		vrc6_mapper_t vrc6;
@@ -638,5 +677,10 @@ enum
 /* Index of last PRG/CHR bank. Last_bank selects last bank, last_bank - 1
 selects next-to-last bank, etc. */
 enum { last_bank = -1 };
+
+/* Put a card with a barcode in the reader of a game that has one. It takes 13 or
+8 digits, or one less, and then adds the check digit. Returns 0 if there is no
+reader or it's not such a code. */
+int nes_mapper_scan_barcode( nes_mapper_t*, char const* digits );
 
 #endif

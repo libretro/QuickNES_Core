@@ -44,6 +44,8 @@ typedef uint32_t ppu_cache_t;
 /* What tiles_by_row can be */
 enum { nes_ppu_rows_select_chr = 1 }; /* for sprites it's the half of the screen */
 enum { nes_ppu_one_plane = 2 }; /* tiles use one plane, the second in odd columns */
+enum { nes_ppu_quarters_select_chr = 3 }; /* only for the first pattern table, which is
+	then 4K of 16K, by eights of rows; for sprites it's the first 4K */
 
 typedef struct nes_ppu
 {
@@ -171,6 +173,7 @@ typedef struct nes_ppu
 	
 	/* If set, called for writes to CHR ROM, which change nothing there */
 	void (*chr_rom_written)( struct nes_core*, int addr );
+	void (*vram_addressed)( struct nes_core*, int addr ); /* by $2006 */
 	
 	int32_t chr_write_start; /* chr_ram_start, or above everything if a mapper protects the RAM */
 	

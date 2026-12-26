@@ -278,6 +278,17 @@ void nes_emu_set_palette_range( nes_emu_t* e, int begin, int end )
 	e->host_palette_size = end - e->emu.ppu.palette_begin;
 }
 
+void nes_emu_set_pen( nes_emu_t* e, int x, int y, int pressed )
+{
+	uint8_t* const pen = e->emu.tablet;
+	int const down = y * 256 / 240 - 12;
+	/* above this is the frame of the tablet, which only gives presses */
+	int const touches = y >= 48 || pressed;
+	pen [0] = (uint8_t) (x * 240 / 256 + 8);
+	pen [1] = (uint8_t) ((down < 0) ? 0 : down);
+	pen [2] = (uint8_t) ((touches ? 0x80 : 0) | (pressed ? 0x40 : 0));
+}
+
 void nes_emu_emulate_frame( nes_emu_t* e, int joypad1, int joypad2 )
 {
 	nes_emu_frame_t* const f = &e->frame;

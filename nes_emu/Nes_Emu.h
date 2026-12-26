@@ -212,8 +212,18 @@ bytes), NULL if it doesn't. Call nes_emu_flash_loaded after changing it. */
 /* Set the switches and what is pressed of nes_vs_coin_1, nes_vs_coin_2 and
 nes_vs_service, for the frames that follow. Only for a game for the Vs. System. */
 #define nes_emu_set_vs( e, switches, pressed ) ((void) (\
-	(e)->emu.vs_lines [0] = (uint8_t) (NES_VS_SWITCHES_4016( switches ) | (pressed)),\
-	(e)->emu.vs_lines [1] = (uint8_t) NES_VS_SWITCHES_4017( switches )))
+	(e)->emu.port_lines [0] = (uint8_t) (NES_VS_SWITCHES_4016( switches ) | (pressed)),\
+	(e)->emu.port_lines [1] = (uint8_t) NES_VS_SWITCHES_4017( switches )))
+
+/* Whether the game has a drawing tablet, or a barcode reader */
+#define nes_emu_has_tablet( e ) (nes_cart_mapper_code( nes_emu_cart( e ) ) == 96)
+#define nes_emu_has_barcodes( e ) (nes_cart_mapper_code( nes_emu_cart( e ) ) == 157)
+
+/* Where the pen is on the screen (0 to 255, 0 to 239) and whether it's pressed */
+void nes_emu_set_pen( nes_emu_t*, int x, int y, int pressed );
+
+/* See nes_mapper_scan_barcode() */
+#define nes_emu_scan_barcode( e, digits ) nes_mapper_scan_barcode( &(e)->emu.mapper, digits )
 
 /* Size of the EEPROM that takes the place of battery RAM, or 0 */
 #define nes_emu_eeprom_size( e ) (nes_cart_eeprom_size( nes_emu_cart( e ) ))

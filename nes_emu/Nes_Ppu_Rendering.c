@@ -106,6 +106,29 @@ static void restore_left( nes_ppu_t* ppu, int count )
 	}
 }
 
+/* Shows one of four banks in the first pattern table. The second always has the
+last of them. */
+static void select_quarter( nes_ppu_t* ppu, int quarter )
+{
+	enum { bank_size = 0x1000 };
+	enum { pages = bank_size / nes_ppu_chr_page_size };
+	ptrdiff_t const first = ppu->chr_pages [pages] - 2 * bank_size; /* the last is at $1000 */
+	int i;
+	for ( i = 0; i < pages; i++ )
+		ppu->chr_pages [i] = first + quarter * (ptrdiff_t) bank_size;
+}
+
+/* Calls draw with the banks for sprites */
+static void draw_first_quarter( nes_ppu_t* ppu, int begin, int end, void (*draw)( nes_ppu_t*, int, int ) )
+{
+	ptrdiff_t const saved = ppu->chr_pages [0];
+	int i;
+	select_quarter( ppu, 0 );
+	draw( ppu, begin, end );
+	for ( i = 0; i < nes_ppu_chr_addr_size / nes_ppu_chr_page_size / 2; i++ )
+		ppu->chr_pages [i] = saved;
+}
+
 /* Background */
 
 static void draw_background_( nes_ppu_t* ppu, int remain )
@@ -167,7 +190,9 @@ static void draw_background_( nes_ppu_t* ppu, int remain )
 		
 		attr_table = &nametable [0x3c0 | (addr >> 4 & 0x38)];
 		addr += left_clip;
-		if ( tiles_by_row )
+		if ( tiles_by_row == nes_ppu_quarters_select_chr )
+			select_quarter( ppu, addr >> 8 & 3 );
+		else if ( tiles_by_row )
 			bg_bank = addr >> 1 & 0x100;
 		
 		/* output pixels */
@@ -392,7 +417,8 @@ static void check_sprite_hit( nes_ppu_t* ppu, int begin, int end )
 	while ( skip != final );
 }
 
-/* Calls draw with the pattern tables that are for each half of the screen */
+/* Calls draw with the pattern tables that are for each half of the screen, or
+the banks that are for sprites */
 static void draw_halves( nes_ppu_t* ppu, int begin, int end, void (*draw)( nes_ppu_t*, int, int ) )
 {
 	enum { pages = nes_ppu_chr_addr_size / nes_ppu_chr_page_size };
@@ -400,6 +426,11 @@ static void draw_halves( nes_ppu_t* ppu, int begin, int end, void (*draw)( nes_p
 	uint8_t* const pixels = ppu->scanline_pixels;
 	ptrdiff_t saved [pages];
 	int half;
+	if ( ppu->tiles_by_row == nes_ppu_quarters_select_chr )
+	{
+		draw_first_quarter( ppu, begin, end, draw );
+		return;
+	}
 	memcpy( saved, ppu->chr_pages, sizeof saved );
 	for ( half = 0; half < 2; half++ )
 	{
@@ -459,14 +490,25 @@ void nes_ppu_draw_scanlines( nes_ppu_t* ppu, int start, int count,
 		
 		if ( draw_mode & bg_mask )
 		{
-			draw_background_( ppu, count );
+			if ( ppu->tiles_by_row == nes_ppu_quarters_select_chr )
+			{
+				ptrdiff_t const saved = ppu->chr_pages [0];
+				int i;
+				draw_background_( ppu, count );
+				for ( i = 0; i < nes_ppu_chr_addr_size / nes_ppu_chr_page_size / 2; i++ )
+					ppu->chr_pages [i] = saved;
+			}
+			else
+			{
+				draw_background_( ppu, count );
+			}
 			
 			if ( clip_mode == bg_mask )
 				clip_left( ppu, count );
 			
 			if ( SPRITE_HIT_POSSIBLE( ppu, start + count ) )
 			{
-				if ( ppu->tiles_by_row == nes_ppu_rows_select_chr )
+				if ( ppu->tiles_by_row & nes_ppu_rows_select_chr )
 					draw_halves( ppu, start, start + count, check_sprite_hit );
 				else
 					check_sprite_hit( ppu, start, start + count );
@@ -479,7 +521,7 @@ void nes_ppu_draw_scanlines( nes_ppu_t* ppu, int start, int count,
 			if ( clip_mode == obj_mask )
 				save_left( ppu, count );
 			
-			if ( ppu->tiles_by_row == nes_ppu_rows_select_chr )
+			if ( ppu->tiles_by_row & nes_ppu_rows_select_chr )
 				draw_halves( ppu, start, start + count, draw_sprites_ );
 			else
 				draw_sprites_( ppu, start, start + count );

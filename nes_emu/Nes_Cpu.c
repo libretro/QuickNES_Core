@@ -18,6 +18,8 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA */
 #define SET_CODE_PAGE( cpu, i, p ) \
 	((void) ((cpu)->code_map [i] = (uint8_t const*) (p) - (unsigned) (i) * nes_cpu_page_size))
 
+#ifndef NES_CPU_VT
+
 void nes_cpu_reset( nes_cpu_t* cpu, void const* unmapped_page )
 {
 	int i;
@@ -55,6 +57,8 @@ void nes_cpu_map_code( nes_cpu_t* cpu, nes_addr_t start, unsigned size, const vo
 	if ( ((nes_core_t*) cpu)->cheat_pages )
 		nes_core_patch_pages( (nes_core_t*) cpu, first_page, size / nes_cpu_page_size );
 }
+
+#endif
 
 /* Memory access. The CPU is the first member of the emulator core, which
 routes everything outside low memory. */
@@ -138,6 +142,14 @@ static void cpu_write( nes_core_t* core, nes_addr_t addr, int data, nes_time_t t
 	time += core->cpu_time_offset;
 	if ( addr < 0x4000 )
 	{
+#ifdef NES_CPU_VT
+		if ( (addr & 0xFFF0) == 0x2010 )
+		{
+			core->clock_ = time;
+			core->vt.write_ppu( &core->mapper, addr, data );
+			return;
+		}
+#endif
 		if ( (addr & 7) == 7 )
 			cpu_write_2007( core, data );
 		else
@@ -247,7 +259,11 @@ enum
 	nz |= ~in & st_z;                       \
 } while ( 0 )
 
+#ifdef NES_CPU_VT
+int nes_cpu_run_vt( nes_cpu_t* cpu, nes_time_t end )
+#else
 int nes_cpu_run( nes_cpu_t* cpu, nes_time_t end )
+#endif
 {
 	nes_core_t* const core = (nes_core_t*) cpu;
 	
@@ -318,6 +334,10 @@ loop:
 	
 	page = cpu->code_map [pc >> nes_cpu_page_bits];
 	opcode = page [pc];
+#ifdef NES_CPU_VT
+	if ( pc < 0x10000 )
+		opcode = core->vt.opcodes [opcode];
+#endif
 	pc++;
 	
 	if ( clock_count >= cpu->clock_limit )

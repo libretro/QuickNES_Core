@@ -1308,7 +1308,61 @@ static const case_t cases[] = {
    { "342: a product", 342, 0, 64, 0,
       { { 0x5001, 0x08 }, { 0x5002, 0x70 }, { 0x5003, 0x80 }, { 0x5004, 0xE0 }, { 0x5006, 0x0D },
         { 0x5007, 0x83 }, { 0x5800, 0x07 }, { 0x5801, 0x09 } },
-      { 0x10, 0x11, 0x1E, 0x1F }, { X, X, X, X, X, X, X, X }, 0x5800, 0x3F }
+      { 0x10, 0x11, 0x1E, 0x1F }, { X, X, X, X, X, X, X, X }, 0x5800, 0x3F },
+   { "256: its own registers", 256, 0, 16, 16,
+      { { 0x2012, 0x10 }, { 0x2013, 0x12 }, { 0x2014, 0x15 }, { 0x2015, 0x16 }, { 0x2016, 0x21 },
+        { 0x2017, 0x23 }, { 0x4107, 0x04 }, { 0x4108, 0x05 }, { 0x4109, 0x06 } },
+      { 0x4, 0x5, 0x1E, 0x1F }, { 0x20, 0x21, 0x22, 0x23, 0x10, 0x12, 0x15, 0x16 }, 0, 0 },
+   { "256: three banks of PRG, and swapped halves", 256, 0, 16, 16,
+      { { 0x2012, 0x10 }, { 0x2013, 0x12 }, { 0x2014, 0x15 }, { 0x2015, 0x16 }, { 0x2016, 0x21 },
+        { 0x2017, 0x23 }, { 0x4107, 0x04 }, { 0x4108, 0x05 }, { 0x4109, 0x06 }, { 0x410B, 0x40 },
+        { 0x4105, 0xC0 } },
+      { 0x6, 0x5, 0x4, 0x1F }, { 0x10, 0x12, 0x15, 0x16, 0x20, 0x21, 0x22, 0x23 }, 0, 0 },
+   { "256: outer banks", 256, 0, 64, 64,
+      { { 0x2012, 0x10 }, { 0x2013, 0x12 }, { 0x2014, 0x15 }, { 0x2015, 0x16 }, { 0x2016, 0x21 },
+        { 0x2017, 0x23 }, { 0x410A, 0x50 }, { 0x410B, 0x02 }, { 0x4107, 0x04 }, { 0x2018, 0x10 },
+        { 0x201A, 0x43 }, { 0x201A, 0x41 } },
+      { 0x54, 0x50, 0x5E, 0x5F }, { 0x120, 0x121, 0x122, 0x123, 0x110, 0x112, 0x115, 0x116 }, 0, 0 },
+   { "256: or those of an MMC3", 256, 0, 16, 16,
+      { { 0x8000, 0x46 }, { 0x8001, 0x05 }, { 0x8000, 0x02 }, { 0x8001, 0x09 }, { 0x8000, 0x00 },
+        { 0x8001, 0x07 } },
+      { 0x5, 0x0, 0x1E, 0x1F }, { 0x6, 0x7, 0x0, 0x1, 0x9, 0x0, 0x0, 0x0 }, 0, 0 },
+   { "256: unless they are off", 256, 0, 16, 16,
+      { { 0x410B, 0x08 }, { 0x8000, 0x46 }, { 0x8001, 0x05 }, { 0x8000, 0x02 }, { 0x8001, 0x09 } },
+      { 0x0, 0x0, 0x1E, 0x1F }, { 0x0, 0x1, 0x0, 0x1, 0x0, 0x0, 0x0, 0x0 }, 0, 0 },
+   { "256: other registers of CHR", 256, 1, 16, 16,
+      { { 0x2012, 0x10 }, { 0x2013, 0x12 }, { 0x2014, 0x15 }, { 0x2015, 0x16 }, { 0x2016, 0x21 },
+        { 0x2017, 0x23 }, { 0x8000, 0x01 }, { 0x8001, 0x09 } },
+      { 0x0, 0x0, 0x1E, 0x1F }, { 0x16, 0x17, 0x14, 0x15, 0x12, 0x10, 0x9, 0x21 }, 0, 0 },
+   { "256: of PRG", 256, 2, 16, 16,
+      { { 0x2012, 0x10 }, { 0x2013, 0x12 }, { 0x2014, 0x15 }, { 0x2015, 0x16 }, { 0x2016, 0x21 },
+        { 0x2017, 0x23 }, { 0x4107, 0x04 }, { 0x4108, 0x05 }, { 0x8000, 0x07 }, { 0x8001, 0x09 } },
+      { 0x9, 0x4, 0x1E, 0x1F }, { 0x20, 0x21, 0x22, 0x23, 0x10, 0x12, 0x15, 0x16 }, 0, 0 },
+   { "256: and three more kinds", 256, 3, 16, 16,
+      { { 0x2012, 0x10 }, { 0x2013, 0x12 }, { 0x2014, 0x15 }, { 0x2015, 0x16 }, { 0x2016, 0x21 },
+        { 0x2017, 0x23 } },
+      { 0x0, 0x0, 0x1E, 0x1F }, { 0x12, 0x13, 0x10, 0x11, 0x21, 0x23, 0x16, 0x15 }, 0, 0 },
+   { "256: the second of them", 256, 4, 16, 16,
+      { { 0x2012, 0x10 }, { 0x2013, 0x12 }, { 0x2014, 0x15 }, { 0x2015, 0x16 }, { 0x2016, 0x21 },
+        { 0x2017, 0x23 } },
+      { 0x0, 0x0, 0x1E, 0x1F }, { 0x16, 0x17, 0x12, 0x13, 0x15, 0x23, 0x10, 0x21 }, 0, 0 },
+   { "256: the third", 256, 5, 16, 16,
+      { { 0x2012, 0x10 }, { 0x2013, 0x12 }, { 0x2014, 0x15 }, { 0x2015, 0x16 }, { 0x2016, 0x21 },
+        { 0x2017, 0x23 } },
+      { 0x0, 0x0, 0x1E, 0x1F }, { 0x16, 0x17, 0x14, 0x15, 0x12, 0x10, 0x23, 0x21 }, 0, 0 },
+   { "408: UNROM", 408, 0, 16, 16,
+      { { 0x410B, 0x30 }, { 0xC000, 0x03 } },
+      { 0x6, 0x7, 0x1E, 0x1F }, { 0x0, 0x1, 0x0, 0x1, 0x0, 0x0, 0x0, 0x0 }, 0, 0 },
+   { "408: an MMC1", 408, 0, 16, 16,
+      { { 0x410B, 0x20 }, { 0x8000, 0x00 }, { 0x8000, 0x00 }, { 0x8000, 0x01 }, { 0x8000, 0x01 },
+        { 0x8000, 0x01 }, { 0xA000, 0x01 }, { 0xA000, 0x01 }, { 0xA000, 0x00 }, { 0xA000, 0x00 },
+        { 0xA000, 0x00 }, { 0xC000, 0x00 }, { 0xC000, 0x00 }, { 0xC000, 0x01 }, { 0xC000, 0x00 },
+        { 0xC000, 0x00 }, { 0xE000, 0x01 }, { 0xE000, 0x00 }, { 0xE000, 0x01 }, { 0xE000, 0x00 },
+        { 0xE000, 0x00 } },
+      { 0xA, 0xB, 0x1E, 0x1F }, { 0xC, 0xD, 0xE, 0xF, 0x10, 0x11, 0x12, 0x13 }, 0, 0 },
+   { "436: outer banks by two lines", 436, 0, 128, 32,
+      { { 0x4100, 0x40 }, { 0x410F, 0x00 }, { 0x4107, 0x04 } },
+      { 0x4, 0x0, 0x3E, 0x3F }, { 0x0, 0x1, 0x0, 0x1, 0x0, 0x0, 0x0, 0x0 }, 0, 0 }
 };
 
 /* The CHR register is not written by the game the state is loaded into. */
@@ -1338,6 +1392,15 @@ static const case_t back  = { "", 116, 0, 16, 32,
 
 /* where the first PRG bank would be is whether there is an interrupt */
 static const case_t irqs[] = {
+   { "256: a counter of its own", 256, 0, 16, 0,
+      { { 0x4101, 20 }, { 0x4102, 0 }, { 0x4104, 0 } },
+      { 1, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "256: with nothing to count", 256, 0, 16, 0,
+      { { 0x4101, 0 }, { 0x4102, 0 }, { 0x4104, 0 } },
+      { 0, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "256: the end of its samples", 256, 0, 16, 0,
+      { { 0x4030, 0x10 }, { 0x4012, 0x40 }, { 0x4013, 1 }, { 0x4015, 0x10 } },
+      { 1, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
    { "342: the counter of an MMC3", 342, 0, 16, 0,
       { { 0x5003, 0x80 }, { 0x5006, 0x14 }, { 0x5007, 0x80 }, { 0xC000, 9 }, { 0xC001, 0 }, { 0xE001, 0 } },
       { 1, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
@@ -1671,6 +1734,9 @@ static int write_file(const char *path, const unsigned char *data, size_t size)
 static unsigned char code[CODE_SIZE];
 static unsigned pc;
 static unsigned call; /* called after the writes, if not 0 */
+static int tiles_in_prg;       /* whether half of the 1 KiB banks in it have numbers */
+static unsigned swapped;       /* bits of its opcodes that change places, */
+static unsigned swapped_by;    /* with those so many above */
 static void (*own_code)(void); /* if set, what the image does after the writes */
 static unsigned samples;      /* bytes of a third ROM */
 static int battery;
@@ -1757,6 +1823,31 @@ static int write_program(const case_t *t)
    return pc <= sizeof(code);
 }
 
+/* Swaps bits of the opcodes in a program, as some consoles do, up to where it
+ * turns that off. */
+static void scramble(unsigned char *p, unsigned size, unsigned bits, unsigned shift)
+{
+   unsigned i = 0;
+
+   while (i < size)
+   {
+      unsigned const o = p[i];
+      unsigned const low = o & 0x1F;
+      unsigned length = 2;
+
+      if (o == 0x20 || (low >= 0x0C && low != 0x10) || low == 0x19)
+         length = 3;
+      if ((low & 0x0F) == 0x08 || (o & 0x0F) == 0x0A || o == 0x40 || o == 0x60 || !o)
+         length = 1;
+      if (low >= 0x10 && low <= 0x17)
+         length = 2;
+      p[i] = (unsigned char)((o & ~(bits | bits << shift)) | (o >> shift & bits) | (o & bits) << shift);
+      if (length == 3 && o == 0x8D && p[i + 1] == 0x1C && p[i + 2] == 0x41)
+         return;
+      i += length;
+   }
+}
+
 static int write_rom(const case_t *t)
 {
    static const unsigned char boot[] = {
@@ -1818,6 +1909,21 @@ static int write_rom(const case_t *t)
       memcpy(p + 0x1F00, boot, sizeof(boot));
       memcpy(p + 0x1F80, irq, sizeof(irq));
       p[NUMBER] = (unsigned char)bank;
+      if (swapped)
+      {
+         scramble(p + PROGRAM, pc, swapped, swapped_by);
+         scramble(p + 0x1F00, sizeof(boot), swapped, swapped_by);
+         scramble(p + 0x1F80, sizeof(irq), swapped, swapped_by);
+      }
+      if (tiles_in_prg)
+      {
+         unsigned i;
+         for (i = 0; i < 4; i++)
+         {
+            p[i * CHR_BANK]     = (unsigned char)(bank * 8 + i);
+            p[i * CHR_BANK + 1] = (unsigned char)((bank * 8 + i) >> 8);
+         }
+      }
       p[0x1F90] = 0x43;                         /* what 234 looks at */
       p[0x1F91] = 0x05;
       p[0x1FE8] = 0x31;
@@ -3857,6 +3963,120 @@ static void test_state_of_others(void)
    test_state_of(&t, &next);
 }
 
+/* Asks for 8 bits of a serial ROM */
+static void serial_rom_code(void)
+{
+   unsigned i;
+
+   store(0x4139, 4);
+   for (i = 0; i < 8; i++)
+   {
+      unsigned const bit = (0x20 >> (7 - i) & 1) << 3;
+      store(0x4139, bit);
+      store(0x4139, 2 | bit);
+   }
+   for (i = 0; i < 8; i++)
+   {
+      store(0x4139, 0);
+      store(0x4139, 2);
+      op_abs(0xAD, 0x4139);
+      op(0x29, 0x08);
+      op(0xC9, 0x08);                           /* carry is the bit */
+      op(0x26, 0x41);
+   }
+   i = CODE + pc;
+   op_abs(0x4C, i);
+}
+
+/* Copies 16 bytes from $0040 to a nametable, then reads two */
+static void short_copy_code(void)
+{
+   unsigned i;
+
+   ppu_addr(0x2000);
+   store(0x4034, 0x49);
+   store(0x4014, 0x00);
+   ppu_addr(0x2002);
+   op_abs(0xAD, 0x2007);
+   op_abs(0xAD, 0x2007);
+   op(0x85, 0x51);
+   op_abs(0xAD, 0x2007);
+   op(0x85, 0x52);
+   i = CODE + pc;
+   op_abs(0x4C, i);
+}
+
+static void test_console_chips(void)
+{
+   static const struct { case_t t; unsigned bits, by; } own[] = {
+      { { "256: opcodes with bits 4 and 5 swapped", 256, 11, 16, 16, { { 0x4107, 4 } },
+         { 4, 0, 0x1E, 0x1F }, { X, X, X, X, X, X, X, X }, 0, 0 }, 0x10, 1 },
+      { { "256: with 1 and 2, and 6 and 7", 256, 12, 16, 16, { { 0x4107, 4 } },
+         { 4, 0, 0x1E, 0x1F }, { X, X, X, X, X, X, X, X }, 0, 0 }, 0x42, 1 },
+      { { "256: with 1 and 4", 256, 13, 16, 16, { { 0x4107, 4 } },
+         { 4, 0, 0x1E, 0x1F }, { X, X, X, X, X, X, X, X }, 0, 0 }, 0x02, 3 },
+      { { "256: with 6 and 7", 256, 14, 16, 16, { { 0x4107, 4 } },
+         { 4, 0, 0x1E, 0x1F }, { X, X, X, X, X, X, X, X }, 0, 0 }, 0x40, 1 },
+      { { "256: with 5 and 6", 256, 15, 16, 16, { { 0x4107, 4 } },
+         { 4, 0, 0x1E, 0x1F }, { X, X, X, X, X, X, X, X }, 0, 0 }, 0x20, 1 },
+      { { "256: until a game turns that off", 256, 12, 16, 16, { { 0x4107, 4 }, { 0x411C, 0 }, { 0x4108, 5 } },
+         { 4, 5, 0x1E, 0x1F }, { X, X, X, X, X, X, X, X }, 0, 0 }, 0x42, 1 } };
+   static const case_t in_prg = { "256: CHR is in PRG if there is none", 256, 0, 16, 0,
+      { { 0x2012, 0x11 }, { 0x2013, 0x21 }, { 0x2016, 0x30 } },
+      { X, X, X, X }, { 0x30, 0x31, X, X, 0x11, 0x21, X, X }, 0, 0 };
+   static const case_t samples8 = { "256: samples of 8 bits", 256, 0, 16, 16,
+      { { 0x4030, 0x10 }, { 0x4012, 0x40 }, { 0x4013, 0xFF }, { 0x4015, 0x10 } },
+      { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 };
+   static const case_t copy = { "256: a copy of 16 bytes to VRAM", 256, 0, 16, 16, { { 0x42, 0x5A }, { 0x43, 0xC3 } },
+      { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 };
+   static const case_t bits = { "408: a ROM that is read by bits", 408, 0, 16, 16, { { 0x4107, 4 } },
+      { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 };
+   static const case_t t = { "256: a state has its registers", 256, 0, 16, 16,
+      { { 0x4107, 4 }, { 0x4108, 5 }, { 0x2012, 0x11 } },
+      { 4, 5, 0x1E, 0x1F }, { X, X, X, X, 0x11, X, X, X }, 0, 0 };
+   static const case_t next = { "", 256, 0, 16, 16, { { 0x4107, 1 } },
+      { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 };
+   unsigned i;
+   int ok;
+
+   for (i = 0; i < sizeof(own) / sizeof(own[0]); i++)
+   {
+      swapped    = own[i].bits;
+      swapped_by = own[i].by;
+      ok         = play(&own[i].t) && as_expected(&own[i].t);
+      swapped    = 0;
+      c.unload_game();
+      check(ok, own[i].t.name);
+   }
+
+   tiles_in_prg = 1;
+   ok           = play(&in_prg) && as_expected(&in_prg);
+   tiles_in_prg = 0;
+   c.unload_game();
+   check(ok, in_prg.name);
+
+   quietest = 0x7FFF;
+   loudest  = -0x7FFF;
+   ok       = play(&samples8) && loudest - quietest > 2000;
+   c.unload_game();
+   check(ok, samples8.name);
+
+   own_code = short_copy_code;
+   ok       = play(&copy) && ram(0x51) == 0x5A && ram(0x52) == 0xC3;
+   c.unload_game();
+   check(ok, copy.name);
+
+   own_code = serial_rom_code;
+   samples  = 0x100;
+   ok       = play(&bits) && ram(0x41) == 0x5A;
+   samples  = 0;
+   own_code = NULL;
+   c.unload_game();
+   check(ok, bits.name);
+
+   test_state_of(&t, &next);
+}
+
 static void test_irq(void)
 {
    unsigned i;
@@ -3950,6 +4170,7 @@ int main(int argc, char **argv)
    test_flash_commands();
    test_samples_and_buttons();
    test_games();
+   test_console_chips();
    test_irq();
 
    c.deinit();

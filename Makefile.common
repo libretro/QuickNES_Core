@@ -22,6 +22,7 @@ SOURCES_C := \
 	$(CORE_DIR)/nes_emu/Nes_Cart.c \
 	$(CORE_DIR)/nes_emu/Nes_Core.c \
 	$(CORE_DIR)/nes_emu/Nes_Cpu.c \
+	$(CORE_DIR)/nes_emu/Nes_Cpu_Vt.c \
 	$(CORE_DIR)/nes_emu/Nes_Emu.c \
 	$(CORE_DIR)/nes_emu/Nes_Fds_Apu.c \
 	$(CORE_DIR)/nes_emu/Nes_Fme7_Apu.c \

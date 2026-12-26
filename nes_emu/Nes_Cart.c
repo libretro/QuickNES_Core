@@ -70,6 +70,8 @@ static int32_t chr_ram_size( nes_cart_t const* cart, uint8_t const* in )
 {
 	int const mapper = nes_cart_mapper_code( cart );
 	
+	if ( mapper == 270 || mapper == 408 )
+		return 0x2000;
 	if ( cart->chr_size )
 	{
 		switch ( mapper ) /* boards with both */
@@ -305,6 +307,11 @@ nes_err_t nes_cart_load_ines( nes_cart_t* cart, const void* data, size_t size, i
 			samples_size *= 2;
 	}
 	
+	/* bits for a game to ask for */
+	if ( nes_cart_mapper_code( cart ) == 408 && (flags2 & 0x0C) == 0x08 && (in [14] & 3) &&
+			size - pos - prg_size - chr_size >= 0x100 )
+		samples_size = 0x100;
+	
 	/* a program that is loaded before the game */
 	if ( nes_cart_mapper_code( cart ) == 561 || nes_cart_mapper_code( cart ) == 562 )
 		samples_size = NES_MIN( size - pos - prg_size - chr_size, 0x2004 );
@@ -409,6 +416,13 @@ nes_err_t nes_cart_load_ines( nes_cart_t* cart, const void* data, size_t size, i
 		else if ( (prg_size == 0x200000 && (chr_size == 0 || chr_size >= 0x80000)) ||
 				(prg_size == 0x100000 && chr_size == 0x80000) )
 			cart->submapper = 0;
+	}
+	
+	/* consoles on a chip have one ROM for both */
+	if ( !cart->chr_size && NES_CART_IS_CONSOLE_CHIP( nes_cart_mapper_code( cart ) ) )
+	{
+		cart->chr      = cart->prg;
+		cart->chr_size = cart->prg_size;
 	}
 	
 	cart->chr_ram_size = chr_ram_size( cart, in );

@@ -131,6 +131,16 @@ typedef struct nes_core
 		void (*end_frame)( nes_mapper_t*, nes_time_t );
 		nes_fds_apu_t apu;
 	} disk_sound;
+	
+	/* For consoles on a chip, whose CPU isn't the usual one. Last, so that what
+	others use stays where it is. */
+	struct
+	{
+		int present;
+		int32_t scrambling;       /* how opcodes are; what the table was made for */
+		uint8_t opcodes [0x100];  /* what each is */
+		void (*write_ppu)( nes_mapper_t*, nes_addr_t, int data ); /* $2010-$201F */
+	} vt;
 } nes_core_t;
 
 /* An EEPROM is there if a board also has the usual 8K */
@@ -149,6 +159,9 @@ nes_time_t nes_core_emulate_frame( nes_core_t* );
 void nes_core_close( nes_core_t* );
 
 void nes_core_irq_changed( nes_core_t* );
+
+/* Have the CPU lose that many cycles, during a write */
+void nes_core_take_cycles( nes_core_t*, int count );
 void nes_core_event_changed( nes_core_t* );
 
 /* CPU access to I/O registers at 0x4000-0x5FFF */

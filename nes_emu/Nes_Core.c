@@ -77,6 +77,7 @@ nes_err_t nes_core_open( nes_core_t* core, nes_cart_t const* new_cart )
 	memset( core->data_reader_mapped, 0, sizeof core->data_reader_mapped );
 	memset( core->data_writer_mapped, 0, sizeof core->data_writer_mapped );
 	
+	core->vt.present = 0;
 	if ( !nes_mapper_create( &core->mapper, new_cart, core ) )
 		return nes_unsupported_mapper;
 	
@@ -125,6 +126,11 @@ void nes_core_enable_sram( nes_core_t* core, int b, int read_only )
 		core->sram_readable = 0;
 		nes_cpu_map_code( &core->cpu, 0x6000, nes_core_sram_size, core->open_bus + 0x2000 );
 	}
+}
+
+void nes_core_take_cycles( nes_core_t* core, int count )
+{
+	CPU_ADJUST_TIME( core, count )
 }
 
 #define GUN_TRIGGER( core ) (((core)->joypad.gun_trigger & 0x7F) != 0)
@@ -420,7 +426,8 @@ static nes_time_t emulate_frame_( nes_core_t* core )
 		if ( extra_instructions )
 			end_time = present + 1;
 		cpu_error_count = core->cpu.error_count;
-		last_result = nes_cpu_run( &core->cpu, end_time - core->cpu_time_offset - 1 );
+		last_result = (core->vt.present ? nes_cpu_run_vt : nes_cpu_run)(
+				&core->cpu, end_time - core->cpu_time_offset - 1 );
 		CPU_ADJUST_TIME( core, core->cpu.clock_count )
 		core->clock_ = core->cpu_time_offset;
 		core->error_count += core->cpu.error_count - cpu_error_count;

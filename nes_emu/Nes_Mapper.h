@@ -96,6 +96,42 @@ typedef struct cool_mapper
 	nes_time_t last_time;
 } cool_mapper_t;
 
+/* 256, 270, 408 and 436 */
+typedef struct vt_state
+{
+	uint16_t pcm_addr;
+	uint16_t pcm_size;    /* samples left */
+	uint16_t pcm_wait;    /* cycles until the next */
+	uint16_t serial_pos;  /* bits */
+	uint8_t  cpu [0x40];  /* $4100-$413F */
+	uint8_t  ppu [0x10];  /* $2010-$201F */
+	uint8_t  reg_4169;
+	uint8_t  reg_4242;
+	uint8_t  pcm_mode;    /* $4030 */
+	uint8_t  dma_mode;    /* $4034 */
+	uint8_t  pcm_on;      /* 0 or 1 */
+	uint8_t  pcm_irq;     /* 0 or 0x80 */
+	uint8_t  irq_enabled; /* even if a latch of 0 gives none */
+	uint8_t  resets;
+	uint8_t  mmc1 [4];
+	uint8_t  mmc1_shift;
+	uint8_t  mmc1_bits;
+	uint8_t  serial_step;
+	uint8_t  serial_command;
+	uint8_t  serial_out;  /* 0 or 1 */
+	uint8_t  unused;
+} vt_state_t;
+
+NES_STATIC_ASSERT( vt_state_size_check, sizeof (vt_state_t) == 106 );
+
+typedef struct vt_mapper
+{
+	mmc3_mapper_t mmc3; /* same place as that of others, for its counter */
+	nes_time_t last_time;
+	uint8_t resets; /* kept over them */
+	vt_state_t s;
+} vt_mapper_t;
+
 NES_STATIC_ASSERT( mmc3_outer_check, offsetof (mmc3_mapper_t, outer) == sizeof (mmc3_state_t) );
 
 /* Registered (savestated) MMC5 state. All bytes, so no padding. ExRAM is
@@ -719,6 +755,7 @@ struct nes_mapper
 		two_chips_t two;
 		host_mapper_t host;
 		cool_mapper_t cool;
+		vt_mapper_t vt;
 		mapper015_state_t m015;
 		m164_state_t m164;
 		m178_mapper_t m178;

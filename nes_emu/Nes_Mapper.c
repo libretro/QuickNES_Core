@@ -21449,6 +21449,628 @@ static void cool_init( nes_mapper_t* m )
 	m->read_state        = cool_read_state;
 }
 
+/* 256, 270, 408 and 436: consoles on a chip (VT02 and later), whose own registers
+at $2010 and $4100 select the banks. Those of an MMC3 are names for some of them.
+PRG and CHR are the same ROM, unless an image has them apart. This has what games
+in the picture modes of the NES use; there are others with more colors, which
+aren't supported. */
+
+enum { /* in cpu */
+	vt_outer      = 0,
+	vt_irq_latch  = 1,
+	vt_mode       = 5,  /* $8000 */
+	vt_mirroring  = 6,
+	vt_prg        = 7,  /* three of them */
+	vt_middle     = 10,
+	vt_control    = 11,
+	vt_port       = 15,
+	vt_scrambling = 0x1C,
+	vt_port_270   = 0x2C,
+	vt_serial     = 0x38, /* its directions, then its lines */
+	vt_port_408   = 0x39
+};
+
+enum { /* in ppu */
+	vt_chr_1k     = 2,  /* four of them */
+	vt_chr_2k     = 6,  /* two */
+	vt_chr_middle = 8,
+	vt_chr_mask   = 10
+};
+
+#define VT_PCM( s ) ((s)->pcm_mode & 0x10)
+
+enum { vt_pcm_period = 225 };
+
+/* Bits of an opcode that change places. Which way depends on nothing but them. */
+static int vt_swap( int n, int bits, int shift )
+{
+	return (n & ~(bits | bits << shift)) | (n >> shift & bits) | (n & bits) << shift;
+}
+
+static void vt_set_opcodes( nes_mapper_t* m )
+{
+	vt_state_t const* const s = &m->u.vt.s;
+	nes_core_t* const core    = m->emu;
+	int const control = s->cpu [vt_scrambling];
+	int first  = 0; /* the lower one of two bits next to each other */
+	int second = 0;
+	int apart  = 0; /* or with two in between */
+	int i;
+	switch ( m->cart->submapper )
+	{
+	case 10: if ( control & 0x02 ) { first = 0x02; second = 0x10; } break;
+	case 11:
+		if ( control & 0x02 )
+			first = 0x10;
+		if ( control & 0x40 )
+			second = 0x42;
+		break;
+	case 12: if ( control & 0x40 ) second = 0x42; break;
+	case 13: if ( !(s->reg_4169 & 1) ) apart = 0x02; break;
+	case 14: if ( control & 0x40 ) second = 0x40; break;
+	case 15: if ( !(s->reg_4169 & 1) ) second = 0x20; break;
+	}
+	i = first | second << 8 | apart << 16 | 1 << 24;
+	if ( i == core->vt.scrambling )
+		return;
+	core->vt.scrambling = i;
+	for ( i = 0; i < 0x100; i++ )
+		core->vt.opcodes [i] = (uint8_t) vt_swap( vt_swap( i, first | second, 1 ), apart, 3 );
+}
+
+/* What a board has on the lines of the chip: the bits of a bank of PRG that are the
+chip's own, and what the others are */
+static int vt_outer_bank( nes_mapper_t const* m, int* mask )
+{
+	vt_state_t const* const s = &m->u.vt.s;
+	int const sub = m->cart->submapper;
+	int port;
+	switch ( nes_cart_mapper_code( m->cart ) )
+	{
+	case 270:
+		port  = s->cpu [vt_port_270];
+		*mask = 0x07FF;
+		if ( sub == 1 )
+			return (port & 2) << 10;
+		if ( sub == 3 )
+			return (port & 4) << 9;
+		return ((port & (sub == 2 ? 2 : 6)) ? 0x0800 : 0) | (port & 1) << 12;
+	
+	case 408:
+		port  = s->cpu [vt_port_408];
+		*mask = 0x07FF;
+		if ( m->cart->samples_size )
+			return (s->cpu [vt_port] >> 5) << 11;
+		if ( sub == 12 || sub == 14 )
+			return (port & 8) << 8 | (port & 4) << 10;
+		return (port & 2) << 10;
+	
+	case 436:
+		if ( sub == 1 )
+		{
+			*mask = 0xF7FF;
+			return ((s->cpu [vt_scrambling] & 5) == 1) ? 0x0800 : 0;
+		}
+		*mask = 0xF3FF;
+		return (s->cpu [vt_port] & 0x20) << 5; /* the rest differs between PRG and CHR */
+	}
+	*mask = 0x0FFF;
+	return 0;
+}
+
+static void vt_map_prg( nes_mapper_t* m )
+{
+	vt_state_t const* const s = &m->u.vt.s;
+	int const control = s->cpu [vt_control];
+	int const bits    = ((control & 7) == 7) ? 0xFF : 0x3F >> (control & 7);
+	int const block   = (s->cpu [vt_outer] & 0xF0) << 4 | (s->cpu [vt_middle] & ~bits);
+	int const swap    = (s->cpu [vt_mode] & 0x40) << 8;
+	int mask;
+	int outer = vt_outer_bank( m, &mask );
+	if ( mask == 0xF3FF )
+		outer |= (s->cpu [vt_outer] & 0x40) << 5;
+	
+#define VT_PRG( n ) (((block | ((n) & bits)) & mask) | outer)
+	if ( nes_cart_mapper_code( m->cart ) == 408 && (control & 0x30) == 0x20 )
+	{
+		/* an MMC1 */
+		int const mode = s->mmc1 [0] >> 2 & 3;
+		int const bank = s->mmc1 [3] << 1;
+		int first = bank;
+		int last  = bank;
+		if ( mode < 2 )
+		{
+			first &= ~2;
+			last  |= 2;
+		}
+		else if ( mode == 2 )
+		{
+			first = 0;
+		}
+		else
+		{
+			last = 0xFE;
+		}
+		set_prg_bank( m, 0x8000, bank_16k, VT_PRG( first ) >> 1 );
+		set_prg_bank( m, 0xC000, bank_16k, VT_PRG( last ) >> 1 );
+		return;
+	}
+	set_prg_bank( m, 0x8000 ^ swap, bank_8k, VT_PRG( s->cpu [vt_prg] ) );
+	set_prg_bank( m, 0xA000, bank_8k, VT_PRG( s->cpu [vt_prg + 1] ) );
+	set_prg_bank( m, 0xC000 ^ swap, bank_8k, VT_PRG( (control & 0x40) ? s->cpu [vt_prg + 2] : 0xFE ) );
+	set_prg_bank( m, 0xE000, bank_8k, VT_PRG( 0xFF ) );
+#undef VT_PRG
+}
+
+static void vt_map_chr( nes_mapper_t* m )
+{
+	static uint8_t const sizes [8] = { 0, 1, 2, 0, 3, 4, 5, 0 };
+	vt_state_t const* const s = &m->u.vt.s;
+	int const mapper = nes_cart_mapper_code( m->cart );
+	int const bits   = 0xFF >> sizes [s->ppu [vt_chr_mask] & 7];
+	int const swap   = (s->cpu [vt_mode] & 0x80) << 5;
+	int const block  = (s->cpu [vt_outer] & 0x0F) << 11 | (s->ppu [vt_chr_middle] & 0x70) << 4 |
+			(s->ppu [vt_chr_mask] & ~bits);
+	int mask;
+	int outer = vt_outer_bank( m, &mask );
+	int i;
+	if ( s->cpu [vt_mirroring] & 1 )
+		mirror_horiz( m );
+	else
+		mirror_vert( m );
+	
+	if ( (mapper == 270 && (s->reg_4242 & 1)) || (mapper == 408 && (s->cpu [vt_outer] & 0x08)) )
+	{
+		set_chr_bank( m, 0, bank_8k, m->cart->chr_size >> bank_8k );
+		return;
+	}
+	
+	if ( mask == 0xF3FF )
+		outer |= (s->cpu [vt_outer] & 0x04) << 9;
+	mask   = mask << 3 | 7;
+	outer *= 8;
+	/* the RAM of some comes after the ROM */
+#define VT_CHR( n ) ((((block | ((n) & bits)) & mask) | outer) % (m->cart->chr_size >> bank_1k))
+	for ( i = 0; i < 4; i++ )
+	{
+		int const bank = s->ppu [vt_chr_2k + (i >> 1)];
+		set_chr_bank( m, (i * 0x400) ^ swap, bank_1k, VT_CHR( (i & 1) ? bank | 1 : bank & ~1 ) );
+		set_chr_bank( m, (0x1000 + i * 0x400) ^ swap, bank_1k, VT_CHR( s->ppu [vt_chr_1k + i] ) );
+	}
+#undef VT_CHR
+}
+
+static void vt_map( nes_mapper_t* m )
+{
+	ENABLE_SRAM( m, 1, 0 );
+	vt_set_opcodes( m );
+	vt_map_prg( m );
+	vt_map_chr( m );
+}
+
+/* Samples of 8 bits can be played from ROM, instead of those of the DMC */
+
+static void vt_run_until( nes_mapper_t* m, nes_time_t end )
+{
+	vt_mapper_t* const h = &m->u.vt;
+	mmc3_run_until( m, end );
+	if ( end <= h->last_time )
+		return;
+	if ( h->s.pcm_on )
+	{
+		nes_time_t time = h->last_time + h->s.pcm_wait;
+		while ( time <= end )
+		{
+			nes_addr_t addr;
+			if ( !h->s.pcm_size )
+			{
+				h->s.pcm_on  = 0;
+				h->s.pcm_irq = 0x80;
+				break;
+			}
+			addr = h->s.pcm_addr | ((h->s.pcm_mode ^ 3) & 3) << 14;
+			nes_apu_write_register( &m->emu->apu, NES_MAX( time, m->emu->apu.last_time ), 0x4011,
+					*nes_cpu_get_code( &m->emu->cpu, addr ) >> 1 );
+			h->s.pcm_addr = (h->s.pcm_addr + 1) & 0x7FFF;
+			h->s.pcm_size--;
+			time += vt_pcm_period;
+		}
+		h->s.pcm_wait = (uint16_t) (time - end);
+	}
+	h->last_time = end;
+}
+
+static nes_time_t vt_next_irq( nes_mapper_t* m, nes_time_t present )
+{
+	vt_mapper_t* const h = &m->u.vt;
+	nes_time_t time = mmc3_next_irq( m, present );
+	if ( h->s.pcm_irq )
+		return 0;
+	if ( h->s.pcm_on )
+	{
+		nes_time_t const last = h->last_time + h->s.pcm_wait + (nes_time_t) h->s.pcm_size * vt_pcm_period;
+		time = NES_MIN( time, last );
+	}
+	return time;
+}
+
+static void vt_end_frame( nes_mapper_t* m, nes_time_t time )
+{
+	vt_run_until( m, time );
+	m->u.vt.last_time   -= time;
+	m->u.mmc3.next_time = mmc3_first_scanline;
+}
+
+/* As on an MMC3A, a latch of 0 gives no interrupts */
+static void vt_write_irq( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	mmc3_state_t* const s  = &m->u.mmc3.s;
+	uint8_t* const enabled = &m->u.vt.s.irq_enabled;
+	mmc3_write( m, time, addr, data );
+	if ( addr >= 0xE000 )
+		*enabled = addr & 1;
+	if ( *enabled )
+		s->irq_enabled = (s->irq_latch | s->irq_ctr | s->irq_flag) != 0;
+	IRQ_CHANGED( m );
+}
+
+static int vt_mangle_cpu( nes_mapper_t const* m, int n )
+{
+	return (nes_cart_mapper_code( m->cart ) == 256 && m->cart->submapper == 2 && n < 2) ? n ^ 1 : n;
+}
+
+static int vt_mangle_ppu( nes_mapper_t const* m, int n )
+{
+	static uint8_t const order [5] [6] = {
+		{ 1, 0, 5, 4, 3, 2 },
+		{ 0, 1, 2, 3, 4, 5 },
+		{ 5, 4, 3, 2, 0, 1 },
+		{ 2, 5, 0, 4, 3, 1 },
+		{ 1, 0, 5, 4, 3, 2 }
+	};
+	int const type = m->cart->submapper - 1;
+	return ((unsigned) type < 5 && nes_cart_mapper_code( m->cart ) == 256) ? order [type] [n] : n;
+}
+
+static void vt_write_mmc1( nes_mapper_t* m, nes_addr_t addr, int data )
+{
+	vt_state_t* const s = &m->u.vt.s;
+	int i;
+	if ( data & 0x80 )
+	{
+		s->mmc1 [0] |= 0x0C;
+		s->mmc1_bits  = 0;
+		s->mmc1_shift = 0;
+	}
+	else
+	{
+		s->mmc1_shift |= (data & 1) << s->mmc1_bits;
+		if ( ++s->mmc1_bits == 5 )
+		{
+			s->mmc1 [addr >> 13 & 3] = s->mmc1_shift;
+			s->mmc1_bits  = 0;
+			s->mmc1_shift = 0;
+		}
+	}
+	for ( i = 0; i < 6; i++ ) /* the 2K ones last */
+	{
+		int const first = (i < 4) ? i : (i - 4) * 2;
+		int const upper = i < 4;
+		s->ppu [vt_chr_1k + i] = (uint8_t) ((s->mmc1 [0] & 0x10) ?
+				s->mmc1 [1 + upper] << 2 | first : (s->mmc1 [1] << 2 & ~7) | upper << 2 | first);
+	}
+	vt_map_prg( m );
+	vt_map_chr( m );
+}
+
+static void vt_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	static uint8_t const hummer [8] = { 5, 4, 3, 2, 1, 0, 6, 7 };
+	vt_state_t* const s = &m->u.vt.s;
+	int const control   = s->cpu [vt_control];
+	int const mapper    = nes_cart_mapper_code( m->cart );
+	vt_run_until( m, time );
+	if ( mapper == 408 && (control & 0x20) )
+	{
+		if ( control & 0x10 )
+		{
+			s->cpu [vt_prg]     = (uint8_t) (data << 1);
+			s->cpu [vt_prg + 1] = (uint8_t) (data << 1 | 1);
+			vt_map_prg( m );
+		}
+		else
+		{
+			vt_write_mmc1( m, addr, data );
+		}
+		return;
+	}
+	if ( control & 0x08 )
+		return;
+	switch ( addr & 0xE001 )
+	{
+	case 0x8000: {
+		int const changed = s->cpu [vt_mode];
+		int index = data & 7;
+		if ( mapper == 256 && m->cart->submapper == 1 )
+			index = hummer [index];
+		else if ( mapper == 256 && m->cart->submapper == 2 && index >= 6 )
+			index ^= 1;
+		s->cpu [vt_mode] = (uint8_t) ((changed & 0x38) | (data & 0xC0) | index);
+		if ( (changed ^ data) & 0x40 )
+			vt_map_prg( m );
+		if ( (changed ^ data) & 0x80 )
+			vt_map_chr( m );
+		break;
+	}
+	
+	case 0x8001: {
+		int const index = s->cpu [vt_mode] & 7;
+		if ( index < 6 )
+		{
+			s->ppu [(index < 2) ? vt_chr_2k + index : vt_chr_1k + index - 2] = (uint8_t) data;
+			vt_map_chr( m );
+		}
+		else
+		{
+			s->cpu [vt_prg + index - 6] = (uint8_t) data;
+			vt_map_prg( m );
+		}
+		break;
+	}
+	
+	case 0xA000:
+		s->cpu [vt_mirroring] = (uint8_t) data;
+		vt_map_chr( m );
+		break;
+	
+	case 0xA001:
+		break;
+	
+	default:
+		vt_write_irq( m, time, addr, data );
+	}
+}
+
+static void vt_write_ppu( nes_mapper_t* m, nes_addr_t addr, int data )
+{
+	int n = addr & 0x0F;
+	if ( n >= vt_chr_1k && n < vt_chr_1k + 6 )
+		n = vt_chr_1k + vt_mangle_ppu( m, n - vt_chr_1k );
+	if ( m->u.vt.s.ppu [n] != data )
+	{
+		m->u.vt.s.ppu [n] = (uint8_t) data;
+		vt_map_chr( m );
+	}
+}
+
+/* 408 can have a ROM with bits that are read one by one, after a command */
+static void vt_write_serial( nes_mapper_t* m, int data )
+{
+	vt_state_t* const s = &m->u.vt.s;
+	if ( data & 4 )
+	{
+		s->serial_step    = 0;
+		s->serial_command = 0;
+		s->serial_pos     = 0;
+	}
+	else if ( data & ~s->cpu [vt_port_408] & 2 )
+	{
+		if ( s->serial_step < 8 )
+		{
+			s->serial_command = (uint8_t) (s->serial_command << 1 | (data >> 3 & 1));
+			if ( ++s->serial_step == 8 && s->serial_command != 0x20 )
+				s->serial_step = 0;
+			else
+				s->serial_pos = 0;
+		}
+		else
+		{
+			s->serial_out = m->cart->samples [s->serial_pos >> 3 & 0xFF] >> (~s->serial_pos & 7) & 1;
+			if ( ++s->serial_pos == 0x800 )
+				s->serial_step = 0;
+		}
+	}
+}
+
+/* $4014 can also copy less, from between pages, and to $2007 */
+static void vt_write_dma( nes_mapper_t* m, nes_time_t time, int data )
+{
+	nes_core_t* const core = m->emu;
+	int const mode  = m->u.vt.s.dma_mode;
+	int const from  = data << 8 | (mode & 0xF0);
+	int const shift = (mode >> 1 & 7) ? mode >> 1 & 7 : 8;
+	int i;
+	for ( i = 0; i < 1 << shift; i++ )
+	{
+		nes_addr_t const addr = (from + i) & 0xFFFF;
+		int const n = *nes_cpu_get_code( &core->cpu, addr );
+		if ( !(mode & 1) )
+			nes_ppu_write( &core->ppu, time, 0x2004, n );
+		else if ( (nes_ppu_write_2007( &core->ppu, n ) & nes_ppu_vaddr_clock_mask) )
+			mmc3_a12_clocked( m );
+	}
+	nes_core_take_cycles( core, 2 << shift );
+}
+
+static int vt_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	vt_state_t* const s = &m->u.vt.s;
+	int const mapper    = nes_cart_mapper_code( m->cart );
+	int n;
+	if ( addr >= 0x4800 )
+		return 0;
+	vt_run_until( m, time );
+	
+	if ( addr < 0x4040 )
+	{
+		switch ( addr )
+		{
+		case 0x4012: if ( VT_PCM( s ) ) s->pcm_addr = (uint16_t) (data << 6); break;
+		case 0x4013: if ( VT_PCM( s ) ) s->pcm_size = (uint16_t) (data << 4 | 1); break;
+		case 0x4014:
+			if ( !s->dma_mode )
+				return 0;
+			vt_write_dma( m, time, data );
+			return 1;
+		
+		case 0x4015:
+			if ( !VT_PCM( s ) )
+				return 0;
+			s->pcm_irq = 0;
+			s->pcm_on  = data >> 4 & 1;
+			if ( s->pcm_on )
+				s->pcm_wait = vt_pcm_period;
+			nes_apu_write_register( &m->emu->apu, time, addr, data & ~0x10 );
+			IRQ_CHANGED( m );
+			return 1;
+		
+		case 0x4030: s->pcm_mode = (uint8_t) data; break;
+		case 0x4034: s->dma_mode = (uint8_t) data; break;
+		}
+		return 0;
+	}
+	
+	if ( addr == 0x4242 )
+	{
+		s->reg_4242 = (uint8_t) data;
+		vt_map_chr( m );
+		return 1;
+	}
+	if ( addr == 0x4169 )
+	{
+		s->reg_4169 = (uint8_t) data;
+		vt_set_opcodes( m );
+		return 1;
+	}
+	if ( (addr & 0xFFC0) != 0x4100 )
+		return 0;
+	
+	n = addr & 0x3F;
+	switch ( n )
+	{
+	case 1: vt_write_irq( m, time, 0xC000, data & 0xFE ); return 1;
+	case 2: vt_write_irq( m, time, 0xC001, 0 ); return 1;
+	case 3: vt_write_irq( m, time, 0xE000, 0 ); return 1;
+	case 4: vt_write_irq( m, time, 0xE001, 0 ); return 1;
+	case vt_prg:
+	case vt_prg + 1:
+		n = vt_prg + vt_mangle_cpu( m, n - vt_prg );
+		break;
+	case vt_port_408:
+		if ( mapper == 408 && m->cart->samples_size )
+			vt_write_serial( m, data );
+		break;
+	}
+	if ( s->cpu [n] == data )
+		return 1;
+	s->cpu [n] = (uint8_t) data;
+	if ( n == vt_scrambling )
+		vt_set_opcodes( m );
+	vt_map_prg( m );
+	if ( n < vt_prg || n >= vt_port )
+		vt_map_chr( m );
+	return 1;
+}
+
+static int vt_read( nes_mapper_t* m, nes_time_t time, nes_addr_t addr )
+{
+	vt_state_t const* const s = &m->u.vt.s;
+	switch ( addr )
+	{
+	case 0x4015:
+		if ( !VT_PCM( s ) )
+			break;
+		vt_run_until( m, time );
+		return (nes_apu_read_status( &m->emu->apu, time ) & 0x7F) | s->pcm_irq;
+	
+	case 0x4017:
+		if ( s->cpu [vt_control] == 0x14 )
+			return (nes_core_read_io( m->emu, addr ) & ~4) | (s->resets & 1) << 2;
+		break;
+	
+	case 0x412C: return (s->resets & 1) << 3;
+	
+	case 0x4139:
+		if ( nes_cart_mapper_code( m->cart ) != 408 || !m->cart->samples_size )
+			break;
+		if ( s->cpu [vt_serial] & 8 )
+			return s->cpu [vt_port_408] & ~1;
+		return (s->cpu [vt_port_408] & ~9) | s->serial_out << 3;
+	}
+	return -1;
+}
+
+static void vt_reset_state( nes_mapper_t* m )
+{
+	vt_mapper_t* const h = &m->u.vt;
+	int const sub        = m->cart->submapper;
+	memset( &h->s, 0, sizeof h->s );
+	memset( &h->mmc3.s, 0, sizeof h->mmc3.s );
+	h->mmc3.next_time            = 0;
+	h->mmc3.counter_just_clocked = 0;
+	h->last_time     = 0;
+	h->resets        = m->full_reset ? 0 : (uint8_t) (h->resets + 1);
+	h->s.resets      = h->resets;
+	h->s.cpu [vt_port] = 0xFF;
+	h->s.mmc1 [0]    = 0x0C;
+	if ( sub == 10 || sub == 11 )
+		h->s.cpu [vt_scrambling] = 0x02;
+	if ( sub == 12 || sub == 14 )
+		h->s.cpu [vt_scrambling] = 0x40;
+	INTERCEPT_WRITES( m, 0x4000, 0x0800 );
+	INTERCEPT_READS( m, 0x4000, 0x0800 );
+}
+
+static void vt_save_state( nes_mapper_t* m, uint8_t* out )
+{
+	vt_state_t s = m->u.vt.s;
+	STATE_IN_LE16( s.pcm_addr );
+	STATE_IN_LE16( s.pcm_size );
+	STATE_IN_LE16( s.pcm_wait );
+	STATE_IN_LE16( s.serial_pos );
+	memcpy( out, &m->u.mmc3.s, sizeof m->u.mmc3.s );
+	memcpy( out + sizeof m->u.mmc3.s, &s, sizeof s );
+}
+
+static void vt_read_state( nes_mapper_t* m, const void* data, unsigned size )
+{
+	vt_state_t* const s = &m->u.vt.s;
+	if ( size < m->state_size )
+		return;
+	memcpy( &m->u.mmc3.s, data, sizeof m->u.mmc3.s );
+	memcpy( s, (uint8_t const*) data + sizeof m->u.mmc3.s, sizeof *s );
+	STATE_IN_LE16( s->pcm_addr );
+	STATE_IN_LE16( s->pcm_size );
+	STATE_IN_LE16( s->pcm_wait );
+	STATE_IN_LE16( s->serial_pos );
+	s->pcm_addr   &= 0x7FFF;
+	s->mmc1_bits  %= 5;
+	s->serial_out &= 1;
+	m->u.vt.resets    = s->resets;
+	m->u.vt.last_time = 0;
+	vt_map( m );
+	m->u.mmc3.next_time = mmc3_first_scanline;
+}
+
+static void vt_init( nes_mapper_t* m )
+{
+	m->emu->vt.present    = 1;
+	m->emu->vt.scrambling = 0;
+	m->emu->vt.write_ppu  = vt_write_ppu;
+	REGISTER_STATE( m, &m->u.vt.s, sizeof m->u.mmc3.s + sizeof m->u.vt.s );
+	m->reset_state       = vt_reset_state;
+	m->apply_mapping     = vt_map;
+	m->write             = vt_write;
+	m->write_intercepted = vt_write_intercepted;
+	m->read              = vt_read;
+	m->run_until         = vt_run_until;
+	m->next_irq          = vt_next_irq;
+	m->end_frame         = vt_end_frame;
+	m->a12_clocked       = mmc3_a12_clocked;
+	m->save_state        = vt_save_state;
+	m->read_state        = vt_read_state;
+}
+
 /* The sound chip of a disk system, on conversions that have it. It answers at
 $4040-$4097 before the mapper does; the rest is passed on. */
 
@@ -22116,6 +22738,10 @@ static int mapper_start( nes_mapper_t* m, nes_cart_t const* cart, struct nes_cor
 		case 514:
 		case 518: init = keyboard_init; break;
 		case 342: init = cool_init; break;
+		case 256:
+		case 270:
+		case 408:
+		case 436: init = vt_init; break;
 		case 594: init = mapper594_init; break;
 		case 446:
 		case 468: init = host_init; break;

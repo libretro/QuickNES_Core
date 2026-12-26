@@ -89,8 +89,9 @@ NES_ALIGN_HOT int nes_cpu_run( nes_cpu_t*, nes_time_t end_time );
 /* The same for consoles on a chip, and boards on which reads do something */
 int nes_cpu_run_vt( nes_cpu_t*, nes_time_t end_time );
 
-/* How many bytes an instruction has */
+/* How many bytes an instruction has, and how many cycles it takes at least */
 int nes_cpu_opcode_length( int opcode );
+int nes_cpu_opcode_cycles( int opcode );
 
 #define nes_cpu_get_code( cpu, addr ) \
 	((uint8_t*) (cpu)->code_map [(addr) >> nes_cpu_page_bits] + (addr))

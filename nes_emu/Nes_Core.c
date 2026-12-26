@@ -54,6 +54,7 @@ static void apu_irq_changed( void* core )
 void nes_core_init( nes_core_t* core )
 {
 	memset( core, 0, sizeof *core );
+	core->contest_switches = 4;
 	nes_ppu_init( &core->ppu, core );
 	nes_apu_init( &core->apu );
 	nes_apu_dmc_reader( &core->apu, read_dmc, core );
@@ -125,6 +126,15 @@ void nes_core_enable_sram( nes_core_t* core, int b, int read_only )
 	{
 		core->sram_readable = 0;
 		nes_cpu_map_code( &core->cpu, 0x6000, nes_core_sram_size, core->open_bus + 0x2000 );
+	}
+}
+
+void nes_core_use_other_cpu( nes_core_t* core, int use )
+{
+	if ( core->vt.present != use )
+	{
+		core->vt.present = use;
+		CPU_SET_END_TIME( core, CPU_TIME( core ) )
 	}
 }
 
@@ -296,7 +306,8 @@ static void vector_interrupt( nes_core_t* core, nes_addr_t vector )
 	CPU_ADJUST_TIME( core, 7 )
 	core->cpu.r.status |= nes_cpu_irq_inhibit;
 	core->cpu.r.pc = read_vector( core, vector );
-	core->vt.bus = vector + 1;
+	core->vt.bus     = vector + 1;
+	core->vt.writes += 3;
 }
 
 static nes_time_t earliest_irq( nes_core_t* core, nes_time_t present )

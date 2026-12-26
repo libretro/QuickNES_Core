@@ -215,6 +215,11 @@ nes_vs_service, for the frames that follow. Only for a game for the Vs. System. 
 	(e)->emu.port_lines [0] = (uint8_t) (NES_VS_SWITCHES_4016( switches ) | (pressed)),\
 	(e)->emu.port_lines [1] = (uint8_t) NES_VS_SWITCHES_4017( switches )))
 
+/* Whether the game is that of a contest, whose rounds take a time that is set by four
+switches; they are used from the next round on */
+#define nes_emu_is_contest( e ) ((e)->emu.cart && nes_cart_mapper_code( (e)->emu.cart ) == 105)
+#define nes_emu_set_contest( e, switches ) ((void) ((e)->emu.contest_switches = (switches) & 0x0F))
+
 /* Whether the game has a drawing tablet, or a barcode reader */
 #define nes_emu_has_tablet( e ) (nes_cart_mapper_code( nes_emu_cart( e ) ) == 96)
 #define nes_emu_has_barcodes( e ) (nes_cart_mapper_code( nes_emu_cart( e ) ) == 157)

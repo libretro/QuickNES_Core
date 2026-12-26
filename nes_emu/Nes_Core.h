@@ -142,7 +142,11 @@ typedef struct nes_core
 		void (*write_ppu)( nes_mapper_t*, nes_addr_t, int data ); /* $2010-$201F, or NULL */
 		void (*fetch)( nes_mapper_t*, nes_addr_t ); /* before each opcode, or NULL */
 		nes_addr_t bus;           /* address of the last read or write */
+		int32_t writes;           /* how many there were, until a mapper takes them */
 	} vt;
+	
+	/* The four switches of the board of 105, from bit 0 */
+	int contest_switches;
 } nes_core_t;
 
 /* An EEPROM is there if a board also has the usual 8K */
@@ -164,6 +168,10 @@ void nes_core_irq_changed( nes_core_t* );
 
 /* Have the CPU lose that many cycles, during a write */
 void nes_core_take_cycles( nes_core_t*, int count );
+
+/* Whether the CPU that tells a mapper what it does is to be used, from the next
+instruction on */
+void nes_core_use_other_cpu( nes_core_t*, int use );
 void nes_core_event_changed( nes_core_t* );
 
 /* CPU access to I/O registers at 0x4000-0x5FFF */

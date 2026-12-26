@@ -1949,7 +1949,17 @@ static int write_rom(const case_t *t)
          }
       }
       if (routines)
+      {
+         /* lda $4180, then adc $10; and lda $4100, then and #$31 */
+         static const unsigned char reads[2][7] = {
+            { 0xAD, 0x80, 0x41, 0x65, 0x10, 0x60, 0 }, { 0xAD, 0x00, 0x41, 0x29, 0x31, 0x60, 0 } };
          p[0x0AB8] = p[0x1FA0] = 0x60;          /* rts */
+         if (t->mapper == 234)
+         {
+            memcpy(p + 0x0AB8, reads[0], 7);
+            memcpy(p + 0x0AC8, reads[1], 7);
+         }
+      }
       p[0x1F90] = 0x43;                         /* what 234 looks at */
       p[0x1F91] = 0x05;
       p[0x1FE8] = 0x31;
@@ -4142,6 +4152,73 @@ static void poll_code(void)
    op_abs(0x4C, i);
 }
 
+static int write_kind; /* what the loop below writes with */
+
+/* Counts in X how often it writes until an interrupt, which then never ends */
+static void writes_code(void)
+{
+   unsigned i;
+
+   op(0xA2, 0x00);
+   op(0x86, 0x51);
+   store(0x0351, 0);
+   store(0xC003, 0);
+   op(0x58, 0xEA);                              /* cli */
+   i = CODE + pc;
+   if (write_kind == 1)
+      op_abs(0xEE, 0x0351);                     /* inc: two */
+   else if (write_kind == 2)
+      op(0x86, 0x51);                           /* stx: one */
+   else if (write_kind == 3)
+      op(0x48, 0x68);                           /* pha, pla */
+   else if (write_kind == 4)
+      store(0x4014, 0x02);
+   op(0xE8, 0xEA);
+   op_abs(0x4C, i);
+}
+
+/* Clocked by 128 writes */
+static void test_counted_writes(void)
+{
+   static const case_t t = { "90: a counter of writes", 90, 0, 16, 16,
+      { { 0xC002, 0 }, { 0xC001, 0x47 }, { 0xC006, 0 }, { 0xC004, 0 }, { 0xC005, 0xF0 } },
+      { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 };
+   int ok = 1;
+
+   own_code = writes_code;
+   for (write_kind = 0; write_kind < 5; write_kind++)
+   {
+      ok = play(&t) && ok;
+      ok = ok && !ram(IRQ_SEEN) == !write_kind;
+      if (write_kind == 1)
+         ok = ok && ram(0x0351) == 64;
+      if (write_kind == 2)
+         ok = ok && ram(0x51) == 127;
+      c.unload_game();
+   }
+   own_code = NULL;
+   check(ok, t.name);
+}
+
+/* The CPU reads $41xx, then a program follows whose bytes are what is taken */
+static void run_after_read_code(void)
+{
+   unsigned i;
+
+   op_abs(0x20, 0x8AB8);                        /* selects a game, */
+   op_abs(0x20, 0x8AC8);                        /* and a bank of it */
+   i = CODE + pc;
+   op_abs(0xAD, 0x8000 + NUMBER);
+   op_abs(0x8D, RESULT);
+   ppu_addr(0);
+   op_abs(0xAD, 0x2007);
+   op_abs(0xAD, 0x2007);
+   op_abs(0x8D, RESULT + 4);
+   op_abs(0xAD, 0x2007);
+   op_abs(0x8D, RESULT + 5);
+   op_abs(0x4C, i);
+}
+
 static void test_boards_that_watch(void)
 {
    static const case_t t383 = { "383: which running code does as well", 383, 0, 16, 16,
@@ -4149,6 +4226,8 @@ static void test_boards_that_watch(void)
       { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 };
    static const case_t t554 = { "554: or that is run", 554, 0, 8, 16, { { 0x0041, 0 } },
       { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 };
+   static const case_t t234 = { "234: the kind that reads $4100 first", 234, 1, 64, 16, { { 0x0041, 0 } },
+      { 0x10, X, X, X }, { 0x30, X, X, X, X, X, X, X }, 0, 0 };
    static const case_t t355 = { "355: its microcontroller sees addresses", 355, 0, 2, 0, { { 0x4017, 0x40 } },
       { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 };
    /* Makes the line of interrupts an output that is high, waits for $C000 to be
@@ -4169,6 +4248,10 @@ static void test_boards_that_watch(void)
    ok       = play(&t554) && ram(0x41) == 0x0E;
    c.unload_game();
    check(ok, t554.name);
+   own_code = run_after_read_code;
+   ok       = play(&t234) && as_expected(&t234);
+   c.unload_game();
+   check(ok, t234.name);
    routines = 0;
 
    for (i = 0; i < sizeof(program) / sizeof(program[0]); i++)
@@ -4287,6 +4370,7 @@ int main(int argc, char **argv)
    test_games();
    test_console_chips();
    test_boards_that_watch();
+   test_counted_writes();
    test_irq();
 
    c.deinit();

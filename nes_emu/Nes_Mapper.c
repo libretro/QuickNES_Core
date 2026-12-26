@@ -7807,9 +7807,10 @@ counter was last brought up to date; it is always 0 between frames. */
 
 #define TIMER_SYNC( m ) CPU_IRQ_SYNC( m, &(m)->u.timer )
 
-/* Until the time of 105 is up: 6 minutes and 15 seconds, as at the contest. The
-switches of the board make it from 5 to 10. */
-enum { m105_time = 0x28000000 };
+/* Until the time of 105 is up: 5 to 10 minutes, by the switches of the board. At the
+contest it was 6 minutes and 15 seconds. */
+enum { m105_longest = 0x3E000000 };
+#define M105_TIME( m ) ((uint32_t) (0x10 | (m)->emu->contest_switches) << 25)
 
 static uint32_t timer_board_period( nes_mapper_t const* );
 
@@ -7822,7 +7823,7 @@ static void timer_expired( nes_mapper_t* m )
 	{
 	case 105: /* starts over */
 		s->irq_pending = 1;
-		s->irq_remain  = m105_time;
+		s->irq_remain  = M105_TIME( m );
 		break;
 	
 	case 168: /* the high bit of a counter that goes on */
@@ -8014,7 +8015,7 @@ static void timer_state_loaded( nes_mapper_t* m )
 	STATE_IN_LE32( m->u.timer.s.irq_remain );
 	STATE_IN_LE16( m->u.timer.s.irq_latch );
 	{
-		uint32_t const limit = (nes_cart_mapper_code( m->cart ) == 105) ? m105_time : 0x10000;
+		uint32_t const limit = (nes_cart_mapper_code( m->cart ) == 105) ? m105_longest : 0x10000;
 		if ( m->u.timer.s.irq_remain > limit )
 			m->u.timer.s.irq_remain = limit;
 	}
@@ -9422,8 +9423,24 @@ static void mapper222_init( nes_mapper_t* m )
 	m->next_irq  = mapper222_next_irq;
 }
 
-/* J.Y. Company's ASIC (35, 90, 209, 211 and multicarts above 255). Its counter can also be clocked by
-the CPU's writes, which are not all seen here, so that isn't supported. */
+/* Have the CPU that is compiled apart, with 'fetch' called before each instruction */
+static void use_other_cpu( nes_mapper_t* m, void (*fetch)( nes_mapper_t*, nes_addr_t ) )
+{
+	nes_core_t* const core = m->emu;
+	int i;
+	for ( i = 0; i < 0x100; i++ )
+		core->vt.opcodes [i] = (uint8_t) i;
+	core->vt.present   = 1;
+	core->vt.write_ppu = NULL;
+	core->vt.fetch     = fetch;
+	core->vt.bus       = 0;
+	core->vt.writes    = 0;
+}
+
+
+/* J.Y. Company's ASIC (35, 90, 209, 211 and multicarts above 255). Its counter can
+be clocked by all writes of the CPU, zero page and stack included. While it is, the
+CPU that counts them runs. */
 
 enum { jy_reads_per_scanline = 170 };
 
@@ -9454,8 +9471,11 @@ static void jy_run_until( nes_mapper_t* m, nes_time_t time )
 	if ( source == 1 || source == 2 )
 		clocks = PPU_ENABLED( m ) ?
 				jy_ppu_clocks( source, time ) - jy_ppu_clocks( source, m->u.jy.last_time ) : 0;
-	m->u.jy.last_time = time;
-	if ( !s->irq_enabled || source == 3 || clocks <= 0 )
+	else if ( source == 3 )
+		clocks = m->emu->vt.writes;
+	m->u.jy.last_time  = time;
+	m->emu->vt.writes = 0;
+	if ( !s->irq_enabled || clocks <= 0 )
 		return;
 	
 	switch ( s->irq_control & 0xC0 )
@@ -9478,6 +9498,22 @@ static void jy_run_until( nes_mapper_t* m, nes_time_t time )
 			s->irq_counter = (uint8_t) (s->irq_counter - steps);
 		break;
 	}
+}
+
+static void jy_fetch( nes_mapper_t* m, nes_addr_t addr )
+{
+	jy_state_t const* const s = &m->u.jy.s;
+	(void) addr;
+	if ( (s->irq_control & 3) != 3 )
+		return;
+	jy_run_until( m, nes_core_clock( m->emu ) );
+	if ( s->irq_pending )
+		IRQ_CHANGED( m );
+}
+
+static void jy_pick_cpu( nes_mapper_t* m )
+{
+	nes_core_use_other_cpu( m->emu, (m->u.jy.s.irq_control & 3) == 3 );
 }
 
 static nes_time_t jy_next_irq( nes_mapper_t* m, nes_time_t present )
@@ -9731,12 +9767,15 @@ static void jy_apply_mapping( nes_mapper_t* m )
 static void jy_write_irq( nes_mapper_t* m, nes_time_t time, int reg, int data )
 {
 	jy_state_t* const s = &m->u.jy.s;
-	CPU_IRQ_SYNC( m, &m->u.jy )
+	jy_run_until( m, time );
 	if ( reg == 0 )
 		reg = (data & 1) ? 3 : 2;
 	switch ( reg )
 	{
-	case 1: s->irq_control = (uint8_t) data; break;
+	case 1:
+		s->irq_control = (uint8_t) data;
+		jy_pick_cpu( m );
+		break;
 	case 2:
 		s->irq_enabled   = 0;
 		s->irq_prescaler = 0;
@@ -9831,6 +9870,7 @@ static void jy_reset_state( nes_mapper_t* m )
 {
 	m->u.jy.pads      = m->full_reset ? 0 : (uint8_t) (m->u.jy.pads + 0x40);
 	m->u.jy.last_time = 0;
+	m->emu->vt.present = 0;
 	memset( m->emu->ppu.mmc24_latched, 0, sizeof m->emu->ppu.mmc24_latched );
 	INTERCEPT_WRITES( m, 0x5000, 0x1000 );
 	INTERCEPT_READS( m, 0x5000, 0x1000 );
@@ -9848,11 +9888,14 @@ static void jy_state_loaded( nes_mapper_t* m )
 	STATE_IN_LE16( m->u.jy.s.chr );
 	STATE_IN_LE16( m->u.jy.s.nt );
 	jy_apply_mapping( m ); /* it was with banks in the state's byte order */
+	jy_pick_cpu( m );
 	m->u.jy.last_time = 0;
 }
 
 static void jy_init( nes_mapper_t* m )
 {
+	use_other_cpu( m, jy_fetch );
+	m->emu->vt.present = 0; /* not yet */
 	REGISTER_STATE( m, &m->u.jy.s, sizeof m->u.jy.s );
 	m->reset_state       = jy_reset_state;
 	m->apply_mapping     = jy_apply_mapping;
@@ -10446,7 +10489,7 @@ static void mapper105_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, 
 			if ( regs [1] & 0x10 )
 			{
 				regs [m105_unlocked] = 1;
-				timer_stop( m, time, m105_time );
+				timer_stop( m, time, M105_TIME( m ) );
 			}
 			else
 			{
@@ -10461,7 +10504,7 @@ static void mapper105_reset_state( nes_mapper_t* m )
 {
 	timer_mapper_t* const t = &m->u.timer;
 	t->last_time     = 0;
-	t->s.irq_remain  = m105_time;
+	t->s.irq_remain  = M105_TIME( m );
 	t->s.irq_enabled = 1;
 	t->s.regs [0]    = 0x0C;
 }
@@ -10811,6 +10854,77 @@ static int mapper234_read( nes_mapper_t* m, nes_time_t time, nes_addr_t addr )
 	return data;
 }
 
+/* Another kind takes what comes from PRG in the 5 cycles after a read of $41xx,
+4 times at most. Its address says which register. */
+
+enum { m234_which = 2, m234_cycles = 3, m234_count = 4, m234_none = 0xC0 }; /* after the two */
+
+static int mapper234_read_1( nes_mapper_t* m, nes_time_t time, nes_addr_t addr )
+{
+	uint8_t* const regs = m->u.regs;
+	(void) time;
+	if ( addr < 0x8000 )
+	{
+		if ( (addr & 0xFF00) == 0x4100 )
+		{
+			regs [m234_which]  = addr & 0xC0;
+			regs [m234_cycles] = 5;
+			regs [m234_count]  = 4;
+		}
+	}
+	else if ( regs [m234_cycles] && regs [m234_count] )
+	{
+		int const which = regs [m234_which];
+		regs [m234_count]--;
+		if ( !(which & 0x40) )
+		{
+			regs [!which] = *nes_cpu_get_code( &m->emu->cpu, addr );
+			if ( which )
+				regs [m234_which] = m234_none;
+			mapper234_apply_mapping( m );
+		}
+	}
+	return -1;
+}
+
+static void mapper234_fetch( nes_mapper_t* m, nes_addr_t addr )
+{
+	uint8_t* const regs = m->u.regs;
+	int opcode, length, cycles, i;
+	if ( !regs [m234_cycles] )
+		return;
+	opcode = *nes_cpu_get_code( &m->emu->cpu, addr );
+	length = nes_cpu_opcode_length( opcode );
+	cycles = nes_cpu_opcode_cycles( opcode );
+	mapper234_read_1( m, 0, addr );
+	regs [m234_cycles] = (uint8_t) ((regs [m234_cycles] > cycles) ? regs [m234_cycles] - cycles : 0);
+	for ( i = 1; i < length; i++ )
+		mapper234_read_1( m, 0, addr + i );
+}
+
+/* A single game has no place to take the first register from */
+static void mapper234_reset_state( nes_mapper_t* m )
+{
+	if ( m->cart->prg_size <= 0x10000 )
+	{
+		m->u.regs [0] = 0x3F;
+		if ( !(nes_cart_mirroring( m->cart ) & 1) )
+			m->u.regs [0] |= 0x80;
+		if ( m->cart->prg_size > 0x8000 || m->cart->chr_size >= 0x10000 )
+			m->u.regs [0] |= 0x40;
+	}
+	if ( m->cart->submapper == 1 )
+	{
+		m->u.regs [m234_which] = m234_none;
+		INTERCEPT_READS( m, 0x4000, 0x0800 );
+		INTERCEPT_READS( m, 0x8000, 0x8000 );
+	}
+	else
+	{
+		mapper175_reset_state( m );
+	}
+}
+
 /* Writing has the same effect, as what is in PRG wins */
 static void mapper234_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
 {
@@ -10820,9 +10934,12 @@ static void mapper234_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, 
 
 static void mapper234_init( nes_mapper_t* m )
 {
-	regs_board_init( m, 2, mapper234_apply_mapping, mapper234_write );
-	m->read        = mapper234_read;
-	m->reset_state = mapper175_reset_state;
+	int const watched = m->cart->submapper == 1;
+	regs_board_init( m, watched ? 5 : 2, mapper234_apply_mapping, watched ? NULL : mapper234_write );
+	m->read        = watched ? mapper234_read_1 : mapper234_read;
+	m->reset_state = mapper234_reset_state;
+	if ( watched )
+		use_other_cpu( m, mapper234_fetch );
 }
 
 /* 216: the address selects both banks */
@@ -22072,20 +22189,7 @@ static void vt_init( nes_mapper_t* m )
 	m->read_state        = vt_read_state;
 }
 
-/* Boards on which reads do something, opcodes included. The CPU they use is the one
-of the consoles on a chip, which can tell a mapper what it fetches. */
-
-static void use_other_cpu( nes_mapper_t* m, void (*fetch)( nes_mapper_t*, nes_addr_t ) )
-{
-	nes_core_t* const core = m->emu;
-	int i;
-	for ( i = 0; i < 0x100; i++ )
-		core->vt.opcodes [i] = (uint8_t) i;
-	core->vt.present   = 1;
-	core->vt.write_ppu = NULL;
-	core->vt.fetch     = fetch;
-	core->vt.bus       = 0;
-}
+/* Boards on which reads do something, opcodes included */
 
 /* 383: an MMC3 with a PAL. As its first 128K are, reads from the lower half take
 line 16 of PRG from the bank there, for all of PRG. */

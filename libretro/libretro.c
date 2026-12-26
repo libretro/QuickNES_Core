@@ -1105,6 +1105,14 @@ static void show_vs_options(bool show)
    environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &display);
 }
 
+static void show_contest_option(bool show)
+{
+   struct retro_core_option_display display;
+   display.visible = show;
+   display.key     = "quicknes_contest_time";
+   environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &display);
+}
+
 static void show_gun_options(bool show)
 {
    struct retro_core_option_display display;
@@ -1429,6 +1437,11 @@ static void check_variables(void)
    if (palette_index != last_palette_index)
       set_current_palette();
    check_vs_switches();
+
+   var.key   = "quicknes_contest_time";
+   var.value = NULL;
+   if (emu && nes_emu_is_contest(emu) && environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
+      nes_emu_set_contest(emu, atoi(var.value));
 
    var.key   = "quicknes_zapper_mode";
    var.value = NULL;
@@ -2214,7 +2227,8 @@ bool retro_load_game(const struct retro_game_info *info)
 
    vs_coin_frames[0] = vs_coin_frames[1] = 0;
    show_vs_options(nes_emu_vs_ppu(emu) != nes_vs_none);
-   if (nes_emu_vs_ppu(emu))
+   show_contest_option(nes_emu_is_contest(emu));
+   if (nes_emu_vs_ppu(emu) || nes_emu_is_contest(emu))
       check_variables();
    plug_gun(); /* or not */
 

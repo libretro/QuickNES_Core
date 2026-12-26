@@ -18,6 +18,26 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA */
 #define SET_CODE_PAGE( cpu, i, p ) \
 	((void) ((cpu)->code_map [i] = (uint8_t const*) (p) - (unsigned) (i) * nes_cpu_page_size))
 
+static const unsigned char clock_table [256] = {
+/*  0 1 2 3 4 5 6 7 8 9 A B C D E F */
+	7,6,2,8,3,3,5,5,3,2,2,2,4,4,6,6,/* 0 */
+	3,5,2,8,4,4,6,6,2,4,2,7,4,4,7,7,/* 1 */
+	6,6,2,8,3,3,5,5,4,2,2,2,4,4,6,6,/* 2 */
+	3,5,2,8,4,4,6,6,2,4,2,7,4,4,7,7,/* 3 */
+	6,6,2,8,3,3,5,5,3,2,2,2,3,4,6,6,/* 4 */
+	3,5,2,8,4,4,6,6,2,4,2,7,4,4,7,7,/* 5 */
+	6,6,2,8,3,3,5,5,4,2,2,2,5,4,6,6,/* 6 */
+	3,5,2,8,4,4,6,6,2,4,2,7,4,4,7,7,/* 7 */
+	2,6,2,6,3,3,3,3,2,2,2,2,4,4,4,4,/* 8 */
+	3,6,2,6,4,4,4,4,2,5,2,5,5,5,5,5,/* 9 */
+	2,6,2,6,3,3,3,3,2,2,2,2,4,4,4,4,/* A */
+	3,5,2,5,4,4,4,4,2,4,2,4,4,4,4,4,/* B */
+	2,6,2,8,3,3,5,5,2,2,2,2,4,4,6,6,/* C */
+	3,5,2,8,4,4,6,6,2,4,2,7,4,4,7,7,/* D */
+	2,6,2,8,3,3,5,5,2,2,2,2,4,4,6,6,/* E */
+	3,5,2,8,4,4,6,6,2,4,2,7,4,4,7,7 /* F */
+};
+
 #ifndef NES_CPU_VT
 
 void nes_cpu_reset( nes_cpu_t* cpu, void const* unmapped_page )
@@ -56,6 +76,11 @@ void nes_cpu_map_code( nes_cpu_t* cpu, nes_addr_t start, unsigned size, const vo
 	
 	if ( ((nes_core_t*) cpu)->cheat_pages )
 		nes_core_patch_pages( (nes_core_t*) cpu, first_page, size / nes_cpu_page_size );
+}
+
+int nes_cpu_opcode_cycles( int opcode )
+{
+	return clock_table [opcode];
 }
 
 int nes_cpu_opcode_length( int opcode )
@@ -198,16 +223,20 @@ static void cpu_write( nes_core_t* core, nes_addr_t addr, int data, nes_time_t t
 must not contain side-effects. */
 
 #ifdef NES_CPU_VT
-/* sprite DMA ends with a write to the PPU */
-#define ON_BUS( addr )          ((void) (core->vt.bus = ((addr) == 0x4014) ? 0x2004 : (nes_addr_t) (addr)))
+#define ON_BUS( addr )          ((void) (core->vt.bus = (nes_addr_t) (addr)))
+/* sprite DMA is 256 writes to the PPU after its own */
+#define ON_WRITE( addr )        ((addr) == 0x4014 ?\
+		(ON_BUS( 0x2004 ), (void) (core->vt.writes += 0x101)) :\
+		(ON_BUS( addr ), (void) core->vt.writes++))
 #else
 #define ON_BUS( addr )          ((void) 0)
+#define ON_WRITE( addr )        ((void) 0)
 #endif
 
 #define READ_LIKELY_PPU( addr ) (ON_BUS( addr ), cpu_read_ppu( core, (addr), (clock_count) ))
 #define READ( addr )            (ON_BUS( addr ), cpu_read( core, (addr), (clock_count) ))
 #define WRITE( addr, data ) {\
-	ON_BUS( addr );\
+	ON_WRITE( addr );\
 	cpu->loop_pc = nes_cpu_no_loop;\
 	if ( (addr) < 0x800 ) cpu->low_mem [addr] = (uint8_t) (data);\
 	else if ( (addr) == 0x2007 ) cpu_write_2007( core, (data) );\
@@ -216,7 +245,7 @@ must not contain side-effects. */
 
 #define READ_LOW( addr )        (ON_BUS( addr ), cpu->low_mem [(int) (addr)])
 #define WRITE_LOW( addr, data ) \
-	((void) (cpu->loop_pc = nes_cpu_no_loop), ON_BUS( addr ),\
+	((void) (cpu->loop_pc = nes_cpu_no_loop), ON_WRITE( addr ),\
 			(void) (cpu->low_mem [(int) (addr)] = (uint8_t) (data)))
 
 #define READ_PROG( addr )   (ON_BUS( addr ), cpu->code_map [(addr) >> nes_cpu_page_bits] [addr])
@@ -225,26 +254,6 @@ must not contain side-effects. */
 #define SET_SP( v )     (sp = ((v) + 1) | 0x100)
 #define GET_SP()        ((sp - 1) & 0xFF)
 #define PUSH( v )       ((sp = (sp - 1) | 0x100), WRITE_LOW( sp, v ))
-
-static const unsigned char clock_table [256] = {
-/*  0 1 2 3 4 5 6 7 8 9 A B C D E F */
-	7,6,2,8,3,3,5,5,3,2,2,2,4,4,6,6,/* 0 */
-	3,5,2,8,4,4,6,6,2,4,2,7,4,4,7,7,/* 1 */
-	6,6,2,8,3,3,5,5,4,2,2,2,4,4,6,6,/* 2 */
-	3,5,2,8,4,4,6,6,2,4,2,7,4,4,7,7,/* 3 */
-	6,6,2,8,3,3,5,5,3,2,2,2,3,4,6,6,/* 4 */
-	3,5,2,8,4,4,6,6,2,4,2,7,4,4,7,7,/* 5 */
-	6,6,2,8,3,3,5,5,4,2,2,2,5,4,6,6,/* 6 */
-	3,5,2,8,4,4,6,6,2,4,2,7,4,4,7,7,/* 7 */
-	2,6,2,6,3,3,3,3,2,2,2,2,4,4,4,4,/* 8 */
-	3,6,2,6,4,4,4,4,2,5,2,5,5,5,5,5,/* 9 */
-	2,6,2,6,3,3,3,3,2,2,2,2,4,4,4,4,/* A */
-	3,5,2,5,4,4,4,4,2,4,2,4,4,4,4,4,/* B */
-	2,6,2,8,3,3,5,5,2,2,2,2,4,4,6,6,/* C */
-	3,5,2,8,4,4,6,6,2,4,2,7,4,4,7,7,/* D */
-	2,6,2,8,3,3,5,5,2,2,2,2,4,4,6,6,/* E */
-	3,5,2,8,4,4,6,6,2,4,2,7,4,4,7,7 /* F */
-};
 
 /* skip lengths of the opcodes without an implementation, two bits each */
 static unsigned char const illegal_len_row [8] = { 0x95, 0x95, 0x95, 0xd5, 0x95, 0x95, 0xd5, 0xf5 };

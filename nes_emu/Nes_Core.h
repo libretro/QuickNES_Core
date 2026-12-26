@@ -82,9 +82,9 @@ typedef struct nes_core
 	nes_cheat_t cheats [nes_core_max_cheats];
 	uint8_t cheat_page [nes_core_patchable_pages] [nes_cpu_page_size + 2];
 	
-	/* RAM that some mappers have besides the usual 8K. If they have all of it,
+	/* RAM that some mappers have besides the usual 8K. If they have 32K or more,
 	it's in place of that, and what a battery keeps. */
-	uint8_t extra_ram [0x8000];
+	uint8_t extra_ram [0x10000];
 	int extra_ram_size; /* how much there is */
 	
 	/* If set, called for registers that nothing answers to: writes to PPU
@@ -100,14 +100,17 @@ typedef struct nes_core
 	int gun_y;
 	uint8_t gun_light [512]; /* for how many scanlines it sees each color */
 	
-	nes_mapper_t chips [2]; /* of boards that have two, only one in use at a time */
+	nes_mapper_t chips [3]; /* of boards that have several, only one in use at a time */
 } nes_core_t;
 
 /* An EEPROM is there if a board also has the usual 8K */
 enum { nes_core_eeprom_size = 0x200 };
 
+/* Most boards with more than 8K have this much, and one all of it */
+enum { nes_core_large_ram_size = 0x8000 };
+
 #define nes_core_saves_extra_ram( core ) \
-	((core)->extra_ram_size == sizeof (core)->extra_ram || (core)->extra_ram_size == nes_core_eeprom_size)
+	((core)->extra_ram_size >= nes_core_large_ram_size || (core)->extra_ram_size == nes_core_eeprom_size)
 
 void nes_core_init( nes_core_t* );
 nes_err_t nes_core_open( nes_core_t*, nes_cart_t const* );

@@ -131,6 +131,55 @@ static void draw_first_quarter( nes_ppu_t* ppu, int begin, int end, void (*draw)
 
 /* Background */
 
+/* A row of tiles, or some lines of one, in the ways that few boards have. Apart
+from the rest, so that this has all registers. */
+typedef struct row
+{
+	uint8_t const* nametable;
+	uint8_t const* nametable2;
+	uint8_t const* attr_table;
+	uint8_t* pixels;
+	int addr;
+	int count;
+	int count2;
+	int height; /* 8 if all of it */
+	int fine_y;
+	int bg_bank;
+} row_t;
+
+static void draw_other_row( nes_ppu_t* ppu, row_t const* row )
+{
+	uint8_t const* nametable        = row->nametable;
+	uint8_t const* const nametable2 = row->nametable2;
+	uint8_t const* attr_table       = row->attr_table;
+	uint8_t* pixels = row->pixels;
+	int addr        = row->addr;
+	int count       = row->count;
+	int count2      = row->count2;
+	int bg_bank     = row->bg_bank;
+	int const height = row->height;
+	int const fine_y = row->fine_y;
+	ptrdiff_t const row_bytes     = ppu->scanline_row_bytes;
+	uint32_t const palette_offset = ppu->palette_offset;
+	uint32_t const mask           = 0x03030303;
+	uint32_t const attrib_factor  = 0x04040404;
+	
+	#define CLIPPED 1
+	if ( ppu->tiles_by_row == nes_ppu_one_plane )
+	{
+		#define BG_ONE_PLANE
+		#include "Nes_Ppu_Bg.h"
+		#undef BG_ONE_PLANE
+	}
+	else
+	{
+		#define BG_NAMETABLE_CHR
+		#include "Nes_Ppu_Bg.h"
+		#undef BG_NAMETABLE_CHR
+	}
+	#undef CLIPPED
+}
+
 static void draw_background_( nes_ppu_t* ppu, int remain )
 {
 	/* Draws 'remain' background scanlines. Does not modify vram_addr. */
@@ -193,7 +242,7 @@ static void draw_background_( nes_ppu_t* ppu, int remain )
 		if ( tiles_by_row == nes_ppu_quarters_select_chr )
 			select_quarter( ppu, addr >> 8 & 3 );
 		else if ( tiles_by_row )
-			bg_bank = addr >> 1 & 0x100;
+			bg_bank = addr >> 1 & 0x100; /* one of them ignores it */
 		
 		/* output pixels */
 		pixels = row_pixels;
@@ -210,11 +259,20 @@ static void draw_background_( nes_ppu_t* ppu, int remain )
 				#include "Nes_Ppu_Bg.h"
 				#undef BG_EXGRAFIX
 			}
-			else if ( tiles_by_row == nes_ppu_one_plane )
+			else if ( tiles_by_row & (nes_ppu_one_plane | nes_ppu_nametable_selects_chr) )
 			{
-				#define BG_ONE_PLANE
-				#include "Nes_Ppu_Bg.h"
-				#undef BG_ONE_PLANE
+				row_t row;
+				row.nametable  = nametable;
+				row.nametable2 = nametable2;
+				row.attr_table = attr_table;
+				row.addr       = addr;
+				row.count      = count;
+				row.count2     = count2;
+				row.pixels     = pixels;
+				row.height     = height;
+				row.fine_y     = 0;
+				row.bg_bank    = bg_bank;
+				draw_other_row( ppu, &row );
 			}
 			else
 			{
@@ -235,11 +293,20 @@ static void draw_background_( nes_ppu_t* ppu, int remain )
 				#include "Nes_Ppu_Bg.h"
 				#undef BG_EXGRAFIX
 			}
-			else if ( tiles_by_row == nes_ppu_one_plane )
+			else if ( tiles_by_row & (nes_ppu_one_plane | nes_ppu_nametable_selects_chr) )
 			{
-				#define BG_ONE_PLANE
-				#include "Nes_Ppu_Bg.h"
-				#undef BG_ONE_PLANE
+				row_t row;
+				row.nametable  = nametable;
+				row.nametable2 = nametable2;
+				row.attr_table = attr_table;
+				row.addr       = addr;
+				row.count      = count;
+				row.count2     = count2;
+				row.pixels     = pixels;
+				row.height     = height;
+				row.fine_y     = fine_y;
+				row.bg_bank    = bg_bank;
+				draw_other_row( ppu, &row );
 			}
 			else
 			{
@@ -490,12 +557,16 @@ void nes_ppu_draw_scanlines( nes_ppu_t* ppu, int start, int count,
 		
 		if ( draw_mode & bg_mask )
 		{
-			if ( ppu->tiles_by_row == nes_ppu_quarters_select_chr )
+			if ( ppu->tiles_by_row >= nes_ppu_nametable_selects_chr ) /* or quarters do */
 			{
+				enum { half = nes_ppu_chr_addr_size / nes_ppu_chr_page_size / 2 };
 				ptrdiff_t const saved = ppu->chr_pages [0];
 				int i;
+				if ( ppu->tiles_by_row == nes_ppu_nametable_selects_chr )
+					for ( i = 0; i < half; i++ )
+						ppu->chr_pages [i] = ppu->chr_pages [half]; /* the first 8K, in order */
 				draw_background_( ppu, count );
-				for ( i = 0; i < nes_ppu_chr_addr_size / nes_ppu_chr_page_size / 2; i++ )
+				for ( i = 0; i < half; i++ )
 					ppu->chr_pages [i] = saved;
 			}
 			else

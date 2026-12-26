@@ -1,5 +1,5 @@
 /* Background tile row drawing, included by Nes_Ppu_Rendering.c once per
-combination of CLIPPED and BG_EXGRAFIX or BG_ONE_PLANE. Draws 'count' tiles
+combination of CLIPPED and BG_EXGRAFIX, BG_ONE_PLANE or BG_NAMETABLE_CHR. Draws 'count' tiles
 from 'nametable' starting at 'addr', then 'count2' tiles from 'nametable2'. */
 
 #ifdef BG_ONE_PLANE
@@ -11,6 +11,10 @@ from 'nametable' starting at 'addr', then 'count2' tiles from 'nametable2'. */
 
 for ( ;; )
 {
+#ifdef BG_NAMETABLE_CHR
+	/* the second pattern table has the 4K of the second page */
+	bg_bank = (nametable == ppu->nt_ram && !(ppu->st.w2000 & 0x10)) ? 0 : 0x100;
+#endif
 	while ( count-- )
 	{
 #ifdef BG_EXGRAFIX

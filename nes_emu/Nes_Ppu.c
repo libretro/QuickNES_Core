@@ -1011,14 +1011,14 @@ void nes_ppu_write( nes_ppu_t* ppu, nes_time_t time, unsigned addr, int data )
 			else
 			{
 				int changed = ~ppu->st.vram_addr & ppu->st.vram_temp;
-				ppu->st.vram_addr = ppu->st.vram_temp = (uint16_t) ((ppu->st.vram_temp & 0xff00) | data);
-				if ( (changed & nes_ppu_vaddr_clock_mask) && ppu->emu->mapper.a12_clocked )
-					ppu->emu->mapper.a12_clocked( &ppu->emu->mapper );
 				if ( ppu->vram_addressed )
 				{
 					ppu->emu->clock_ = time;
-					ppu->vram_addressed( ppu->emu, ppu->st.vram_addr );
+					ppu->vram_addressed( ppu->emu, (ppu->st.vram_temp & 0xff00) | data, ppu->st.vram_addr );
 				}
+				ppu->st.vram_addr = ppu->st.vram_temp = (uint16_t) ((ppu->st.vram_temp & 0xff00) | data);
+				if ( (changed & nes_ppu_vaddr_clock_mask) && ppu->emu->mapper.a12_clocked )
+					ppu->emu->mapper.a12_clocked( &ppu->emu->mapper );
 			}
 			break;
 		

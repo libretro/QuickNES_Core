@@ -106,6 +106,8 @@ static int32_t chr_ram_size( nes_cart_t const* cart, uint8_t const* in )
 		case 555:
 		case 410: return 0x2000; /* for one of the games */
 		case 480: return (cart->submapper == 1) ? 0x2000 : 0;
+		case 542: return 0x800; /* that of a nametable */
+		case 351:
 		case 268:
 			return ((in [7] & 0x0C) == 0x08 && in [11]) ? header_chr_ram_size( in ) : 0;
 		}
@@ -130,6 +132,7 @@ static int32_t chr_ram_size( nes_cart_t const* cart, uint8_t const* in )
 	switch ( mapper )
 	{
 	case 111:
+	case 543:
 		return 0x8000;
 	case 13: return 0x4000;
 	case 28:
@@ -296,7 +299,9 @@ nes_err_t nes_cart_load_ines( nes_cart_t* cart, const void* data, size_t size, i
 	
 	is_copier = NES_CART_IS_COPIER( nes_cart_mapper_code( cart ) );
 	is_twice  = nes_cart_mapper_code( cart ) == 269 && !chr_size;
-	if ( borrow && !is_copier && !is_twice && size - pos - prg_size >= prg_padding )
+	/* 351 can run its CHR, so that needs padding as well */
+	if ( borrow && !is_copier && !is_twice && nes_cart_mapper_code( cart ) != 351 &&
+			size - pos - prg_size >= prg_padding )
 	{
 		/* enough of the image follows the PRG to stand in for its padding */
 		cart->prg = in + pos;
@@ -311,6 +316,7 @@ nes_err_t nes_cart_load_ines( nes_cart_t* cart, const void* data, size_t size, i
 		memcpy( p, in + pos, prg_size );
 		memset( p + prg_size, 0, prg_padding );
 		memcpy( p + prg_size + prg_padding, in + pos + prg_size, chr_size + samples_size );
+		memset( p + prg_size * (is_twice + 1) + prg_padding + chr_size + samples_size, 0, nes_trainer_size );
 		cart->owned = p;
 		cart->prg = p;
 		cart->chr = p + prg_size + prg_padding;

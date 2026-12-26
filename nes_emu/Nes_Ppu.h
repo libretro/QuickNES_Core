@@ -41,11 +41,14 @@ two rows share each 32-bit word. A cached tile is the same size as a native
 tile, so CHR addresses index the cache directly. */
 typedef uint32_t ppu_cache_t;
 
-/* What tiles_by_row can be */
+/* What tiles_by_row can be, by bits that drawing goes by */
 enum { nes_ppu_rows_select_chr = 1 }; /* for sprites it's the half of the screen */
 enum { nes_ppu_one_plane = 2 }; /* tiles use one plane, the second in odd columns */
-enum { nes_ppu_quarters_select_chr = 3 }; /* only for the first pattern table, which is
+enum { nes_ppu_quarters_select_chr = 9 }; /* only for the first pattern table, which is
 	then 4K of 16K, by eights of rows; for sprites it's the first 4K */
+enum { nes_ppu_nametable_selects_chr = 4 }; /* only for the first pattern table, whose
+	4K are those with the number of the page of RAM that is shown; for sprites it's what
+	is mapped */
 
 typedef struct nes_ppu
 {
@@ -173,7 +176,7 @@ typedef struct nes_ppu
 	
 	/* If set, called for writes to CHR ROM, which change nothing there */
 	void (*chr_rom_written)( struct nes_core*, int addr );
-	void (*vram_addressed)( struct nes_core*, int addr ); /* by $2006 */
+	void (*vram_addressed)( struct nes_core*, int addr, int last ); /* by $2006 */
 	
 	int32_t chr_write_start; /* chr_ram_start, or above everything if a mapper protects the RAM */
 	

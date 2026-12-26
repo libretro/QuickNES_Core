@@ -1065,7 +1065,42 @@ static const case_t cases[] = {
    { "613: an MMC1 at first", 613, 0, 16, 32,
       { { 0xE000, 0x01 }, { 0xE000, 0x01 }, { 0xE000, 0x00 }, { 0xE000, 0x00 }, { 0xE000, 0x00 },
         { 0xA000, 0x00 }, { 0xA000, 0x01 }, { 0xA000, 0x01 }, { 0xA000, 0x00 }, { 0xA000, 0x00 } },
-      { 0x6, 0x7, 0xE, 0xF }, { 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F }, 0, 0 }
+      { 0x6, 0x7, 0xE, 0xF }, { 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F }, 0, 0 },
+   { "351: an MMC3", 351, 0, 32, 32,
+      { { 0x5000, 0x40 }, { 0x5001, 0x40 }, { 0x5002, 0x24 }, { 0x8000, 0x06 }, { 0x8001, 0x05 },
+        { 0x8000, 0x02 }, { 0x8001, 0x09 } },
+      { 0x25, 0x21, 0x2E, 0x2F }, { 0x80, 0x81, 0x82, 0x83, 0x89, 0x85, 0x86, 0x87 }, 0, 0 },
+   { "351: or a VRC4", 351, 0, 32, 32,
+      { { 0x5002, 0x24 }, { 0x5001, 0x40 }, { 0x5000, 0x43 }, { 0x8000, 0x03 }, { 0xB000, 0x05 },
+        { 0xB00A, 0x02 } },
+      { 0x23, 0x20, 0x2E, 0x2F }, { 0x85, 0x82, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87 }, 0, 0 },
+   { "351: with lines elsewhere", 351, 0, 32, 32,
+      { { 0x5000, 0x03 }, { 0x8000, 0x03 }, { 0xB000, 0x05 }, { 0xB004, 0x02 } },
+      { 0x3, 0x0, 0x1E, 0x1F }, { 0x5, 0x2, 0x2, 0x3, 0x4, 0x5, 0x6, 0x7 }, 0, 0 },
+   { "351: or an MMC1", 351, 0, 32, 32,
+      { { 0x5000, 0x02 }, { 0xE000, 0x01 }, { 0xE000, 0x00 }, { 0xE000, 0x01 }, { 0xE000, 0x00 },
+        { 0xE000, 0x00 }, { 0xA000, 0x00 }, { 0xA000, 0x01 }, { 0xA000, 0x01 }, { 0xA000, 0x00 },
+        { 0xA000, 0x00 } },
+      { 0xA, 0xB, 0x1E, 0x1F }, { 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F }, 0, 0 },
+   { "351: or 8 KiB of PRG four times", 351, 0, 32, 32,
+      { { 0x5001, 0x16 }, { 0x5000, 0x24 }, { 0x5002, 0x5C } },
+      { 0xB, 0xB, 0xB, 0xB }, { 0x48, 0x49, 0x4A, 0x4B, 0x4C, 0x4D, 0x4E, 0x4F }, 0, 0 },
+   { "514: 32 KiB of PRG", 514, 0, 16, 0,
+      { { 0x8000, 0xC5 } },
+      { 0x14, 0x15, 0x16, 0x17 }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "518: 16 KiB of PRG", 518, 0, 16, 0,
+      { { 0x5000, 0x05 }, { 0x5200, 0x02 } },
+      { 0xA, 0xB, 0x0, 0x1 }, { X, X, X, X, X, X, X, X }, 0x5300, 0x8F },
+   { "518: or 32 KiB", 518, 0, 16, 0,
+      { { 0x5000, 0x05 }, { 0x5200, 0x05 } },
+      { 0x14, 0x15, 0x16, 0x17 }, { X, X, X, X, X, X, X, X }, 0x5600, 0x00 },
+   { "542: a VRC4 with PRG at $6000", 542, 0, 16, 32,
+      { { 0x8000, 0x05 }, { 0xB000, 0x03 }, { 0xB001, 0x01 } },
+      { 0x5, 0x0, 0x1E, 0x1F }, { 0x13, 0x1, 0x2, 0x3, 0x4, 0x5, 0x6, 0x7 }, 0x7FF0, 0x0F },
+   { "543: an MMC1, and a register by bits", 543, 0, 64, 0,
+      { { 0x5000, 0x08 }, { 0x5000, 0x00 }, { 0x5000, 0x08 }, { 0x5000, 0x00 }, { 0xE000, 0x01 },
+        { 0xE000, 0x01 }, { 0xE000, 0x00 }, { 0xE000, 0x00 }, { 0xE000, 0x00 } },
+      { 0x26, 0x27, 0x3E, 0x3F }, { X, X, X, X, X, X, X, X }, 0, 0 }
 };
 
 /* The CHR register is not written by the game the state is loaded into. */
@@ -3040,6 +3075,161 @@ static void test_chr_ram(void)
    check(ok, t.name);
 }
 
+/* CHR ROM can be run, as PRG that comes after it, by games that use CHR RAM. */
+static void test_chr_as_prg(void)
+{
+   static const case_t t = { "351: CHR ROM as PRG", 351, 0, 16, 32,
+      { { 0x5001, 0x53 }, { 0x5002, 0x11 }, { 0x1000, RAM } },
+      { X, X, X, X }, { X, X, X, X, RAM, X, X, X }, 0x8400, 0x41 };
+   int ok;
+
+   chr_ram = 7;
+   ok      = play(&t) && as_expected(&t);
+   chr_ram = 0;
+   c.unload_game();
+   check(ok, t.name);
+}
+
+/* Tile 0 is of a color in the 4 KiB of one nametable, and of another in those of
+ * the other. Where $2007 has gone on to selects what is written. */
+static void keyboard_code(void)
+{
+   static const unsigned char colors[] = { 0x0F, 0x16, 0x2A, 0x12 };
+   unsigned i, loop;
+   fill(0x2000, 0x100, 0);
+   fill(0x2100, 0x100, 0);
+   fill(0x2200, 0x100, 0);
+   fill(0x2300, 0x100, 0);                      /* goes on to $2400 */
+   fill(0x0000, 8, 0x00);
+   fill(0x0008, 8, 0xFF);
+   fill(0x2400, 0x100, 0);
+   fill(0x2500, 0x100, 0);
+   fill(0x2600, 0x100, 0);
+   fill(0x2700, 0x100, 0);                      /* and to $2800, the first again */
+   fill(0x0000, 8, 0xFF);
+   fill(0x0008, 8, 0x00);
+   for (i = 0; i < 4; i++)
+   {
+      ppu_addr(0x3F00 + i);
+      store(0x2007, colors[i]);
+   }
+   loop = CODE + pc;
+   op_abs(0x2C, 0x2002);
+   op(0x10, 0xFB);
+   store(0x2005, 0x90);                         /* the first until between two spots */
+   store(0x2005, 0x00);
+   store(0x2000, control);
+   store(0x2001, 0x0A);
+   op_abs(0x4C, loop);
+}
+
+static void test_keyboards(void)
+{
+   static const case_t t[] = {
+      { "514: each nametable has its tiles", 514, 0, 2, 0, { { 0x8000, 0x80 } },
+         { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+      { "518: each nametable has its tiles", 518, 0, 2, 0, { { 0x5200, 6 } },
+         { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 } };
+   unsigned i;
+
+   own_code = keyboard_code;
+   for (i = 0; i < 2; i++)
+   {
+      unsigned long left, right;
+      int ok;
+      control = 0;
+      ok      = play(&t[i]) && pixels[0] == pixels[2] && pixels[1] == pixels[3] && pixels[0] != pixels[1];
+      left    = pixels[0];
+      right   = pixels[1];
+      c.unload_game();
+      control = 1;
+      ok      = ok && play(&t[i]) && pixels[0] == right && pixels[1] == left;
+      c.unload_game();
+      control = 0x10;                           /* the second table is that of one */
+      ok      = ok && play(&t[i]) && pixels[0] == right && pixels[1] == right;
+      c.unload_game();
+      check(ok, t[i].name);
+   }
+   control  = 0;
+   own_code = NULL;
+}
+
+/* The second nametable has the tile that the first one shows, and changes it. */
+static void nametable_tile_code(void)
+{
+   static const unsigned char colors[] = { 0x0F, 0x16, 0x2A, 0x12 };
+   unsigned i, loop;
+   for (i = 0; i < 4; i++)
+      fill(0x2000 + i * 0x100, 0x100, 0xC1);
+   fill(0x2400, 0x100, 0);
+   ppu_addr(0x3F00);
+   for (i = 0; i < 16; i++)
+      store(0x2007, colors[i & 3]);
+   store(0x2005, 0x00);
+   store(0x2005, 0x00);
+   for (i = 0; i < 9; i++)
+   {
+      op_abs(0x2C, 0x2002);
+      op(0x10, 0xFB);
+      store(0x2001, 0x0A);
+   }
+   loop = CODE + pc;
+   op_abs(0x2C, 0x2002);
+   op(0x10, 0xFB);
+   op(0xA5, 0x02);                              /* set by the test */
+   op(0xA2, 0x24);
+   op_abs(0x8E, 0x2006);
+   op(0xA2, 0x10);
+   op_abs(0x8E, 0x2006);
+   for (i = 0; i < 8; i++)
+      op_abs(0x8D, 0x2007);
+   store(0x2000, 0x00);
+   store(0x2005, 0x00);
+   store(0x2005, 0x00);
+   op_abs(0x4C, loop);
+}
+
+static void test_nametable_tiles(void)
+{
+   static const case_t t = { "542: a nametable shown as tiles", 542, 0, 16, 32, { { 0x9000, 0 }, { 0xD800, 0 } },
+      { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 };
+   unsigned long before = 0;
+   int frames;
+   int ok;
+
+   own_code = nametable_tile_code;
+   ok       = play(&t);
+   own_code = NULL;
+   for (frames = 0; ok && frames < 24; frames++)
+   {
+      if (frames == 12)
+         before = pixels[0];
+      ((unsigned char *)c.get_memory_data(RETRO_MEMORY_SYSTEM_RAM))[2] = (frames < 12) ? 0 : 0xFF;
+      c.run();
+   }
+   ok = ok && before != pixels[0] && pixels[0] == pixels[2] && pixels[1] == pixels[3];
+   c.unload_game();
+   check(ok, t.name);
+}
+
+/* There are 64 KiB, of which a battery keeps all. */
+static void test_large_ram(void)
+{
+   static const case_t t = { "543: RAM by a register, all of it kept", 543, 0, 64, 0,
+      { { 0x6000, 0x11 }, { 0x5000, 8 }, { 0x5000, 8 }, { 0x5000, 8 }, { 0x5000, 0 }, { 0x6123, 0x77 } },
+      { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0x6123, 0x77 };
+   const unsigned char *kept;
+   int ok;
+
+   battery = 7;
+   ok      = play(&t) && as_expected(&t) && c.get_memory_size(RETRO_MEMORY_SAVE_RAM) == 0x10000;
+   kept    = ok ? (const unsigned char *)c.get_memory_data(RETRO_MEMORY_SAVE_RAM) : NULL;
+   ok      = ok && kept[0] == 0x11 && kept[0xE123] == 0x77;
+   battery = 0;
+   c.unload_game();
+   check(ok, t.name);
+}
+
 /* A byte of flash is cleared, by a command that takes three addresses. */
 static void test_flash_commands(void)
 {
@@ -3235,6 +3425,10 @@ int main(int argc, char **argv)
    test_clock();
    test_jumpers();
    test_chr_ram();
+   test_chr_as_prg();
+   test_keyboards();
+   test_nametable_tiles();
+   test_large_ram();
    test_flash_commands();
    test_samples_and_buttons();
    test_games();

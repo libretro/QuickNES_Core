@@ -35,12 +35,12 @@ typedef struct mmc3_mapper
 	nes_time_t last_time; /* of a counter that isn't the MMC3's */
 } mmc3_mapper_t;
 
-/* Boards with two chips, which are in the core */
+/* Boards with several chips, which are in the core */
 typedef struct two_chips
 {
 	uint8_t regs [8];
 	uint8_t resets;      /* kept over them */
-	uint8_t state [128]; /* where one is put together from those of the chips */
+	uint8_t state [160]; /* where one is put together from those of the chips */
 } two_chips_t;
 
 NES_STATIC_ASSERT( mmc3_outer_check, offsetof (mmc3_mapper_t, outer) == sizeof (mmc3_state_t) );

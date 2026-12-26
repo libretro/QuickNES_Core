@@ -276,6 +276,7 @@ void nes_emu_write_chr( nes_emu_t*, void const*, int32_t count, int32_t offset )
 
 /* How much of it a battery keeps */
 #define nes_emu_battery_ram_size( e ) \
-	(nes_core_saves_extra_ram( &(e)->emu ) ? sizeof (e)->emu.extra_ram : (size_t) nes_emu_high_mem_size)
+	(nes_core_saves_extra_ram( &(e)->emu ) ? (size_t) NES_MAX( (e)->emu.extra_ram_size, nes_core_large_ram_size ) : \
+			(size_t) nes_emu_high_mem_size)
 
 #endif

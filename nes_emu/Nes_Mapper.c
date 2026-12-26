@@ -9077,6 +9077,7 @@ static void jy_state_loaded( nes_mapper_t* m )
 {
 	STATE_IN_LE16( m->u.jy.s.chr );
 	STATE_IN_LE16( m->u.jy.s.nt );
+	jy_apply_mapping( m ); /* it was with banks in the state's byte order */
 	m->u.jy.last_time = 0;
 }
 

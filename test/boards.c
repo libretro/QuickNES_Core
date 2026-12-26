@@ -667,6 +667,12 @@ static const case_t saved = { "114: a state has both registers", 114, 0, 16, 64,
 static const case_t other = { "", 114, 0, 16, 64, { { 0x6001, 0 } },
    { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 };
 
+static const case_t saved_90 = { "90: a state has CHR banks above 255", 90, -1, 16, 64,
+   { { 0xD000, 0x18 }, { 0xD003, 0x20 }, { 0x9002, 5 }, { 0xA002, 1 } },
+   { X, X, X, X }, { X, X, 0x105, X, X, X, X, X }, 0, 0 };
+static const case_t other_90 = { "", 90, -1, 16, 64, { { 0x8000, 0 } },
+   { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 };
+
 /* $E001 with a latch of 0 */
 static const case_t mmc3a = { "", 12, 0, 16, 32,
    { { 0xC000, 0 }, { 0xC001, 0 }, { 0xE001, 0 } }, { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 };
@@ -1215,16 +1221,16 @@ static int as_expected(const case_t *t)
    return ok;
 }
 
-static void test_state(void)
+static void test_state_of(const case_t *t, const case_t *next)
 {
    size_t size;
    void *state;
    int i;
    int ok = 0;
 
-   if (!play(&saved))
+   if (!play(t))
    {
-      check(0, saved.name);
+      check(0, t->name);
       return;
    }
    size  = c.serialize_size();
@@ -1232,14 +1238,20 @@ static void test_state(void)
    if (state && c.serialize(state, size))
    {
       c.unload_game();
-      ok = play(&other) && c.unserialize(state, size);
+      ok = play(next) && c.unserialize(state, size);
       for (i = 0; i < 3; i++)
          c.run();
-      ok = ok && as_expected(&saved);
+      ok = ok && as_expected(t);
    }
    free(state);
    c.unload_game();
-   check(ok, saved.name);
+   check(ok, t->name);
+}
+
+static void test_state(void)
+{
+   test_state_of(&saved, &other);
+   test_state_of(&saved_90, &other_90); /* on hosts of either byte order */
 }
 
 /* INC $41, RTS as three registers of 208 hold it */

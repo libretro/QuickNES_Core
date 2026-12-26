@@ -91,7 +91,7 @@ uint32_t *HDNes_FrameNumber(void);
  * `count` screen lines from `top` on go to `lent`, a buffer of 256*scale
  * by count*scale pixels that must be fast to read as well; without one,
  * to a buffer of the HD pack module. Returns the first of them. */
-const uint32_t *HDNes_ComposeFrame(uint32_t *lent, size_t lent_stride,
+uint32_t *HDNes_ComposeFrame(uint32_t *lent, size_t lent_stride,
       int top, int count);
 
 /* Must be fed all 64 colours, so HD output follows the user's palette

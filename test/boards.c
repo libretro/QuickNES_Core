@@ -614,9 +614,23 @@ static void input_poll_cb(void) { }
 
 static unsigned pressed[2]; /* by port, a bit for each button */
 
+static struct
+{
+   unsigned port;          /* of the frontend */
+   int16_t x, y;
+   int trigger, reload;
+} gun;
+static int no_video;       /* the frontend doesn't show the frames */
+
 static int16_t input_state_cb(unsigned port, unsigned dev, unsigned idx, unsigned id)
 {
    (void)idx;
+   if (dev == RETRO_DEVICE_LIGHTGUN)
+      return port != gun.port ? 0
+            : id == RETRO_DEVICE_ID_LIGHTGUN_SCREEN_X ? gun.x
+            : id == RETRO_DEVICE_ID_LIGHTGUN_SCREEN_Y ? gun.y
+            : id == RETRO_DEVICE_ID_LIGHTGUN_TRIGGER ? gun.trigger
+            : id == RETRO_DEVICE_ID_LIGHTGUN_RELOAD ? gun.reload : 0;
    if (dev == RETRO_DEVICE_POINTER)
       return id == RETRO_DEVICE_ID_POINTER_PRESSED ? 1
             : id == RETRO_DEVICE_ID_POINTER_X ? 0 : 0x4000;
@@ -647,6 +661,9 @@ static bool env_cb(unsigned cmd, void *data)
          return true;
       case RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK:
          type_key = ((struct retro_keyboard_callback *)data)->callback;
+         return true;
+      case RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE:
+         *(int *)data = no_video ? 2 : 3;
          return true;
       case RETRO_ENVIRONMENT_GET_VARIABLE:
       {
@@ -680,7 +697,7 @@ static int battery;
 static unsigned chr_ram; /* NES 2.0 header byte 11 */
 static const unsigned char *trainer; /* 16 bytes that go before PRG as part of 512, or NULL */
 static int vs;           /* if set, for the Vs. System, with these for 13 and 15 */
-static unsigned vs_type, vs_sticks;
+static unsigned vs_type, expansion;
 
 static void op(unsigned o, unsigned v)
 {
@@ -810,8 +827,8 @@ static int write_rom(const case_t *t)
       {
          rom[7] |= 0x01;
          rom[13] = (unsigned char)vs_type;
-         rom[15] = (unsigned char)vs_sticks;
       }
+      rom[15] = (unsigned char)expansion;
    }
    for (bank = 0; bank < prg / PRG_BANK; bank++)
    {
@@ -860,6 +877,7 @@ typedef struct
    size_t (*serialize_size)(void);
    bool (*serialize)(void *, size_t);
    bool (*unserialize)(const void *, size_t);
+   void (*set_port)(unsigned, unsigned);
 } core_t;
 
 static core_t c;
@@ -900,7 +918,8 @@ static int load_core(void *lib)
          && load_sym(lib, "retro_get_memory_size", &c.get_memory_size)
          && load_sym(lib, "retro_serialize_size", &c.serialize_size)
          && load_sym(lib, "retro_serialize", &c.serialize)
-         && load_sym(lib, "retro_unserialize", &c.unserialize);
+         && load_sym(lib, "retro_unserialize", &c.unserialize)
+         && load_sym(lib, "retro_set_controller_port_device", &c.set_port);
 }
 
 static int load_game(const char *path)
@@ -1573,12 +1592,12 @@ static void test_vs_inputs(void)
    c.unload_game();
 
    /* and with the sticks the other way round */
-   vs_sticks  = 5;
+   expansion  = 5;
    pressed[0] = 1 << RETRO_DEVICE_ID_JOYPAD_A;
    ok         = ok && play(&t) && ram(0x0041) == 0x08 && ram(0x0042) == 0x81;
    c.unload_game();
 
-   vs_sticks   = 0;
+   expansion   = 0;
    pressed[0]  = 0;
    switches_on = 0;
    vs          = 0;
@@ -1780,6 +1799,265 @@ static void test_tablet(void)
    own_code = NULL;
    c.unload_game();
    check(ok, t[1].name);
+}
+
+/* A light gun: the lower half of the screen is white, the upper black. Counts
+ * how often in a frame light is seen, to $41 and $42, and the frames that have
+ * the trigger pulled, to $43. */
+static unsigned gun_register;
+
+static void gun_code(void)
+{
+   unsigned loop, inner;
+   fill(0x0000, 16, 0x00);
+   fill(0x0010, 8, 0xFF);
+   fill(0x0018, 8, 0x00);
+   fill(0x3F00, 1, 0x0F);
+   fill(0x3F01, 1, 0x30);
+   fill(0x2000, 0x100, 0);
+   fill(0x2100, 0xE0, 0);
+   fill(0x21E0, 0x100, 1);
+   fill(0x22E0, 0xE0, 1);
+   fill(0x23C0, 0x40, 0);
+   store(0x0043, 0x00);
+   loop = CODE + pc;
+   op_abs(0x2C, 0x2002);
+   op(0x10, 0xFB);
+   store(0x2005, 0x00);
+   store(0x2005, 0x00);
+   store(0x2001, 0x0A);
+   op(0xA9, 0x00);
+   op(0x85, 0x44);
+   op(0x85, 0x45);
+   op(0xA2, 0x00);
+   op(0xA0, 0x07);
+   inner = pc;
+   op_abs(0xAD, gun_register);
+   op(0x29, 0x08);
+   op(0xD0, 0x06);
+   op(0xE6, 0x44);
+   op(0xD0, 0x02);
+   op(0xE6, 0x45);
+   op(0xCA, 0xD0);
+   code[pc] = (unsigned char)(inner - pc - 1);
+   pc++;
+   op(0x88, 0xD0);
+   code[pc] = (unsigned char)(inner - pc - 1);
+   pc++;
+   op(0xA5, 0x44);
+   op(0x85, 0x41);
+   op(0xA5, 0x45);
+   op(0x85, 0x42);
+   op_abs(0xAD, gun_register);
+   op(0x29, 0x10);
+   op(0xF0, 0x02);
+   op(0xE6, 0x43);
+   op_abs(0x4C, loop);
+}
+
+/* How often light is seen when the gun points at a line in the middle */
+static unsigned light_at(int line)
+{
+   int frames;
+   gun.x = 0;
+   gun.y = (int16_t)((line - 8) * 0x10000L / 224 - 0x8000L);
+   for (frames = 0; frames < 6; frames++)
+      c.run();
+   return ram(0x0042) << 8 | ram(0x0041);
+}
+
+/* It lasts about 26 lines, from the first that is near. */
+static int sees_white(void)
+{
+   unsigned const seen = light_at(160);
+   return seen > 180 && seen < 215;
+}
+
+/* How many frames have the trigger pulled, of many in which it's held */
+static unsigned pulls(int *trigger)
+{
+   unsigned const before = ram(0x0043);
+   int frames;
+   *trigger = 1;
+   for (frames = 0; frames < 20; frames++)
+      c.run();
+   *trigger = 0;
+   for (frames = 0; frames < 3; frames++)
+      c.run();
+   return (ram(0x0043) - before) & 0xFF;
+}
+
+static void test_gun(void)
+{
+   static const case_t t = { "0: a light gun", 0, 0, 2, 0, { { 0x0041, 0 } },
+      { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 };
+   static const case_t other = { "0: and in the other port, or none", 0, 0, 2, 0, { { 0x0041, 0 } },
+      { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 };
+   int ok;
+
+   chr_ram      = 7;
+   own_code     = gun_code;
+   gun_register = 0x4017;
+   expansion    = 0x08;
+   gun.port     = 1;
+   ok   = play(&t);
+   ok   = ok && sees_white();
+   ok   = ok && light_at(60) == 0 && light_at(110) == 0 && light_at(118) != 0;
+   ok   = ok && pulls(&gun.trigger) == 5;
+   light_at(160);
+   gun.reload = 1;
+   ok = ok && light_at(160) == 0;
+   gun.reload = 0;
+   ok = ok && sees_white();
+   /* a frame that isn't shown is seen all the same */
+   no_video = 1;
+   ok       = ok && light_at(60) == 0 && sees_white();
+   no_video = 0;
+   /* the only mouse can be that of the first player */
+   gun.port = 0;
+   ok       = ok && pulls(&gun.trigger) == 5 && sees_white();
+   c.unload_game();
+   check(ok, t.name);
+
+   gun_register = 0x4016;
+   expansion    = 0;
+   ok = play(&other) && light_at(160) > 0x600; /* a pad: the bit is always clear */
+   c.set_port(0, RETRO_DEVICE_LIGHTGUN);
+   ok = ok && sees_white() && light_at(60) == 0 && pulls(&gun.trigger) == 5;
+   c.set_port(0, RETRO_DEVICE_JOYPAD);
+   ok = ok && light_at(160) > 0x600;
+   c.unload_game();
+   gun_register = 0x4017;
+   expansion    = 0x08;
+   c.set_port(1, RETRO_DEVICE_SUBCLASS(RETRO_DEVICE_JOYPAD, 0));
+   ok = ok && play(&other) && light_at(160) > 0x600;
+   c.set_port(1, RETRO_DEVICE_JOYPAD);
+   c.unload_game();
+   chr_ram   = 0;
+   expansion = 0;
+   own_code  = NULL;
+   check(ok, other.name);
+}
+
+/* Frames that are white, black, black and white, of which the second and the
+ * last don't show the background: these count light, to $41 and $42. */
+static void flash_code(void)
+{
+   static const unsigned char colors[] = { 0x30, 0x0F, 0x0F, 0x30 };
+   unsigned i, loop;
+   store(0x0041, 0x00);
+   store(0x0042, 0x00);
+   loop = CODE + pc;
+   for (i = 0; i < 4; i++)
+   {
+      unsigned inner;
+      op_abs(0x2C, 0x2002);
+      op(0x10, 0xFB);
+      store(0x2001, (i & 1) ? 0x00 : 0x0A);
+      fill(0x3F00, 0x20, colors[i]);
+      ppu_addr(0x0000);
+      if (!(i & 1))
+         continue;
+      op(0xA0, 0x06);
+      inner = pc;
+      op_abs(0xAD, 0x4017);
+      op(0x29, 0x08);
+      op(0xD0, 0x02);
+      op(0xE6, 0x41 + i / 2);
+      op(0xCA, 0xD0);
+      code[pc] = (unsigned char)(inner - pc - 1);
+      pc++;
+      op(0x88, 0xD0);
+      code[pc] = (unsigned char)(inner - pc - 1);
+      pc++;
+   }
+   op_abs(0x4C, loop);
+}
+
+static void test_flash(void)
+{
+   static const case_t t = { "0: a light gun and frames without a picture", 0, 0, 2, 0, { { 0x0041, 0 } },
+      { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 };
+   int ok;
+
+   chr_ram   = 7;
+   own_code  = flash_code;
+   expansion = 0x08;
+   gun.port  = 1;
+   gun.x     = 0;
+   gun.y     = 0;
+   ok        = play(&t) && ram(0x0041) == 0 && ram(0x0042) != 0;
+   c.unload_game();
+   chr_ram   = 0;
+   expansion = 0;
+   own_code  = NULL;
+   check(ok, t.name);
+}
+
+/* That of a Vs. System is read bit by bit. All that a frame gives is in $41. */
+static void vs_gun_code(void)
+{
+   unsigned loop, inner, bit;
+   fill(0x3F00, 0x20, 0x30);
+   loop = CODE + pc;
+   op_abs(0x2C, 0x2002);
+   op(0x10, 0xFB);
+   store(0x2005, 0x00);
+   store(0x2005, 0x00);
+   store(0x2001, 0x0A);
+   store(0x0045, 0x00);
+   op(0xA0, 0x90);
+   inner = pc;
+   store(0x4016, 0x01);
+   store(0x4016, 0x00);
+   op(0xA2, 0x08);
+   bit = pc;
+   op_abs(0xAD, 0x4016);
+   op(0x4A, 0x26);                              /* lsr, rol $44 */
+   code[pc++] = 0x44;
+   op(0xCA, 0xD0);
+   code[pc] = (unsigned char)(bit - pc - 1);
+   pc++;
+   op(0xA5, 0x44);
+   op(0x05, 0x45);
+   op(0x85, 0x45);
+   op(0x88, 0xD0);
+   code[pc] = (unsigned char)(inner - pc - 1);
+   pc++;
+   op(0xA5, 0x45);
+   op(0x85, 0x41);
+   op_abs(0x4C, loop);
+}
+
+static void test_vs_gun(void)
+{
+   static const case_t t = { "99: a light gun", 99, 0, 2, 1, { { 0x0041, 0 } },
+      { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 };
+   int ok, frames;
+
+   own_code  = vs_gun_code;
+   vs        = 1;
+   expansion = 0x07;
+   gun.port  = 0;
+   ok = play(&t);
+   light_at(100);
+   ok          = ok && ram(0x0041) == 0x0A;
+   gun.trigger = 1;
+   for (frames = 0; frames < 3; frames++)
+      c.run();
+   ok          = ok && ram(0x0041) == 0x0B;
+   gun.trigger = 0;
+   light_at(100);
+   gun.reload  = 1;
+   for (frames = 0; frames < 3; frames++)
+      c.run();
+   gun.reload  = 0;
+   ok          = ok && ram(0x0041) == 0x09;
+   c.unload_game();
+   vs        = 0;
+   expansion = 0;
+   own_code  = NULL;
+   check(ok, t.name);
 }
 
 /* Counts the changes of the bit that the barcode reader gives */
@@ -2054,6 +2332,9 @@ int main(int argc, char **argv)
    test_vs_ppu();
    test_reads();
    test_tablet();
+   test_gun();
+   test_flash();
+   test_vs_gun();
    test_barcode();
    test_two_eeproms();
    test_latch();

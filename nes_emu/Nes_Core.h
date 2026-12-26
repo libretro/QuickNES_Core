@@ -92,6 +92,13 @@ typedef struct nes_core
 	$5FFF. A read returns -1 to leave it at what is on the bus. */
 	void (*unmapped_write)( nes_addr_t, int data );
 	int (*unmapped_read)( nes_addr_t );
+	
+	/* Light gun. Last, so that nothing moves away from what the CPU and the PPU
+	are at all the time. */
+	int gun_port; /* 1 or 2 if a light gun is at $4016 or $4017, else 0 */
+	int gun_x;    /* where it points, on the screen */
+	int gun_y;
+	uint8_t gun_light [512]; /* for how many scanlines it sees each color */
 } nes_core_t;
 
 /* An EEPROM is there if a board also has the usual 8K */

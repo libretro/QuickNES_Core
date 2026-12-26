@@ -275,6 +275,11 @@ Updates the MMC2/MMC4 latches, so it must be evaluated once per fetch. */
 
 ptrdiff_t nes_ppu_map_chr_addr_mmc24( nes_ppu_t*, unsigned a );
 
+/* Whether a light gun that points at x, y sees light at a time: whether the beam
+has drawn a color near there, no more than the scanlines ago that are in
+'light' for it. Needs host_pixels. */
+int nes_ppu_light_seen( nes_ppu_t*, nes_time_t, int x, int y, uint8_t const* light );
+
 /* Write to $2007; returns the bits of the VRAM address that changed */
 static INLINE int nes_ppu_write_2007( nes_ppu_t* ppu, int data )
 {

@@ -31,6 +31,7 @@ typedef struct nes_vs
 	uint8_t protection;
 	uint8_t reversed; /* the first player has the stick at $4017 */
 	uint8_t switches; /* as they have to be for the game to work */
+	uint8_t gun;      /* it has a light gun in place of the stick at $4016 */
 } nes_vs_t;
 
 /* What $4016 and $4017 have besides the sticks */

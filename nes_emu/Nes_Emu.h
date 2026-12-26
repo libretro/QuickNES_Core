@@ -219,6 +219,14 @@ nes_vs_service, for the frames that follow. Only for a game for the Vs. System. 
 #define nes_emu_has_tablet( e ) (nes_cart_mapper_code( nes_emu_cart( e ) ) == 96)
 #define nes_emu_has_barcodes( e ) (nes_cart_mapper_code( nes_emu_cart( e ) ) == 157)
 
+/* Plug a light gun in at port 1 or 2 ($4016 or $4017) in place of the pad, or none
+with 0; a game for the Vs. System always has it at the first. gun_port of the
+cartridge is what a game needs. For every frame then, set where it points on the
+screen (0 to 255, 0 to 239, or -1 if elsewhere) and whether the trigger is held.
+It sees what is drawn, so frames can't be skipped. */
+void nes_emu_plug_gun( nes_emu_t*, int port );
+void nes_emu_set_gun( nes_emu_t*, int x, int y, int trigger );
+
 /* Where the pen is on the screen (0 to 255, 0 to 239) and whether it's pressed */
 void nes_emu_set_pen( nes_emu_t*, int x, int y, int pressed );
 

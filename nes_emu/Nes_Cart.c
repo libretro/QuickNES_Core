@@ -42,6 +42,7 @@ void nes_cart_init( nes_cart_t* cart )
 	cart->mapper = 0;
 	cart->submapper = 0;
 	memset( &cart->vs, 0, sizeof cart->vs );
+	cart->gun_port = 0;
 	cart->chr_loaded_size = 0;
 	cart->trainer = NULL;
 }
@@ -170,6 +171,45 @@ static nes_err_t open_flash( nes_cart_t* cart )
 	return 0;
 }
 
+/* Whether a game is one of those with a light gun, by the CRC of PRG and CHR.
+A NES 2.0 header has it. */
+static int has_gun( nes_cart_t const* cart, uint8_t const* header )
+{
+	static uint32_t const games [] = {
+		0xD26EFD78,
+		0x19B0A9F1, 0x23D17F5E, 0x24598791, 0x2A6559A1,
+		0x3E58A87E, 0x4318A2F8, 0x4E959173, 0x5112DC21,
+		0x5EE6008E, 0x74BEA652, 0x851EB9BE, 0xB8B9ACA3,
+		0xBEB8AB01, 0xDE8FD935, 0xEDC3662B, 0xFF24D794
+	};
+	uint32_t table [256];
+	uint32_t crc = 0xFFFFFFFF;
+	unsigned i;
+	int part;
+	if ( (header [7] & 0x0C) == 0x08 && header [15] )
+		return header [15] == 0x08 || header [15] == 0x2A;
+	
+	for ( i = 0; i < 256; i++ )
+	{
+		uint32_t n = i;
+		int bit;
+		for ( bit = 0; bit < 8; bit++ )
+			n = n >> 1 ^ (0xEDB88320 & (0 - (n & 1)));
+		table [i] = n;
+	}
+	for ( part = 0; part < 2; part++ )
+	{
+		uint8_t const* p = part ? cart->chr : cart->prg;
+		int32_t n = part ? cart->chr_size : cart->prg_size;
+		while ( n-- )
+			crc = crc >> 8 ^ table [(crc ^ *p++) & 0xFF];
+	}
+	for ( i = 0; i < sizeof games / sizeof games [0]; i++ )
+		if ( games [i] == ~crc )
+			return 1;
+	return 0;
+}
+
 nes_err_t nes_cart_load_ines( nes_cart_t* cart, const void* data, size_t size, int borrow )
 {
 	const uint8_t* in = (const uint8_t*) data;
@@ -258,6 +298,8 @@ nes_err_t nes_cart_load_ines( nes_cart_t* cart, const void* data, size_t size, i
 	
 	if ( flags2 ) /* not if it was garbage */
 		nes_vs_identify( &cart->vs, in, &cart->mapper, cart->prg, cart->prg_size, cart->chr, cart->chr_size );
+	
+	cart->gun_port = cart->vs.ppu ? cart->vs.gun : has_gun( cart, in ) * 2;
 	
 	if ( (flags2 & 0x0C) == 0x08 && nes_cart_mapper_code( cart ) == 157 )
 		cart->submapper = (in [10] & 0xF0) ? 0 : nes_datach_one_eeprom;

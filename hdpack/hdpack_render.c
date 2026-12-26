@@ -1516,7 +1516,7 @@ static void hd_process_grayscale_emphasis(int line, uint32_t *out,
    }
 }
 
-const uint32_t *HDNes_ComposeFrame(uint32_t *lent, size_t lent_stride,
+uint32_t *HDNes_ComposeFrame(uint32_t *lent, size_t lent_stride,
       int top, int count)
 {
    uint32_t own_stride = HD_SCREEN_WIDTH * hd.scale;

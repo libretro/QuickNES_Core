@@ -1032,6 +1032,48 @@ void nes_ppu_write( nes_ppu_t* ppu, nes_time_t time, unsigned addr, int data )
 	POKE_OPEN_BUS( ppu, time, data, ~0 )
 }
 
+/* Light gun */
+
+int nes_ppu_light_seen( nes_ppu_t* ppu, nes_time_t cpu_time, int x, int y, uint8_t const* light )
+{
+	enum { radius = 6 };
+	enum { frame_duration = scanline_len * 262 };
+	static uint8_t const widths [radius + 1] = { 6, 5, 5, 5, 4, 3, 0 };
+	ppu_time_t const beam = PPU_TIME( ppu, cpu_time ) - 21 * scanline_len;
+	int line;
+	
+	if ( !ppu->host_pixels || x < 0 || y < 0 )
+		return 0;
+	nes_ppu_render_until( ppu, cpu_time )
+	
+	for ( line = NES_MAX( y - radius, 0 ); line <= NES_MIN( y + radius, 239 ); line++ )
+	{
+		int const width = widths [(line < y) ? y - line : line - y];
+		int blank = 0;
+		uint8_t const* const pixels = ppu->host_pixels + ppu->host_row_bytes * line + nes_ppu_image_left;
+		ppu_time_t age = beam - line * scanline_len - x;
+		int i;
+		if ( age < 0 )
+			age += frame_duration; /* in the last frame */
+		else if ( line >= ppu->next_sprites_scanline )
+			continue;
+		else
+			blank = !ppu->palette_size; /* no palette is captured until something is shown */
+		age /= scanline_len;
+		if ( blank )
+		{
+			if ( age < light [(ppu->st.palette [0] & (ppu->st.w2001 & 1 ? 0x30 : 0x3F)) |
+					(ppu->st.w2001 << 1 & 0x1C0)] )
+				return 1;
+			continue;
+		}
+		for ( i = NES_MAX( x - width, 0 ); i <= NES_MIN( x + width, 255 ); i++ )
+			if ( age < light [ppu->host_palette [pixels [i] - ppu->palette_begin] & 0x1FF] )
+				return 1;
+	}
+	return 0;
+}
+
 /* Frame begin/end */
 
 nes_time_t nes_ppu_begin_frame( nes_ppu_t* ppu, ppu_time_t timestamp )

@@ -259,6 +259,36 @@ struct retro_core_option_v2_definition option_defs_us[] = {
       "disabled",
    },
    {
+      "quicknes_zapper_mode",
+      "Zapper Aim",
+      NULL,
+      "What aims and fires the light gun. 'Light Gun' is that of the frontend, which can be a mouse. 'Touchscreen' fires where the screen is touched. The gun is selected with the device type of a port; 'Auto' has it for games that need it.",
+      NULL,
+      NULL,
+      {
+         { "lightgun",    "Light Gun" },
+         { "touchscreen", "Touchscreen" },
+         { NULL, NULL },
+      },
+      "lightgun",
+   },
+#if !defined(PSP) && !defined(RENDER_GSKIT_PS2)
+   {
+      "quicknes_zapper_crosshair",
+      "Zapper Crosshair",
+      NULL,
+      "Show where the light gun points.",
+      NULL,
+      NULL,
+      {
+         { "enabled",  NULL },
+         { "disabled", NULL },
+         { NULL, NULL },
+      },
+      "enabled",
+   },
+#endif
+   {
       "quicknes_vs_switch_1",
       "Vs. System Switch 1",
       NULL,

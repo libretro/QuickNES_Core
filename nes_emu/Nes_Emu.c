@@ -278,6 +278,47 @@ void nes_emu_set_palette_range( nes_emu_t* e, int begin, int end )
 	e->host_palette_size = end - e->emu.ppu.palette_begin;
 }
 
+void nes_emu_plug_gun( nes_emu_t* e, int port )
+{
+	nes_core_t* const core = &e->emu;
+	uint8_t vs_colors [nes_vs_palette_size];
+	uint8_t const* rgb = vs_colors;
+	int const vs_ppu = core->cart->vs.ppu;
+	int i;
+	if ( port && vs_ppu )
+		port = 1;
+	core->gun_port = port;
+	core->joypad.gun_trigger = 0;
+	
+	if ( vs_ppu )
+		nes_vs_palette( vs_ppu, vs_colors );
+	for ( i = 0; i < 512; i++, rgb += 3 )
+	{
+		nes_emu_rgb_t const* const c = &nes_emu_colors [i];
+		int const luma = vs_ppu ? rgb [0] * 77 + rgb [1] * 150 + rgb [2] * 29 :
+				c->red * 77 + c->green * 150 + c->blue * 29;
+		int const level = luma >> 8;
+		core->gun_light [i] = (level < 85) ? 0 : (level < 130) ? 19 : (level < 200) ? 24 : 26;
+	}
+}
+
+void nes_emu_set_gun( nes_emu_t* e, int x, int y, int trigger )
+{
+	/* the switch opens again when the trigger is pulled further, which a capacitor
+	delays; so games get a pulse, however long it's held */
+	enum { pulse = 5 };
+	enum { held = 0x80 };
+	uint8_t* const state = &e->emu.joypad.gun_trigger;
+	int frames = *state & ~held;
+	if ( frames )
+		frames--;
+	if ( trigger && !(*state & held) )
+		frames = pulse;
+	*state = (uint8_t) ((trigger ? held : 0) | frames);
+	e->emu.gun_x = x;
+	e->emu.gun_y = y;
+}
+
 void nes_emu_set_pen( nes_emu_t* e, int x, int y, int pressed )
 {
 	uint8_t* const pen = e->emu.tablet;

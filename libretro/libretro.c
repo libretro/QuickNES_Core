@@ -576,6 +576,145 @@ static unsigned turbo_pulse_width = 0;
 static unsigned char turbo_counter[MAX_PLAYERS][NUM_TURBO_BUTTONS] = { {0} };
 static unsigned char turbo_state[MAX_PLAYERS][NUM_TURBO_BUTTONS] = { {1} };
 
+/* ---- light gun ---- */
+
+#define JOY_A           1
+#define JOY_B           2
+#define JOY_SELECT      4
+#define JOY_START       8
+#define JOY_UP       0x10
+#define JOY_DOWN     0x20
+#define JOY_LEFT     0x40
+#define JOY_RIGHT    0x80
+
+/* What a frontend selects by itself is 'Auto': a gun if the game has one */
+#define DEVICE_AUTO    RETRO_DEVICE_JOYPAD
+#define DEVICE_GAMEPAD RETRO_DEVICE_SUBCLASS(RETRO_DEVICE_JOYPAD, 0)
+#define DEVICE_ZAPPER  RETRO_DEVICE_LIGHTGUN
+
+static unsigned port_devices[MAX_PLAYERS] = { DEVICE_AUTO, DEVICE_AUTO };
+static unsigned gun_player;   /* whose light gun it is */
+static bool gun_is_pointer;
+static bool gun_has_crosshair = true;
+static int gun_x = -1;        /* on the screen of the console */
+static int gun_y = -1;
+
+static void set_input_descriptors(void);
+static void show_gun_options(bool show);
+
+/* Both ports can't have one; the second is where games expect it. */
+static void plug_gun(void)
+{
+   const int wanted = nes_emu_cart(emu)->gun_port;
+   int port;
+   for (port = MAX_PLAYERS; port; port--)
+      if (port_devices[port - 1] == DEVICE_ZAPPER)
+         break;
+   if (!port && wanted && port_devices[wanted - 1] == DEVICE_AUTO)
+      port = wanted;
+   nes_emu_plug_gun(emu, port);
+   gun_player = port ? (unsigned)(emu->emu.gun_port - 1) : 0;
+   gun_x = gun_y = -1;
+   set_input_descriptors();
+   show_gun_options(port != 0);
+}
+
+static bool gun_button(unsigned p, unsigned id)
+{
+   return input_state_cb(p, RETRO_DEVICE_LIGHTGUN, 0, id) != 0;
+}
+
+/* The start and select of the gun are those of the first pad, which has the
+ * menus. */
+static void update_gun(int *pad)
+{
+   const int left   = use_overscan_h ? 0 : 8;
+   const int top    = use_overscan_v ? 0 : 8;
+   const int width  = nes_emu_image_width  - left * 2;
+   const int height = nes_emu_image_height - top  * 2;
+   const unsigned other = !gun_player;
+   bool trigger, away;
+   int x, y;
+
+   if (gun_is_pointer)
+   {
+      if (!input_state_cb(gun_player, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_PRESSED)
+            && input_state_cb(other, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_PRESSED))
+         gun_player = other;
+      x       = input_state_cb(gun_player, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_X);
+      y       = input_state_cb(gun_player, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_Y);
+      trigger = input_state_cb(gun_player, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_PRESSED) != 0;
+      away    = false;
+      /* there's nowhere to point without a finger, but the shot isn't over yet */
+      if (!trigger && !x && !y)
+      {
+         nes_emu_set_gun(emu, gun_x, gun_y, 0);
+         return;
+      }
+   }
+   else
+   {
+      /* the only gun or mouse there is can be that of the other player */
+      if (!gun_button(gun_player, RETRO_DEVICE_ID_LIGHTGUN_TRIGGER)
+            && !gun_button(gun_player, RETRO_DEVICE_ID_LIGHTGUN_RELOAD)
+            && (gun_button(other, RETRO_DEVICE_ID_LIGHTGUN_TRIGGER)
+               || gun_button(other, RETRO_DEVICE_ID_LIGHTGUN_RELOAD)))
+         gun_player = other;
+      x       = input_state_cb(gun_player, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_SCREEN_X);
+      y       = input_state_cb(gun_player, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_SCREEN_Y);
+      trigger = gun_button(gun_player, RETRO_DEVICE_ID_LIGHTGUN_TRIGGER);
+      away    = gun_button(gun_player, RETRO_DEVICE_ID_LIGHTGUN_IS_OFFSCREEN);
+      if (gun_button(gun_player, RETRO_DEVICE_ID_LIGHTGUN_RELOAD))
+         trigger = away = true;
+      if (gun_button(gun_player, RETRO_DEVICE_ID_LIGHTGUN_START))
+         *pad |= JOY_START;
+      if (gun_button(gun_player, RETRO_DEVICE_ID_LIGHTGUN_SELECT))
+         *pad |= JOY_SELECT;
+   }
+   if (x < -0x7FFF || y < -0x7FFF)
+      away = true;
+   gun_x = away ? -1 : left + (x + 0x8000) * width  / 0x10000;
+   gun_y = away ? -1 : top  + (y + 0x8000) * height / 0x10000;
+   nes_emu_set_gun(emu, gun_x, gun_y, trigger);
+}
+
+#if !defined(PSP) && !defined(RENDER_GSKIT_PS2)
+/* Where the gun points, on the image that is shown, of which each pixel of the
+ * console is 'scale' ones wide. It's black and white, so it is seen on any color. */
+static void draw_crosshair(void *image, size_t pitch, unsigned bytes, unsigned scale)
+{
+   enum { arm = 5 };
+   const int s = (int)scale;
+   const int left   = use_overscan_h ? 0 : 8;
+   const int top    = use_overscan_v ? 0 : 8;
+   const int width  = nes_emu_image_width  - left * 2;
+   const int height = nes_emu_image_height - top  * 2;
+   int dx, dy;
+
+   if (gun_x < 0)
+      return;
+   for (dy = -arm; dy <= arm; dy++)
+      for (dx = -arm; dx <= arm; dx++)
+      {
+         const int px = gun_x - left + dx, py = gun_y - top + dy;
+         int x, y;
+         uint32_t color;
+         if ((dx && dy) || (!dx && !dy) || px < 0 || px >= width || py < 0 || py >= height)
+            continue;
+         color = ((dx + dy) & 1) ? 0xFFFFFFFF : 0;
+         for (y = py * s; y < (py + 1) * s; y++)
+         {
+            uint8_t *const row = (uint8_t*)image + pitch * (size_t)y;
+            for (x = px * s; x < (px + 1) * s; x++)
+               if (bytes == 2)
+                  ((uint16_t*)row)[x] = (uint16_t)color;
+               else
+                  ((uint32_t*)row)[x] = color;
+         }
+      }
+}
+#endif
+
 static void sound_buffers_free(void)
 {
    if (!sound_buffers_ready)
@@ -720,7 +859,7 @@ static void hd_pack_present(void)
    const unsigned height = (nes_emu_image_height - top  * 2) * scale;
    size_t pitch          = (size_t)nes_emu_image_width * scale * sizeof(uint32_t);
    uint32_t *lent        = NULL;
-   const uint32_t *out;
+   uint32_t *out;
 
    /* Whole lines are composed, and blended where they are. */
    if (!left)
@@ -743,6 +882,8 @@ static void hd_pack_present(void)
 
    out = HDNes_ComposeFrame(lent, pitch / sizeof(uint32_t),
          (int)top, (int)(nes_emu_image_height - top * 2));
+   if (out && emu->emu.gun_port && gun_has_crosshair)
+      draw_crosshair(out + (size_t)left * scale, pitch, sizeof(uint32_t), scale);
    if (out)
       video_cb(out + (size_t)left * scale, width, height, pitch);
 }
@@ -788,8 +929,11 @@ unsigned retro_api_version(void)
 
 void retro_set_controller_port_device(unsigned port, unsigned device)
 {
-   (void)port;
-   (void)device;
+   if (port >= MAX_PLAYERS)
+      return;
+   port_devices[port] = device;
+   if (emu && nes_emu_cart(emu))
+      plug_gun();
 }
 
 void retro_get_system_info(struct retro_system_info *info)
@@ -864,9 +1008,21 @@ void retro_set_environment(retro_environment_t cb)
       { "nes", false, true },
       { NULL,  false, false }
    };
+   static const struct retro_controller_description devices[] = {
+      { "Auto",    DEVICE_AUTO },
+      { "Gamepad", DEVICE_GAMEPAD },
+      { "Zapper",  DEVICE_ZAPPER },
+      { NULL, 0 }
+   };
+   static const struct retro_controller_info ports[] = {
+      { devices, 3 },
+      { devices, 3 },
+      { NULL, 0 }
+   };
    bool categories_supported;
 
    environ_cb = cb;
+   environ_cb(RETRO_ENVIRONMENT_SET_CONTROLLER_INFO, (void*)ports);
    libretro_set_core_options(environ_cb,
       &categories_supported);
    environ_cb(RETRO_ENVIRONMENT_SET_CONTENT_INFO_OVERRIDE,
@@ -947,6 +1103,18 @@ static void show_vs_options(bool show)
    display.key     = "quicknes_palette";
    display.visible = !show;
    environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &display);
+}
+
+static void show_gun_options(bool show)
+{
+   struct retro_core_option_display display;
+   display.visible = show;
+   display.key     = "quicknes_zapper_mode";
+   environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &display);
+#if !defined(PSP) && !defined(RENDER_GSKIT_PS2)
+   display.key     = "quicknes_zapper_crosshair";
+   environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &display);
+#endif
 }
 
 /* A Vs. System has its own colors, whatever the option says. These numbers
@@ -1262,6 +1430,16 @@ static void check_variables(void)
       set_current_palette();
    check_vs_switches();
 
+   var.key   = "quicknes_zapper_mode";
+   var.value = NULL;
+   gun_is_pointer = environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value
+         && !strcmp(var.value, "touchscreen");
+
+   var.key   = "quicknes_zapper_crosshair";
+   var.value = NULL;
+   gun_has_crosshair = !(environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value
+         && !strcmp(var.value, "disabled"));
+
    var.key = "quicknes_turbo_enable";
    for (i = 0; i < MAX_PLAYERS; i++)
       turbo_enabled[i] = 0;
@@ -1305,14 +1483,6 @@ static void check_variables(void)
    }
 }
 
-#define JOY_A           1
-#define JOY_B           2
-#define JOY_SELECT      4
-#define JOY_START       8
-#define JOY_UP       0x10
-#define JOY_DOWN     0x20
-#define JOY_LEFT     0x40
-#define JOY_RIGHT    0x80
 
 typedef struct
 {
@@ -1493,6 +1663,8 @@ static void update_input(int pads[MAX_PLAYERS])
 
    if (nes_emu_has_tablet(emu))
       update_pen();
+   if (emu->emu.gun_port)
+      update_gun(&pads[0]);
 
    if (nes_emu_vs_ppu(emu))
    {
@@ -1607,6 +1779,9 @@ static void video_present(const nes_emu_frame_t *frame)
       in  += frame->pitch;
       out += nes_emu_image_width;
    }
+
+   if (emu->emu.gun_port && gun_has_crosshair)
+      draw_crosshair(first, nes_emu_image_width * sizeof(uint16_t), sizeof(uint16_t), 1);
 
    video_cb(first, width, height, nes_emu_image_width * sizeof(uint16_t));
 }
@@ -1749,17 +1924,20 @@ void retro_run(void)
 
    update_input(pads);
 
-   if (!video_disabled)
+   /* a light gun sees what is drawn, shown or not */
+   if (!video_disabled || emu->emu.gun_port)
    {
       nes_emu_emulate_frame(emu, pads[0], pads[1]);
 #ifdef HAVE_HDPACK
       if (hdnes_active)
       {
          HDNes_FrameEnd(&emu->emu);
-         hd_pack_present();
+         if (!video_disabled)
+            hd_pack_present();
       }
       else
 #endif
+      if (!video_disabled)
          video_present(&emu->frame);
    }
    else
@@ -1796,7 +1974,9 @@ void retro_run(void)
       nes_emu_read_samples(emu, NULL, 4096);
 }
 
-bool retro_load_game(const struct retro_game_info *info)
+/* What the buttons do for the game that's loaded, with those of the light gun
+ * when there is one */
+static void set_input_descriptors(void)
 {
    static const struct retro_input_descriptor desc[] = {
       { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_LEFT,   "D-Pad Left" },
@@ -1879,6 +2059,34 @@ bool retro_load_game(const struct retro_game_info *info)
 
       { 0, 0, 0, 0, NULL }
    };
+   static const struct retro_input_descriptor desc_gun[] = {
+      { 0, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_TRIGGER, "Zapper Trigger" },
+      { 0, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_RELOAD,  "Zapper Shot Off-Screen" },
+      { 0, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_SELECT,  "Select" },
+      { 0, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_START,   "Start" }
+   };
+   enum { gun_count = sizeof(desc_gun) / sizeof(desc_gun[0]) };
+   static struct retro_input_descriptor all[sizeof(desc_vs) / sizeof(desc_vs[0]) + gun_count * MAX_PLAYERS];
+   const struct retro_input_descriptor *in =
+         nes_emu_vs_ppu(emu) ? desc_vs : libretro_supports_set_variable ? desc_ps : desc;
+   unsigned count = 0;
+   unsigned p, i;
+
+   for (; in->description; in++)
+      all[count++] = *in;
+   if (emu->emu.gun_port)
+      for (p = 0; p < MAX_PLAYERS; p++)
+         for (i = 0; i < gun_count; i++)
+         {
+            all[count]        = desc_gun[i];
+            all[count++].port = p;
+         }
+   memset(&all[count], 0, sizeof(all[count]));
+   environ_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, all);
+}
+
+bool retro_load_game(const struct retro_game_info *info)
+{
    const struct retro_game_info_ext *info_ext = NULL;
    enum retro_pixel_format fmt = RETRO_PIXEL_FORMAT_RGB565;
    struct retro_memory_descriptor descs[2];
@@ -1891,11 +2099,6 @@ bool retro_load_game(const struct retro_game_info *info)
    bool hd_pack         = false;
    uint8_t *hd_rom      = NULL; /* the ROM as patched by the pack */
 #endif
-
-   if (libretro_supports_set_variable)
-      environ_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, (void*)desc_ps);
-   else
-      environ_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, (void*)desc);
 
    /* Guard against a frontend that calls retro_load_game without a matching
     * retro_unload_game. The spec disallows it but well-behaved cores are
@@ -2012,10 +2215,8 @@ bool retro_load_game(const struct retro_game_info *info)
    vs_coin_frames[0] = vs_coin_frames[1] = 0;
    show_vs_options(nes_emu_vs_ppu(emu) != nes_vs_none);
    if (nes_emu_vs_ppu(emu))
-   {
-      environ_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, (void*)desc_vs);
       check_variables();
-   }
+   plug_gun(); /* or not */
 
    /* The serialized size is determined by the loaded cart (mapper state
     * size varies per mapper), so it is measured once here. */

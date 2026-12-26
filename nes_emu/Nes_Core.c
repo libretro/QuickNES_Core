@@ -84,6 +84,7 @@ nes_err_t nes_core_open( nes_core_t* core, nes_cart_t const* new_cart )
 	core->ppu.signature_mask = nes_vs_signature( new_cart->vs.ppu, &core->ppu.signature );
 	memset( core->port_lines, 0, sizeof core->port_lines );
 	memset( core->tablet, 0, sizeof core->tablet );
+	core->gun_port = 0;
 	
 	if ( (err = nes_ppu_open_chr( &core->ppu, new_cart->chr, new_cart->chr_size, new_cart->chr_ram_size )) != 0 )
 		return err;
@@ -126,6 +127,10 @@ void nes_core_enable_sram( nes_core_t* core, int b, int read_only )
 	}
 }
 
+#define GUN_TRIGGER( core ) (((core)->joypad.gun_trigger & 0x7F) != 0)
+#define GUN_SEES_LIGHT( core ) \
+	nes_ppu_light_seen( &(core)->ppu, (core)->clock_, (core)->gun_x, (core)->gun_y, (core)->gun_light )
+
 void nes_core_write_io( nes_core_t* core, nes_addr_t addr, int data )
 {
 	/* sprite dma */
@@ -145,6 +150,13 @@ void nes_core_write_io( nes_core_t* core, nes_addr_t addr, int data )
 			core->joypad_read_count++;
 			core->joypad.joypad_latches [0] = core->current_joypad [0];
 			core->joypad.joypad_latches [1] = core->current_joypad [1];
+			if ( core->gun_port && core->cart->vs.ppu )
+			{
+				/* this one gives its lines like the buttons of a stick; up is always on */
+				uint32_t* const latch = &core->joypad.joypad_latches [core->gun_port - 1];
+				*latch &= ~(uint32_t) 0xFF | 0x0C;
+				*latch |= 0x10 | GUN_SEES_LIGHT( core ) << 6 | GUN_TRIGGER( core ) << 7;
+			}
 		}
 		core->joypad.w4016 = (uint8_t) data;
 		return;
@@ -175,6 +187,8 @@ int nes_core_read_io( nes_core_t* core, nes_addr_t addr )
 		so a game that held strobe at 1 and read $4016 or $4017 would not get
 		the current A status as occurs on a NES */
 		uint32_t result = core->joypad.joypad_latches [addr & 1];
+		if ( core->gun_port == (int) (addr & 1) + 1 && !core->cart->vs.ppu )
+			return !GUN_SEES_LIGHT( core ) << 3 | GUN_TRIGGER( core ) << 4;
 		if ( !(core->joypad.w4016 & 1) )
 			core->joypad.joypad_latches [addr & 1] = (result >> 1) | 0x80000000u;
 		return (result & 1) | core->port_lines [addr & 1];

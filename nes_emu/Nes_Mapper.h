@@ -84,7 +84,8 @@ typedef struct cool_state
 	uint8_t  regs [6];
 	uint8_t  irq_control;
 	uint8_t  irq_pending;
-	uint8_t  unused [2];
+	uint8_t  flash_writable;
+	uint8_t  flash_step;  /* how far a command to it has come */
 } cool_state_t;
 
 NES_STATIC_ASSERT( cool_state_size_check, sizeof (cool_state_t) == 54 );

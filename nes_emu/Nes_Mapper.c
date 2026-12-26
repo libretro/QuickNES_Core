@@ -20591,7 +20591,8 @@ of it uses one set of banks and the menu sets these up in advance. So the game's
 writes are only decoded here; what they change is always mapped in the same way.
 $5000-$5007 are the board's own registers until they get locked.
 
-The 8M of flash ROM for saves, apart from PRG, isn't supported. */
+The menu keeps what games save in the last 8M of the flash ROM, as the RAM has
+room for one. That is there if the image has the battery bit. */
 
 enum { /* what logic can be */
 	cool_unrom = 1, cool_cnrom = 2, cool_m78 = 3, cool_m97 = 4, cool_m93 = 5, cool_nanjing = 6, cool_m18 = 7,
@@ -20610,32 +20611,129 @@ enum { /* what logic can be */
 #define COOL_HAS_MMC3( s ) \
 	((s)->logic == cool_mmc3 || (s)->logic == cool_tc0190 || (s)->logic == cool_jy)
 
-static void cool_map( nes_mapper_t* m )
+/* The 8K banks of ROM from $8000 */
+static void cool_prg_banks( cool_state_t const* s, int banks [4] )
 {
 	/* which bank is where in 8K, by mode; 4 is for the next 8K of the same */
 	static uint8_t const layouts [8] [4] = {
 		{ 0, 4, 2, 4 }, { 2, 4, 0, 4 }, { 0, 4, 2, 4 }, { 0, 4, 2, 4 },
 		{ 0, 1, 2, 3 }, { 2, 1, 0, 3 }, { 1, 4, 4, 4 }, { 0, 4, 4, 4 }
 	};
+	static uint8_t const align [8] = { 1, 1, 1, 1, 0, 0, 3, 3 };
+	uint8_t const* const layout = layouts [s->prg_mode & 7];
+	int const base = (s->base [0] << 8 | s->base [1]) << 1;
+	int const and_ = (~(s->prg_mask << 1) & 0xFE) | 1;
+	int i;
+	for ( i = 0; i < 4; i++ )
+		banks [i] = (layout [i] < 4) ?
+				(base | (s->prg [layout [i]] & and_)) & ~align [s->prg_mode & 7] : banks [i - 1] + 1;
+}
+
+/* Where an 8K bank is in the flash that is kept, NULL if it isn't. That is the end
+of all that can be selected. */
+static uint8_t* cool_flash( nes_mapper_t const* m, int bank )
+{
+	int const first = 0x20000 - nes_large_flash_size / 0x2000;
+	if ( !m->cart->flash || bank < first )
+		return NULL;
+	return m->cart->flash + nes_large_flash_ram_size + (int32_t) (bank - first) * 0x2000;
+}
+
+static void cool_map( nes_mapper_t* );
+
+/* The commands of the chip that the menu uses. While it says what it is, that is
+all it can be read for. */
+static void cool_write_flash( nes_mapper_t* m, nes_addr_t addr, int data )
+{
+	cool_state_t* const s = &m->u.cool.s;
+	int const is_unlock1  = (addr & 0x0FFF) == 0x0AAA;
+	int const is_unlock2  = (addr & 0x0FFF) == 0x0555;
+	int const step        = s->flash_step;
+	uint8_t* p;
+	int banks [4];
+	cool_prg_banks( s, banks );
+	p = cool_flash( m, banks [addr >> 13 & 3] );
+	
+	s->flash_step = flash_idle;
+	switch ( step )
+	{
+	case flash_program:
+		if ( p )
+			p [addr & 0x1FFF] &= data; /* only erasing sets bits */
+		break;
+	
+	case flash_identify:
+		if ( data != 0xF0 )
+			s->flash_step = flash_identify;
+		break;
+	
+	case flash_unlock1:
+	case flash_erase_unlock1:
+		if ( is_unlock2 && data == 0x55 )
+			s->flash_step = (uint8_t) (step + 1);
+		break;
+	
+	case flash_unlock2:
+		if ( is_unlock1 && data == 0x80 )
+			s->flash_step = flash_erase;
+		if ( is_unlock1 && data == 0xA0 )
+			s->flash_step = flash_program;
+		break;
+	
+	case flash_erase_unlock2:
+		if ( data == 0x30 && p )
+		{
+			uint8_t* const begin = m->cart->flash + nes_large_flash_ram_size;
+			memset( begin + (p - begin) / nes_large_flash_sector_size * nes_large_flash_sector_size,
+					0xFF, nes_large_flash_sector_size );
+		}
+		break;
+	
+	default: /* idle or erase */
+		if ( is_unlock1 && data == 0xAA )
+			s->flash_step = (uint8_t) (step == flash_erase ? flash_erase_unlock1 : flash_unlock1);
+		else if ( is_unlock1 && data == 0x98 && step == flash_idle )
+			s->flash_step = flash_identify;
+		break;
+	}
+	if ( s->flash_step == flash_identify || step >= flash_erase_unlock2 )
+		cool_map( m ); /* it is read in another way, or cheats have copies of it */
+}
+
+/* A byte of what the chip says it is: one of 1G, with sectors of 128K */
+static int cool_flash_id( nes_addr_t addr )
+{
+	static uint8_t const id [] = {
+		'Q', 'R', 'Y', 0x02, 0x00, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x27, 0x36, 0x00, 0x00, 0x06,
+		0x06, 0x09, 0x13, 0x03, 0x05, 0x03, 0x02, 0x1E, 0x02, 0x00, 0x06, 0x00, 0x01, 0xFF, 0x1F, 0x00,
+		0x02
+	};
+	unsigned const n = (addr >> 1 & 0x7F) - 0x10u;
+	return (n < sizeof id) ? id [n] : 0;
+}
+
+static void cool_map( nes_mapper_t* m )
+{
 	cool_state_t const* const s = &m->u.cool.s;
 	nes_ppu_t* const ppu = &m->emu->ppu;
-	uint8_t const* const layout = layouts [s->prg_mode & 7];
 	int const base     = (s->base [0] << 8 | s->base [1]) << 1;
 	int const and_     = (~(s->prg_mask << 1) & 0xFE) | 1;
 	int const chr_and  = ((~s->chr_mask & 0x3F) + 1) * 8 - 1;
 	int const shift    = s->logic == cool_vrc4 && (s->flags & 2);
 	uint16_t const* const chr = s->chr;
-	int bank = 0;
+	int banks [4];
+	int bank;
 	int i;
 	
+	m->emu->cpu.io_size = nes_cpu_io_size;
+	cool_prg_banks( s, banks );
 	for ( i = 0; i < 4; i++ )
 	{
-		static uint8_t const align [8] = { 1, 1, 1, 1, 0, 0, 3, 3 };
-		if ( layout [i] < 4 )
-			bank = (base | (s->prg [layout [i]] & and_)) & ~align [s->prg_mode & 7];
+		uint8_t const* const flash = cool_flash( m, banks [i] );
+		if ( flash )
+			nes_cpu_map_code( &m->emu->cpu, 0x8000 + i * 0x2000, 0x2000, flash );
 		else
-			bank++;
-		set_prg_bank( m, 0x8000 + i * 0x2000, bank_8k, bank );
+			set_prg_bank( m, 0x8000 + i * 0x2000, bank_8k, banks [i] );
 	}
 	
 	if ( s->prg_at_6000 )
@@ -20645,13 +20743,15 @@ static void cool_map( nes_mapper_t* m )
 	else if ( s->ram_enabled )
 	{
 		nes_core_enable_prg_6000( m->emu );
-		nes_cpu_map_code( &m->emu->cpu, 0x6000, 0x2000, m->emu->extra_ram + (s->ram_page & 3) * 0x2000 );
+		nes_cpu_map_code( &m->emu->cpu, 0x6000, 0x2000, nes_core_extra_ram( m->emu ) + (s->ram_page & 3) * 0x2000 );
 	}
 	else
 	{
 		ENABLE_SRAM( m, 0, 0 );
 		m->emu->lrom_readable = 0;
 	}
+	if ( s->flash_step == flash_identify )
+		WATCH_PRG( m );
 	
 	nes_ppu_render_until( ppu, nes_core_clock( m->emu ) )
 	ppu->mmc24_enabled = 0;
@@ -21131,6 +21231,8 @@ static void cool_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int d
 	cool_state_t* const s = &m->u.cool.s;
 	int const reg = addr >> 12 & 7;
 	cool_run_until( m, time );
+	if ( s->flash_writable && m->cart->flash )
+		cool_write_flash( m, addr, data );
 	switch ( s->logic )
 	{
 	case cool_unrom:
@@ -21382,6 +21484,7 @@ static void cool_write_own( cool_state_t* s, int reg, int data )
 		COOL_SET( s->logic, 0x20, data >> 1 );
 		s->four_screen  = data >> 5 & 1;
 		s->mirroring    = data >> 3 & 3;
+		s->flash_writable = data >> 2 & 1;
 		s->chr_writable = data >> 1 & 1;
 		s->ram_enabled  = data & 1;
 		if ( s->logic == cool_mmc2 )
@@ -21471,7 +21574,7 @@ static int cool_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_addr_t 
 		return 0;
 	cool_run_until( m, time );
 	if ( addr >= 0x6000 && s->ram_enabled && !s->prg_at_6000 )
-		m->emu->extra_ram [(s->ram_page & 3) * 0x2000 + (addr & 0x1FFF)] = (uint8_t) data;
+		nes_core_extra_ram( m->emu ) [(s->ram_page & 3) * 0x2000 + (addr & 0x1FFF)] = (uint8_t) data;
 	if ( (addr & 0xF000) == 0x5000 && !s->locked )
 		cool_write_own( s, addr & 7, data );
 	
@@ -21532,6 +21635,8 @@ static int cool_read( nes_mapper_t* m, nes_time_t time, nes_addr_t addr )
 {
 	cool_state_t* const s = &m->u.cool.s;
 	uint8_t const* const regs = s->regs;
+	if ( addr >= 0x8000 )
+		return (s->flash_step == flash_identify) ? cool_flash_id( addr ) : -1;
 	switch ( s->logic )
 	{
 	case 0:
@@ -21590,6 +21695,7 @@ static void cool_reset_state( nes_mapper_t* m )
 	m->emu->extra_ram_size = nes_core_large_ram_size;
 	INTERCEPT_WRITES( m, 0x4000, 0x4000 );
 	INTERCEPT_READS( m, 0x4000, 0x2000 );
+	INTERCEPT_READS( m, 0x8000, 0x8000 );
 }
 
 static void cool_save_state( nes_mapper_t* m, uint8_t* out )
@@ -21621,6 +21727,8 @@ static void cool_read_state( nes_mapper_t* m, const void* data, unsigned size )
 	STATE_IN_LE16( s->irq_dots );
 	s->index    &= 0x0F;
 	s->irq_dots %= nes_ppu_scanline_len;
+	if ( s->flash_step > flash_identify )
+		s->flash_step = flash_idle;
 	if ( s->logic == cool_mmc3 || s->logic == cool_m112 )
 		s->index &= 7;
 	if ( s->logic == cool_m42 )

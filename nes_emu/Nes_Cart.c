@@ -35,6 +35,8 @@ void nes_cart_init( nes_cart_t* cart )
 	cart->owned = NULL;
 	cart->flash = NULL;
 	cart->flash_counts_size = 0;
+	cart->flash_size = 0;
+	cart->flash_has_ram = 0;
 	cart->rom_prg = NULL;
 	cart->prg_size = 0;
 	cart->chr_size = 0;
@@ -180,14 +182,27 @@ static nes_err_t open_flash( nes_cart_t* cart )
 	int const mapper = nes_cart_mapper_code( cart );
 	int32_t const rom_size = cart->prg_size;
 	
-	if ( !nes_cart_has_battery_ram( cart ) || rom_size > nes_flash_prg_size )
+	if ( !nes_cart_has_battery_ram( cart ) )
+		return 0;
+	if ( mapper == 342 )
+	{
+		cart->flash_size = nes_large_flash_ram_size + nes_large_flash_size;
+		cart->flash = (uint8_t*) malloc( cart->flash_size + prg_padding );
+		if ( !cart->flash )
+			return "Out of memory";
+		memset( cart->flash, 0xFF, cart->flash_size + prg_padding );
+		cart->flash_has_ram = 1;
+		return 0;
+	}
+	if ( rom_size > nes_flash_prg_size )
 		return 0;
 	if ( mapper != 111 && mapper != 595 && mapper != 406 && mapper != 451 && (mapper != 30 || cart->submapper == 2 || cart->submapper == 3) )
 		return 0;
 	
 	if ( mapper != 111 )
 		cart->flash_counts_size = nes_flash_counts_size;
-	cart->flash = (uint8_t*) calloc( 1, (size_t) cart->flash_counts_size + nes_flash_prg_size + prg_padding );
+	cart->flash_size = (size_t) cart->flash_counts_size + nes_flash_prg_size;
+	cart->flash = (uint8_t*) calloc( 1, cart->flash_size + prg_padding );
 	if ( !cart->flash )
 		return "Out of memory";
 	cart->rom_prg = cart->prg;

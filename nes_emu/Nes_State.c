@@ -181,7 +181,7 @@ size_t nes_core_save_state( nes_core_t* core, void* out, size_t out_size )
 		PUT_BLOCK( p, NES_FLASH_TAG, core->cart->flash, flash_size )
 	
 	if ( core->extra_ram_size )
-		PUT_BLOCK( p, NES_EXTRA_RAM_TAG, core->extra_ram, (size_t) core->extra_ram_size )
+		PUT_BLOCK( p, NES_EXTRA_RAM_TAG, nes_core_extra_ram( core ), (size_t) core->extra_ram_size )
 	
 	if ( core->disk_sound.present )
 	{
@@ -409,7 +409,7 @@ nes_err_t nes_core_load_state( nes_core_t* core, const void* in, size_t size )
 		memcpy( core->cart->flash, b.flash, b.flash_size );
 	
 	if ( b.extra )
-		memcpy( core->extra_ram, b.extra, NES_MIN( b.extra_size, (size_t) core->extra_ram_size ) );
+		memcpy( nes_core_extra_ram( core ), b.extra, NES_MIN( b.extra_size, (size_t) core->extra_ram_size ) );
 	
 	if ( core->disk_sound.present )
 	{

@@ -30,6 +30,8 @@ typedef struct nes_cart
 	const uint8_t* samples; /* another ROM after those, or NULL */
 	int32_t samples_size;   /* a power of 2 */
 	const uint8_t* trainer; /* nes_trainer_size bytes, or NULL */
+	size_t flash_size;     /* of all of 'flash' */
+	int flash_has_ram;     /* it is RAM, then a chip apart from PRG */
 	int console; /* what a NES 2.0 header says of a console on a chip, 0 if nothing */
 } nes_cart_t;
 
@@ -57,10 +59,15 @@ UNROM 512: how often each 4K sector was erased, as 32-bit little-endian
 numbers, then the PRG. A sector whose number is 0 was never written and holds
 what the ROM does; so does one with 0xFFFFFFFF, which is what older saves are
 filled with.
-GTROM: just the PRG. */
+GTROM: just the PRG.
+COOLGIRL: the RAM, then the last part of a chip that also has the PRG. */
 enum { nes_flash_sector_size = 0x1000 };
 enum { nes_flash_prg_size    = 0x80000 };
 enum { nes_flash_counts_size = nes_flash_prg_size / nes_flash_sector_size * 4 };
+
+enum { nes_large_flash_ram_size    = 0x8000 };
+enum { nes_large_flash_size        = 0x800000 };
+enum { nes_large_flash_sector_size = 0x20000 };
 
 /* Take the sectors that were never written from the ROM; needed after the
 save memory was changed from outside */

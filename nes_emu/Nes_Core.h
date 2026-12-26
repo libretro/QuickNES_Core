@@ -177,6 +177,10 @@ enum { nes_core_large_ram_size = 0x8000 };
 #define nes_core_saves_extra_ram( core ) \
 	((core)->extra_ram_size >= nes_core_large_ram_size || (core)->extra_ram_size == nes_core_eeprom_size)
 
+/* Where that is */
+#define nes_core_extra_ram( core ) \
+	((core)->cart->flash_has_ram ? (core)->cart->flash : (core)->extra_ram)
+
 void nes_core_init( nes_core_t* );
 nes_err_t nes_core_open( nes_core_t*, nes_cart_t const* );
 void nes_core_reset( nes_core_t*, int full_reset, int erase_battery_ram );

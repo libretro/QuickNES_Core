@@ -221,7 +221,7 @@ nes_err_t nes_emu_load_state( nes_emu_t*, const void* in, size_t size );
 /* Save memory of a cartridge that writes to its own flash (nes_emu_flash_size
 bytes), NULL if it doesn't. Call nes_emu_flash_loaded after changing it. */
 #define nes_emu_flash( e ) ((e)->emu.cart ? (e)->emu.cart->flash : NULL)
-#define nes_emu_flash_size( e ) ((size_t) (e)->emu.cart->flash_counts_size + nes_flash_prg_size)
+#define nes_emu_flash_size( e ) ((e)->emu.cart->flash_size)
 #define nes_emu_flash_loaded( e ) nes_cart_restore_flash( (e)->emu.cart )
 
 /* The PPU of the Vs. System the game is for, nes_vs_none if it isn't */

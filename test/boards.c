@@ -3808,6 +3808,99 @@ static void test_flash_commands(void)
    }
 }
 
+/* The menu of 342 keeps what games save in a flash chip. A sector is 128 KiB,
+ * and 32 KiB of RAM go before it in the save. */
+static void test_large_flash(void)
+{
+#define LAST_32K  { 0x5000, 0xFF }, { 0x5001, 0xFE }
+#define UNLOCK(n) { 0x8AAA, 0xAA }, { 0x8555, 0x55 }, { 0x8AAA, n }
+   static const case_t program = { "342: writes to its flash", 342, 0, 16, 0,
+      { LAST_32K, { 0x5007, 0x0C }, UNLOCK(0xA0), { 0x8123, 0x5A }, UNLOCK(0xA0), { 0x8123, 0xF3 },
+        UNLOCK(0xA0), { 0xBFFF, 0x00 }, { 0x5007, 0x08 }, UNLOCK(0xA0), { 0x8124, 0x00 },
+        { 0x5007, 0x09 }, { 0x6000, 0x77 } },
+      { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0x8123, 0x52 };
+   static const case_t erase = { "342: erases a sector", 342, 0, 16, 0,
+      { LAST_32K, { 0x5007, 0x0C }, UNLOCK(0x80), { 0x8AAA, 0xAA }, { 0x8555, 0x55 }, { 0x8000, 0x30 },
+        { 0x5007, 0x08 } },
+      { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0x8123, 0xFF };
+   static const case_t rom = { "342: PRG can't be written", 342, 0, 16, 0,
+      { { 0x5007, 0x0C }, UNLOCK(0xA0), { 0x9FF0, 0x55 }, UNLOCK(0x80), { 0x8AAA, 0xAA }, { 0x8555, 0x55 },
+        { 0x8000, 0x30 } },
+      { 0, 1, 0xE, 0xF }, { X, X, X, X, X, X, X, X }, 0, 0 };
+   static const case_t id = { "342: the flash says what it is", 342, 0, 16, 0,
+      { { 0x5007, 0x0C }, { 0x8AAA, 0x98 } },
+      { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0x8022, 'R' };
+   static const case_t no_id = { "342: and is read again after that", 342, 0, 16, 0,
+      { { 0x5007, 0x0C }, { 0x8AAA, 0x98 }, { 0x8000, 0xF0 } },
+      { 0, 1, 0xE, 0xF }, { X, X, X, X, X, X, X, X }, 0, 0 };
+   static const case_t none = { "342: none without a battery", 342, 0, 16, 0,
+      { LAST_32K, { 0x5007, 0x0C }, { 0x8AAA, 0x98 } },
+      { 0x1C, 0x1D, 0x1E, 0x1F }, { X, X, X, X, X, X, X, X }, 0, 0 };
+#undef LAST_32K
+#undef UNLOCK
+   enum { ram_size = 0x8000, flash_size = 0x800000, last = ram_size + flash_size - 0x8000 };
+   unsigned char *save;
+   unsigned i;
+   int ok;
+
+   battery = 9;                                 /* 32 KiB, as on the board */
+   ok      = play(&program) && as_expected(&program)
+         && c.get_memory_size(RETRO_MEMORY_SAVE_RAM) == ram_size + flash_size;
+   save    = ok ? (unsigned char *)c.get_memory_data(RETRO_MEMORY_SAVE_RAM) : NULL;
+   ok      = save && save[0] == 0x77 && save[last + 0x123] == 0x52 && save[last + 0x124] == 0xFF
+         && save[last + 0x3FFF] == 0 && save[last + 0x4000] == 0xFF && save[last - 1] == 0xFF;
+   if (ok)
+   {
+      c.reset();
+      for (i = 0; i < 3; i++)
+         c.run();
+      ok = save[last + 0x123] == 0x52 && save[0] == 0x77;
+      save[last + 0x123] = 0x12;                /* as if a save had been loaded */
+      c.run();
+      c.run();
+      ok = ok && ram(EXTRA) == 0x12;
+   }
+   c.unload_game();
+   check(ok, program.name);
+
+   ok   = write_rom(&erase) && load_game(ROM_NAME);
+   save = ok ? (unsigned char *)c.get_memory_data(RETRO_MEMORY_SAVE_RAM) : NULL;
+   if (save)
+   {
+      memset(save, 0, ram_size + flash_size);
+      for (i = 0; i < 10; i++)
+         c.run();
+      ok = as_expected(&erase) && save[ram_size + flash_size - 0x20001] == 0
+            && save[ram_size + flash_size - 0x20000] == 0xFF && save[ram_size + flash_size - 1] == 0xFF
+            && save[0] == 0;
+   }
+   c.unload_game();
+   check(ok && save, erase.name);
+
+   ok   = write_rom(&rom) && load_game(ROM_NAME);
+   save = ok ? (unsigned char *)c.get_memory_data(RETRO_MEMORY_SAVE_RAM) : NULL;
+   ok   = 0;
+   if (save)
+   {
+      memset(save, 0x77, ram_size + flash_size);
+      for (i = 0; i < 10; i++)
+         c.run();
+      ok = as_expected(&rom) && save[ram_size] == 0x77 && save[ram_size + 0x1FF0] == 0x77;
+   }
+   c.unload_game();
+   check(ok, rom.name);
+
+   test_state_of(&id, &no_id);
+   ok = play(&no_id) && as_expected(&no_id);
+   c.unload_game();
+   check(ok, no_id.name);
+   battery = 0;
+
+   ok = play(&none) && as_expected(&none);
+   c.unload_game();
+   check(ok, none.name);
+}
+
 static void test_samples_and_buttons(void)
 {
    static const case_t t[3] = {
@@ -4762,6 +4855,7 @@ int main(int argc, char **argv)
    test_queue();
    test_state_of_others();
    test_flash_commands();
+   test_large_flash();
    test_samples_and_buttons();
    test_games();
    test_console_chips();

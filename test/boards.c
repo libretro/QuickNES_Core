@@ -1098,6 +1098,8 @@ static const case_t cases[] = {
    { "542: a VRC4 with PRG at $6000", 542, 0, 16, 32,
       { { 0x8000, 0x05 }, { 0xB000, 0x03 }, { 0xB001, 0x01 } },
       { 0x5, 0x0, 0x1E, 0x1F }, { 0x13, 0x1, 0x2, 0x3, 0x4, 0x5, 0x6, 0x7 }, 0x7FF0, 0x0F },
+   { "24: a register at any of four addresses", 24, -1, 8, 8, { { 0x8002, 3 }, { 0xC001, 5 } },
+      { 6, 7, 5, 0xF }, { X, X, X, X, X, X, X, X }, 0, 0 },
    { "543: an MMC1, and a register by bits", 543, 0, 64, 0,
       { { 0x5000, 0x08 }, { 0x5000, 0x00 }, { 0x5000, 0x08 }, { 0x5000, 0x00 }, { 0xE000, 0x01 },
         { 0xE000, 0x01 }, { 0xE000, 0x00 }, { 0xE000, 0x00 }, { 0xE000, 0x00 } },
@@ -3471,6 +3473,41 @@ static void test_games(void)
    }
 }
 
+/* Counts until there is an interrupt. */
+static void count_code(void)
+{
+   unsigned loop;
+   op(0xA9, 0x00);
+   op(0x85, 0x42);
+   op(0x85, 0x43);
+   op(0x58, 0xEA);                              /* cli */
+   loop = CODE + pc;
+   op(0xE6, 0x42);
+   op(0xD0, 0x02);
+   op(0xE6, 0x43);
+   op_abs(0x4C, loop);
+}
+
+/* These can count cycles instead of scanlines. */
+static void test_cycle_counters(void)
+{
+   static const case_t t[] = {
+      { "24: counts cycles", 24, -1, 8, 8, { { 0xF000, 0 }, { 0xF001, 6 } },
+         { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+      { "85: counts cycles", 85, -1, 8, 8, { { 0xE010, 0 }, { 0xF000, 6 } },
+         { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 } };
+   unsigned i;
+
+   own_code = count_code;
+   for (i = 0; i < 2; i++)
+   {
+      int const ok = play(&t[i]) && ram(IRQ_SEEN) && !ram(0x43) && ram(0x42) > 10 && ram(0x42) < 40;
+      c.unload_game();
+      check(ok, t[i].name);
+   }
+   own_code = NULL;
+}
+
 static void test_irq(void)
 {
    unsigned i;
@@ -3557,6 +3594,7 @@ int main(int argc, char **argv)
    test_nametable_tiles();
    test_large_ram();
    test_disk_sound();
+   test_cycle_counters();
    test_flash_commands();
    test_samples_and_buttons();
    test_games();

@@ -1811,7 +1811,8 @@ static void mapper252_init( nes_mapper_t* m )
 /* Konami VRC6 */
 
 #define VRC6_RESET_TIMER( s, present ) \
-	((void) ((s)->s.next_time = (uint16_t) ((present) + (unsigned) ((0x100 - (s)->s.irq_reload) * vrc_timer_period) / 4)))
+	((void) ((s)->s.next_time = (uint16_t) ((present) + (unsigned) ((0x100 - (s)->s.irq_reload) *\
+			(((s)->s.irq_mode & 4) ? 4 : vrc_timer_period)) / 4)))
 
 static void vrc6_set_channel_buf( nes_mapper_t* m, int i, blip_buffer_t* b )
 {
@@ -1843,7 +1844,7 @@ static void vrc6_write_bank( nes_mapper_t* m, nes_addr_t addr, int data )
 	vrc6_state_t* const s = &m->u.vrc6.s;
 	switch ( addr & 0xf003 )
 	{
-	case 0x8000:
+	case 0x8000: case 0x8001: case 0x8002: case 0x8003:
 		s->prg_16k_bank = (uint8_t) data;
 		set_prg_bank( m, 0x8000, bank_16k, data );
 		break;
@@ -1861,7 +1862,7 @@ static void vrc6_write_bank( nes_mapper_t* m, nes_addr_t addr, int data )
 		break;
 	}
 	
-	case 0xc000:
+	case 0xc000: case 0xc001: case 0xc002: case 0xc003:
 		s->prg_8k_bank = (uint8_t) data;
 		set_prg_bank( m, 0xC000, bank_8k, data );
 		break;
@@ -3182,7 +3183,8 @@ static void mapper113_init( nes_mapper_t* m )
 /* Konami VRC7 */
 
 #define VRC7_RESET_TIMER( s, present ) \
-	((void) ((s)->s.next_time = (uint16_t) ((present) + (unsigned) ((0x100 - (s)->s.irq_reload) * vrc_timer_period) / 4)))
+	((void) ((s)->s.next_time = (uint16_t) ((present) + (unsigned) ((0x100 - (s)->s.irq_reload) *\
+			(((s)->s.irq_mode & 4) ? 4 : vrc_timer_period)) / 4)))
 
 static void vrc7_set_channel_buf( nes_mapper_t* m, int i, blip_buffer_t* b )
 {

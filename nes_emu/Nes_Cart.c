@@ -76,7 +76,8 @@ static int32_t chr_ram_size( nes_cart_t const* cart, uint8_t const* in )
 		case 191:
 		case 194:
 		case 252:
-		case 253: return 0x800;
+		case 253:
+		case 544: return 0x800;
 		case 192:
 		case 195:
 		case 165: return 0x1000;
@@ -97,7 +98,8 @@ static int32_t chr_ram_size( nes_cart_t const* cart, uint8_t const* in )
 		case 460:
 		case 512:
 		case 599:
-		case 616: return 0x2000; /* for one of the games */
+		case 616:
+		case 410: return 0x2000; /* for one of the games */
 		case 480: return (cart->submapper == 1) ? 0x2000 : 0;
 		case 268:
 			return ((in [7] & 0x0C) == 0x08 && in [11]) ? header_chr_ram_size( in ) : 0;
@@ -141,6 +143,7 @@ int nes_cart_eeprom_size( nes_cart_t const* cart )
 	case 157: return 0x200;
 	case 159: return 0x80;
 	case 164: return 0x200;
+	case 529: return nes_cart_has_battery_ram( cart ) ? 0x100 : 0;
 	case 636: return 0x100;
 	}
 	return 0;
@@ -333,6 +336,10 @@ nes_err_t nes_cart_load_ines( nes_cart_t* cart, const void* data, size_t size, i
 	
 	if ( (flags2 & 0x0C) == 0x08 && nes_cart_mapper_code( cart ) == 157 )
 		cart->submapper = (in [10] & 0xF0) ? 0 : nes_datach_one_eeprom;
+	
+	/* 529 has an EEPROM if there is something to save */
+	if ( nes_cart_mapper_code( cart ) == 529 )
+		cart->mapper = (cart->mapper & ~2u) | ((in [10] & 0xF0) ? 2 : 0);
 	
 	/* 191 has a register if there is CHR ROM for it to select */
 	if ( (flags2 & 0x0C) != 0x08 && nes_cart_mapper_code( cart ) == 191 )

@@ -114,11 +114,23 @@ NES_STATIC_ASSERT( vrc2_state_size_check, sizeof (vrc2_state_t) == 18 );
 typedef struct vrc2_mapper
 {
 	vrc2_state_t s;
-	uint8_t extra [2]; /* registers of clones, saved after s by them alone */
+	uint8_t extra [8]; /* registers of clones and boards, saved after s by them alone */
 	unsigned is22, reg1mask, reg2mask;
+	uint8_t resets; /* how many there were; kept over them */
+	nes_time_t last_time; /* of counters other than the VRC4's */
 } vrc2_mapper_t;
 
 NES_STATIC_ASSERT( vrc2_extra_check, offsetof (vrc2_mapper_t, extra) == sizeof (vrc2_state_t) );
+
+/* Multicarts with an MMC1 */
+typedef struct mmc1_board
+{
+	mmc1_state_t s;
+	uint8_t outer [8]; /* saved after s */
+	uint8_t resets;    /* how many there were; kept over them */
+} mmc1_board_t;
+
+NES_STATIC_ASSERT( mmc1_board_check, offsetof (mmc1_board_t, outer) == sizeof (mmc1_state_t) );
 
 typedef struct vrc6_state
 {
@@ -638,6 +650,7 @@ struct nes_mapper
 		int32_t reg32;
 		struct { uint8_t game_sel, last_game; } m060;
 		mmc1_state_t mmc1;
+		mmc1_board_t mmc1_board;
 		mmc3_mapper_t mmc3;
 		mmc5_mapper_t mmc5;
 		mapper015_state_t m015;

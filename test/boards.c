@@ -3823,6 +3823,8 @@ static void test_large_flash(void)
       { LAST_32K, { 0x5007, 0x0C }, UNLOCK(0x80), { 0x8AAA, 0xAA }, { 0x8555, 0x55 }, { 0x8000, 0x30 },
         { 0x5007, 0x08 } },
       { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0x8123, 0xFF };
+   static const case_t larger = { "", 342, 0, 64, 0, { { 0x5007, 0 } }, { X, X, X, X },
+      { X, X, X, X, X, X, X, X }, 0, 0 };
    static const case_t rom = { "342: PRG can't be written", 342, 0, 16, 0,
       { { 0x5007, 0x0C }, UNLOCK(0xA0), { 0x9FF0, 0x55 }, UNLOCK(0x80), { 0x8AAA, 0xAA }, { 0x8555, 0x55 },
         { 0x8000, 0x30 } },
@@ -3839,6 +3841,7 @@ static void test_large_flash(void)
 #undef LAST_32K
 #undef UNLOCK
    enum { ram_size = 0x8000, flash_size = 0x800000, last = ram_size + flash_size - 0x8000 };
+   size_t size;
    unsigned char *save;
    unsigned i;
    int ok;
@@ -3862,6 +3865,14 @@ static void test_large_flash(void)
    }
    c.unload_game();
    check(ok, program.name);
+
+   /* a state has the RAM, but not the chip, nor as much of it as there is PRG */
+   ok   = play(&program);
+   size = c.serialize_size();
+   c.unload_game();
+   ok   = ok && play(&larger) && c.serialize_size() == size;
+   c.unload_game();
+   check(ok, "342: as large as other states");
 
    ok   = write_rom(&erase) && load_game(ROM_NAME);
    save = ok ? (unsigned char *)c.get_memory_data(RETRO_MEMORY_SAVE_RAM) : NULL;

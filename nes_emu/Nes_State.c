@@ -64,6 +64,12 @@ enum { nametable_half = 0x800 };
 
 /* Write */
 
+/* How much of its flash ROM is kept: the PRG, but not a chip apart from it, which
+is like a save. RAM before that is written with the extra RAM. */
+#define FLASH_SIZE( core ) \
+	((!(core)->cart->flash || (core)->cart->flash_has_ram) ? 0 :\
+			(size_t) (core)->cart->flash_counts_size + (core)->cart->prg_size)
+
 #define PUT_HEADER( p, tag, size ) {\
 	retro_set_unaligned_32be( p, tag );\
 	retro_set_unaligned_32le( (p) + 4, (uint32_t) (size) );\
@@ -85,8 +91,7 @@ size_t nes_core_save_state( nes_core_t* core, void* out, size_t out_size )
 	size_t const chr_size = (size_t) (ppu->chr_size - ppu->chr_ram_start);
 	size_t const sram_size = core->sram_present ? nes_core_sram_size : 0;
 	
-	size_t const flash_size = core->cart->flash ?
-			(size_t) core->cart->flash_counts_size + core->cart->prg_size : 0;
+	size_t const flash_size = FLASH_SIZE( core );
 	
 	size_t const total = header_size +
 			header_size + sizeof (nes_state_t) +
@@ -405,7 +410,7 @@ nes_err_t nes_core_load_state( nes_core_t* core, const void* in, size_t size )
 		nes_core_enable_sram( core, 1, 0 ); /* mapper can override (read-only, unmapped, etc.) */
 	}
 	
-	if ( core->cart->flash && b.flash_size == (size_t) core->cart->flash_counts_size + core->cart->prg_size )
+	if ( b.flash_size && b.flash_size == FLASH_SIZE( core ) )
 		memcpy( core->cart->flash, b.flash, b.flash_size );
 	
 	if ( b.extra )

@@ -11693,7 +11693,7 @@ $8000-$FFFF gives an address and data, which select everything. Some have one
 or more registers below that as well, and jumpers, which stand for the number of
 resets here: with each one, a menu can show other games. */
 
-enum { nt_keep, nt_vert, nt_horiz, nt_zero, nt_one, nt_header, nt_mostly_zero };
+enum { nt_keep, nt_vert, nt_horiz, nt_zero, nt_one, nt_header, nt_mostly_zero, nt_four };
 
 typedef struct latch_map
 {
@@ -12846,6 +12846,1700 @@ static void mapper538_init( nes_mapper_t* m )
 	m->write         = mapper538_write;
 }
 
+/* More multicarts with an MMC3, all with numbers above 255. Registers of their
+own (outer) limit and extend what its banks select, or take its place. What the
+last of them has is the number of resets, for boards with jumpers. */
+
+typedef struct outer_map
+{
+	/* PRG, in 8K: the MMC3's bank for slot & from, with the bits of keep those
+	of the slot, or 16K at $8000 and $C000 if it's fixed */
+	int from;
+	int keep;
+	int prg_and;
+	int prg_or;
+	int fixed;
+	int low;
+	int high;
+	
+	/* CHR, in 1K, or 8K if not negative */
+	int wide;           /* registers select 2K */
+	int chr_and;
+	int chr_or;
+	int chr_8k;
+	int chr_ram;        /* of a board that has ROM as well; 2 if the MMC3 selects it */
+	
+	int nametables;
+	int open;           /* nothing is mapped as PRG */
+	int value;          /* PRG reads as this if not negative */
+	int jumper_mask;
+	int jumpers;
+} outer_map_t;
+
+#define OUTER_PRG( and_, or_ ) ((void) (map.prg_and = (and_), map.prg_or = (or_) & ~map.prg_and))
+#define OUTER_CHR( and_, or_ ) ((void) (map.chr_and = (and_), map.chr_or = (or_) & ~map.chr_and))
+#define OUTER_FIXED( b1, b2 )  ((void) (map.fixed = 1, map.low = (b1), map.high = (b2)))
+#define OUTER_16K( bank )      OUTER_FIXED( bank, map.low )
+#define OUTER_32K( bank )      OUTER_FIXED( (bank) * 2, map.low + 1 )
+#define OUTER_KEEP( from_, keep_ ) ((void) (map.from = (from_), map.keep = (keep_)))
+#define OUTER_JUMPERS( mask )  ((void) (map.jumper_mask = (mask), map.jumpers = jumpers & (mask)))
+
+/* What the MMC3 selects, for each 8K of PRG and 1K of CHR */
+static int outer_prg_bank( nes_mapper_t const* m, int slot )
+{
+	mmc3_state_t const* const s = &m->u.mmc3.s;
+	if ( !(slot & 1) && (s->mode & 0x40) )
+		slot ^= 2;
+	return (slot & 2) ? 0xFC | slot : s->banks [6 | slot];
+}
+
+static int outer_chr_bank( nes_mapper_t const* m, int slot )
+{
+	mmc3_state_t const* const s = &m->u.mmc3.s;
+	if ( s->mode & 0x80 )
+		slot ^= 4;
+	return (slot & 4) ? s->banks [slot - 2] : (s->banks [slot >> 1] & ~1) | (slot & 1);
+}
+
+/* 422 and 534 are 126 with other CHR lines, and variants for more PRG */
+static void mapper422_map( nes_mapper_t const* m, outer_map_t* out, int* prg )
+{
+	uint8_t const* const outer = m->u.mmc3.outer;
+	int const submapper = m->cart->submapper;
+	int const reg  = outer [0];
+	int const mode = outer [3];
+	int mask = (reg & 0x40) ? 0x0F : 0x1F;
+	int high = ((reg << 4 & 0x70) | ((reg ^ 0x20) << 3 & 0x180)) & ~mask;
+	int slot;
+	outer_map_t map = *out;
+	
+	OUTER_CHR( (reg & 0x80) ? 0x7F : 0xFF, (submapper == 4) ?
+			(reg << 4 & 0x80) | (reg << 7 & 0x100) | (~reg & 0x20) << 4 | (reg << 6 & 0x400) :
+			((reg ^ 0x20) << 4 & 0x380) | (reg << 8 & 0x400) );
+	
+	switch ( submapper )
+	{
+	case 1: high = (high & 0x7F) | (high >> 1 & 0x80); break;
+	case 2: high = (high & 0x7F) | (outer [1] << 5 & 0x80); break;
+	case 3:
+		if ( reg & 4 )
+		{
+			mask &= ~2;
+			high |= (reg & 0x20) ? 0 : 2;
+			map.chr_and &= ~0x10;
+			map.chr_or  |= (reg & 0x20) ? 0 : 0x10;
+		}
+		break;
+	case 5: high |= outer [4] << 9; break;
+	case 6:
+		high = ((reg << 4 & 0x10) | (outer [4] << 5 & 0x20) | (outer [4] << 3 & 0x7C0) | (reg << 7 & 0x800)) & ~mask;
+		break;
+	case 7:
+		high = ((reg << 4 & 0x10) | (outer [4] << 5 & 0x20) | (outer [4] << 2 & 0x40) | (outer [4] << 4 & 0x80) |
+				(outer [4] << 3 & 0x700) | (reg << 7 & 0x800)) & ~mask;
+		break;
+	}
+	
+	for ( slot = 0; slot < 4; slot++ )
+	{
+		int bank = outer_prg_bank( m, slot & ((mode & 0x0D) == 0x0D ? 2 : (mode & 1) ? 0 : 3) );
+		if ( mode & 8 )
+		{
+			int const shift = (mode & 2) ? 2 : 1;
+			int const low   = (mode & 1) ? slot : bank & 3;
+			bank = low | (bank << shift & ((mode & 3) == 1 ? ~1 : ~3));
+		}
+		else if ( mode & 1 )
+		{
+			int const inner = (mode & 2) ? 3 : 1;
+			bank = (slot & inner) | (bank & ~inner);
+		}
+		prg [slot] = (bank & mask) | (high & ~mask);
+	}
+	
+	if ( mode & 0x10 ) /* CNROM */
+		map.chr_8k = (outer [2] & map.chr_and >> 3) | (map.chr_or & ~map.chr_and) >> 3;
+	if ( mode & 0x20 )
+		map.nametables = (m->u.mmc3.s.banks [6] & 0x10) ? nt_one : nt_zero;
+	else if ( outer [1] & 2 )
+	{
+		static uint8_t const nametables [4] = { nt_vert, nt_horiz, nt_zero, nt_one };
+		map.nametables = nametables [m->u.mmc3.s.mirror & 3];
+	}
+	if ( outer [1] & 1 )
+	{
+		map.jumper_mask = 1;
+		map.jumpers     = outer [7] & 1;
+	}
+	*out = map;
+}
+
+/* 268: CoolBoy and MindKids. The variants differ in what extends PRG. */
+static void mapper268_map( nes_mapper_t const* m, outer_map_t* map, int* prg, int* chr )
+{
+	uint8_t const* const outer = m->u.mmc3.outer;
+	int const type    = m->cart->submapper & ~1;
+	int const nrom    = outer [3] & 0x10;
+	int const mask    = (nrom ? 0 : 0x0F) | ((outer [0] & 0x40) ? 0 : 0x10) | ((outer [1] & 0x80) ? 0 : 0x20) |
+			(outer [1] & 0x40) | (outer [1] << 2 & 0x80);
+	int const is_32k  = (type == 2) ? !(outer [1] & 0x10) : outer [1] & 2;
+	int const inner   = !nrom ? 0 : is_32k ? 3 : 1;
+	int const chr_and = nrom ? 0 : (outer [0] & 0x80) ? 0x7F : 0xFF;
+	int const rom     = m->cart->chr_size / 0x400;
+	int high = (outer [3] & 0x0E) | (outer [0] << 4 & 0x70);
+	int chr_high = (outer [0] << 9 & 0xC00) | (outer [0] << 4 & 0x380) | (outer [2] << 3 & 0x78);
+	int i;
+	
+	switch ( type )
+	{
+	default:
+		high |= (outer [1] << 3 & 0x80) | (outer [1] << 6 & 0x300) | (outer [0] << 6 & 0xC00) | (~outer [1] & 1) << 12;
+		break;
+	case 2:
+		high |= (outer [1] << 4 & 0x80) | (outer [1] << 6 & 0x100) | (outer [1] << 8 & 0x200) | (outer [0] << 6 & 0xC00);
+		break;
+	case 4:
+		high |= outer [0] << 3 & 0x180;
+		break;
+	case 6: {
+		int const chip = m->cart->prg_size / 0x4000; /* half, in 8K */
+		high |= (outer [1] << 3 & 0x80) | (outer [1] << 6 & 0x300) | (outer [0] << 6 & 0xC00);
+		high = high % chip;
+		if ( (outer [0] & 0x80) ? outer [0] & 8 : m->u.mmc3.s.banks [0] & 0x80 )
+			high |= chip;
+		break;
+	}
+	case 8:
+		high |= (outer [1] << 3 & 0x80) | (outer [6] << 8 & 0x300) | (outer [6] << 6 & 0xC00);
+		break;
+	}
+	
+	for ( i = 0; i < 4; i++ )
+		prg [i] = (outer_prg_bank( m, i ) & mask) | (high & ~(mask | inner)) | (i & inner);
+	
+	chr_high &= ~(chr_and | (nrom ? 7 : 0));
+	for ( i = 0; i < 8; i++ )
+	{
+		int const bank = outer_chr_bank( m, i );
+		chr [i] = (bank & chr_and) | chr_high | (nrom ? i : 0);
+		if ( rom && m->cart->chr_ram_size && (outer [4] & 1) && (bank & 0xFE) == (outer [4] & 0xFE) )
+			chr [i] = ~(chr [i] % (m->cart->chr_ram_size / 0x400));
+	}
+	
+	if ( type == 10 && !(outer [0] & 0x20) )
+		map->nametables = (outer [0] & 0x10) ? nt_one : nt_zero;
+}
+
+static void outer_board_map( nes_mapper_t* m )
+{
+	uint8_t const* const outer = m->u.mmc3.outer;
+	mmc3_state_t const* const s = &m->u.mmc3.s;
+	int const mapper    = nes_cart_mapper_code( m->cart );
+	int const submapper = m->cart->submapper;
+	int const reg       = outer [0];
+	int const jumpers   = outer [7];
+	int const chr_rom   = m->cart->chr_size / 0x400;
+	int prg [4];
+	int chr [8];
+	int i;
+	outer_map_t map;
+	memset( &map, 0, sizeof map );
+	map.from    = 3;
+	map.prg_and = 0xFF;
+	map.chr_and = 0xFF;
+	map.chr_8k  = -1;
+	map.value   = -1;
+	
+	switch ( mapper )
+	{
+	case 258: {
+		int const high = (outer [1] << 5 & 0x60) | (submapper == 1 ? outer [1] << 4 & 0x80 : 0);
+		int const bit  = (reg & 0x40) ? outer [1] & 0x10 : 0;
+		int const bank = high >> 1 | bit >> 1 | (reg & ((reg & 0x40) ? 7 : 0x0F));
+		if ( !(reg & 0x80) )
+			OUTER_PRG( (reg & 0x40) ? 0x0F : 0x1F, high | bit );
+		else if ( reg & 0x20 )
+			OUTER_32K( bank >> 1 );
+		else
+			OUTER_16K( bank );
+		OUTER_CHR( (reg & 0x40) ? 0x7F : 0xFF, (submapper == 1 ? outer [1] << 7 & 0x700 : outer [1] << 6 & 0x300) |
+				(outer [1] << 2 & 0x80) );
+		break;
+	}
+	
+	case 259: OUTER_FIXED( reg & ((reg & 8) ? 0x0E : 0x0F), map.low | (reg >> 3 & 1) ); break;
+	
+	case 260:
+		if ( !(reg & 4) )
+		{
+			OUTER_PRG( (reg & 2) ? 0x0F : 0x1F, outer [1] << 1 & 0x30 );
+			OUTER_CHR( (reg & 1) ? 0x7F : 0xFF, outer [2] << 3 & 0x180 );
+			break;
+		}
+		if ( (reg & 0x0F) == 4 )
+			OUTER_16K( outer [1] & 0x1F );
+		else
+			OUTER_32K( outer [1] >> 1 & 0x0F );
+		{
+			int const inner = (reg & 2) ? (reg & 1) << 1 | 1 : 0;
+			map.chr_8k = (outer [2] & 0x3F & ~inner) | (outer [4] & inner);
+		}
+		map.nametables = (outer [4] & 4) ? nt_horiz : nt_vert;
+		break;
+	
+	case 262: map.chr_ram = reg >> 6 & 1; break;
+	
+	case 269:
+	case 372:
+		OUTER_PRG( ~outer [3] & 0x3F, 0 );
+		map.prg_or = outer [1];
+		if ( mapper == 269 )
+			map.prg_or |= outer [3] << 2 & 0x100;
+		else if ( !chr_rom )
+		{
+			map.prg_or |= outer [2] << 2 & 0x100;
+			break;
+		}
+		if ( outer [2] & 8 )
+			map.chr_and = (2 << (outer [2] & 7)) - 1;
+		else if ( mapper == 372 && outer [2] )
+			map.chr_and = 0;
+		map.chr_or = outer [0] | (outer [2] << 4 & 0xF00);
+		if ( mapper == 372 && (outer [2] & 0x20) )
+			map.chr_ram = 2;
+		break;
+	
+	case 287:
+	case 291:
+		if ( mapper == 291 )
+		{
+			OUTER_PRG( 0x0F, reg >> 2 & 0x10 );
+			map.chr_or = reg << 2 & 0x100;
+			if ( reg & 0x20 )
+				OUTER_32K( (reg >> 1 & 3) | (reg >> 4 & 4) );
+			break;
+		}
+		OUTER_PRG( 0x0F, reg << 4 & 0x30 );
+		map.chr_or = reg << 7 & 0x180;
+		if ( reg & (8 | (jumpers << 2 & 4)) )
+			OUTER_32K( (reg >> 4 & 3) | (reg << 2 & 0x0C) );
+		break;
+	
+	case 313: {
+		int const game = jumpers & 3;
+		int const more = (submapper == 1 || submapper == 3) || (submapper == 4 && !game);
+		OUTER_PRG( more ? 0x1F : 0x0F, (submapper == 4) ? (game + 1) << 4 : game << (more ? 5 : 4) );
+		if ( submapper == 4 && !game )
+			map.prg_or = 0;
+		if ( submapper == 2 || submapper == 3 )
+			OUTER_CHR( 0xFF, game << 8 );
+		else
+			OUTER_CHR( 0x7F, game << 7 );
+		break;
+	}
+	
+	case 315:
+		OUTER_PRG( 0x0F, reg << 3 & 0x30 );
+		map.chr_or = (reg << 8 & 0x100) | (reg << 6 & 0x80) | (reg << 3 & 0x40);
+		break;
+	
+	case 321:
+		OUTER_PRG( 0x0F, reg << 2 );
+		OUTER_CHR( 0x7F, reg << 5 );
+		if ( reg & 8 )
+			OUTER_32K( (reg & 4) | (reg >> 4 & 3) );
+		break;
+	
+	case 322: {
+		int const game = (reg >> 3 & 3) | (reg >> 4 & 4);
+		if ( !(reg & 0x20) )
+		{
+			OUTER_CHR( 0x7F, 0 );
+			if ( reg & 3 )
+				OUTER_32K( game << 2 | (reg >> 1 & 3) );
+			else
+				OUTER_16K( game << 3 | (reg & 7) );
+			break;
+		}
+		OUTER_PRG( (reg & 0x80) ? 0x1F : 0x0F, game << ((reg & 0x80) ? 5 : 4) );
+		OUTER_CHR( (reg & 0x80) ? 0xFF : 0x7F, game << ((reg & 0x80) ? 8 : 7) );
+		break;
+	}
+	
+	case 327:
+		OUTER_PRG( (reg & 8) ? 0x1F : 0x0F, reg << 4 & 0x70 );
+		map.chr_and = ((reg & 0x28) == 0x28) ? 0xFF : 0x7F;
+		map.chr_or  = reg << 7 & 0x380;
+		if ( reg & 0x10 )
+			map.chr_ram = 2;
+		if ( submapper == 1 && (reg & 8) )
+			map.nametables = (outer_chr_bank( m, 0 ) & 0x80) ? nt_one : nt_zero;
+		break;
+	
+	case 333:
+		OUTER_PRG( 0x0F, reg << 2 & 0x30 );
+		OUTER_CHR( 0x7F, reg << 5 & 0x180 );
+		if ( submapper != 1 && !(reg & 0x10) )
+			OUTER_32K( reg & 0x0F );
+		break;
+	
+	case 334: OUTER_32K( reg >> 1 ); break;
+	
+	case 339: {
+		static uint8_t const nrom_256 [5] = { 0, 4, 0x11, 0x18, 0x14 };
+		OUTER_PRG( 0x0F, reg << 1 & 0x30 );
+		OUTER_CHR( 0x7F, reg << 4 & 0x180 );
+		if ( (submapper == 2 || submapper == 3) && (reg & 0x80) )
+			OUTER_JUMPERS( 3 );
+		if ( reg & 0x20 )
+			break;
+		if ( (submapper == 0) ? (reg & 6) == 6 : submapper < 5 && (reg & nrom_256 [submapper]) )
+			OUTER_32K( reg >> 1 & 0x0F );
+		else
+			OUTER_16K( reg & 0x1F );
+		break;
+	}
+	
+	case 344:
+		OUTER_PRG( 0x0F, reg << 4 );
+		OUTER_CHR( (reg & 4) ? 0xFF : 0x7F, reg << 7 );
+		if ( reg & 4 )
+		{
+			OUTER_KEEP( 0, 3 );
+			map.prg_and = 0xFF;
+		}
+		map.open = (reg & 8) && (jumpers & 1);
+		break;
+	
+	case 345:
+		OUTER_PRG( 0x0F, reg >> 2 & 0x30 );
+		if ( !(reg & 0x0C) )
+			OUTER_32K( (reg >> 4 & 0x0C) | (reg & 3) );
+		map.chr_8k = 0;
+		if ( reg & 0x20 )
+			map.nametables = (reg & 0x10) ? nt_one : nt_zero;
+		break;
+	
+	case 348:
+		OUTER_PRG( 0x0F, reg << 2 & 0x30 );
+		OUTER_CHR( 0x7F, reg << 5 & 0x180 );
+		break;
+	
+	case 353: OUTER_CHR( 0x7F, reg << 7 ); break;
+	
+	case 361:
+	case 366:
+		OUTER_PRG( 0x0F, reg );
+		OUTER_CHR( 0x7F, reg << 3 );
+		break;
+	
+	case 364:
+		OUTER_PRG( (reg & 0x20) ? 0x0F : 0x1F, reg >> 1 & 0x20 );
+		OUTER_CHR( (reg & 0x20) ? 0x7F : 0xFF, reg << 4 & 0x100 );
+		break;
+	
+	case 367:
+		OUTER_PRG( (reg & 2) ? 0x0F : 0x1F, reg << 4 );
+		OUTER_CHR( (reg & 2) ? 0x7F : 0xFF, reg << 7 );
+		if ( submapper != 1 )
+			break;
+		if ( (reg & 3) == 3 )
+		{
+			map.prg_and &= ~0x0C;
+			map.prg_or  |= reg >> 2 & 0x0C;
+		}
+		else if ( reg & jumpers & 1 )
+			map.prg_and &= ~4;
+		break;
+	
+	case 370:
+		map.prg_and = (reg & 0x20) ? 0x0F : 0x1F;
+		map.prg_or  = reg << 1 & 0x70;
+		break;
+	
+	case 376: {
+		int const bank = (reg & 7) | (reg >> 3 & 8) | (outer [1] << 4 & 0x10);
+		OUTER_PRG( 0x0F, 0 );
+		map.prg_or = bank << 1;
+		OUTER_CHR( 0x7F, (reg << 1 & 0x80) | (outer [1] << 8 & 0x100) );
+		if ( !(reg & 0x80) )
+			break;
+		if ( reg & 0x20 )
+			OUTER_32K( bank >> 1 );
+		else
+			OUTER_16K( bank );
+		break;
+	}
+	
+	case 391:
+		OUTER_PRG( (reg & 8) ? 0x0F : 0x1F, reg << 4 & 0x30 );
+		OUTER_CHR( (reg & 0x40) ? 0x7F : 0xFF, (reg << 3 & 0x80) | (outer [1] << 8 & 0x100) );
+		if ( reg & 0x20 )
+			OUTER_KEEP( 1, reg >> 1 & 2 );
+		break;
+	
+	case 393:
+		OUTER_PRG( 0x0F, reg << 4 );
+		map.chr_or  = reg << 8;
+		map.chr_ram = reg >> 3 & 1;
+		if ( (reg & 0x30) == 0x20 )
+			OUTER_KEEP( 0, 3 );
+		if ( (reg & 0x30) == 0x30 )
+			OUTER_FIXED( reg << 3 | (outer [1] & 7), reg << 3 | 7 );
+		break;
+	
+	case 395:
+		OUTER_PRG( (outer [1] & 8) ? 0x0F : 0x1F, (reg << 1 & 0x60) | (reg << 4 & 0x80) );
+		map.prg_or |= outer [1] << 4 & 0x10;
+		map.chr_and = (outer [1] & 0x40) ? 0x7F : 0xFF;
+		map.chr_or  = (outer [1] << 3 & 0x80) | (reg << 4 & 0x300) | (outer [1] << 5 & 0x400);
+		break;
+	
+	case 401: {
+		int const pads = (jumpers + 7) & 7;
+		map.prg_and = ~outer [3] & 0x1F;
+		map.prg_or  = (outer [1] & 0x1F) | (outer [2] & 0x80) |
+				((pads & 2) ? outer [2] & 0x20 : outer [1] >> 1 & 0x20) |
+				((pads & 4) ? outer [2] & 0x40 : outer [1] << 1 & 0x40);
+		map.chr_and = 0xFF >> (~outer [2] & 0x0F);
+		map.chr_or  = reg | (outer [2] << 4 & 0xF00);
+		map.open    = (pads & 1) && (outer [1] & 0x80);
+		break;
+	}
+	
+	case 412: {
+		int const r1 = outer [1];
+		OUTER_PRG( 0x0F | ((r1 & 2) ? 0 : 0x20) | ((r1 & 0x10) ? 0 : 0x10), (r1 >> 2 & 0x10) | (r1 << 3 & 0x20) );
+		OUTER_CHR( (r1 & 0x20) ? 0x7F : 0xFF, (r1 & 0x80) | (r1 << 5 & 0x100) );
+		if ( !(outer [2] & 2) )
+			break;
+		if ( outer [2] & 4 )
+			OUTER_32K( outer [2] >> 4 );
+		else
+			OUTER_16K( outer [2] >> 3 );
+		map.chr_8k = reg >> 2;
+		break;
+	}
+	
+	case 420:
+		map.prg_and = (reg & 0x20) ? 0x0F : (outer [3] & 0x20) ? 0x1F : 0x3F;
+		map.prg_or  = outer [3] << 3 & 0x20;
+		map.chr_and = (outer [1] & 0x80) ? 0x7F : 0xFF;
+		map.chr_or  = (outer [1] << 1 & 0x100) | (outer [1] << 5 & 0x80);
+		if ( reg & 0x80 )
+			OUTER_32K( (outer [2] >> 2 & 8) | (reg >> 1 & 7) );
+		break;
+	
+	case 430:
+		OUTER_PRG( 0x0F, reg << 4 & 0x30 );
+		OUTER_CHR( (reg & 4) ? 0x7F : 0xFF, reg << 6 );
+		break;
+	
+	case 432:
+		OUTER_PRG( (outer [1] & 2) ? 0x0F : 0x1F, (outer [1] << 4 & 0x10) | (outer [1] << 1 & 0x60) );
+		map.wide = submapper == 3 && (outer [1] & 0x20);
+		OUTER_CHR( map.wide ? 0x1FF : (outer [1] & 4) ? 0x7F : 0xFF,
+				(outer [1] << 7 & 0x80) | (outer [1] << 5 & 0x100) | (outer [1] << 4 & 0x200) );
+		if ( outer [1] & 0x40 )
+			OUTER_KEEP( 1, (outer [1] & (submapper == 2 ? 0x20 : 0x80)) ? 3 : 1 );
+		if ( (submapper == 1) ? outer [1] & 0x20 : reg & 1 )
+		{
+			if ( submapper != 4 )
+				map.value = jumpers & 0x0F;
+			else
+				map.open = jumpers & 1;
+		}
+		break;
+	
+	case 441:
+		OUTER_PRG( (reg & 8) ? 0x0F : 0x1F, reg << 4 & 0x30 );
+		OUTER_CHR( (reg & 0x40) ? 0x7F : 0xFF, reg << 3 & 0x180 );
+		if ( reg & 4 )
+			OUTER_KEEP( 1, 2 );
+		break;
+	
+	case 443:
+	case 444:
+		if ( mapper == 443 )
+		{
+			OUTER_PRG( 0x0F, (reg << 4 & 0x20) | (reg & 0x10) );
+			map.chr_or = reg << 8;
+		}
+		else
+		{
+			OUTER_PRG( (submapper & 4) && (reg & 2) ? 0x1F : 0x0F, reg << 4 );
+			OUTER_CHR( (submapper & 1) ? 0xFF : 0x7F, ((submapper & 1) ? 0 : reg << 7 & 0x80) |
+					(reg << ((submapper & 2) ? 4 : 7) & 0x100) );
+		}
+		if ( reg & 4 )
+			OUTER_KEEP( 1, (reg & 8) ? 0 : 2 );
+		if ( (reg & 0x0C) == 8 )
+			map.value = jumpers & (mapper == 443 ? 15 : 3);
+		break;
+	
+	case 455:
+		if ( !(reg & 1) )
+		{
+			OUTER_PRG( 0x1F, reg >> 1 );
+			OUTER_CHR( (outer [1] & 2) ? 0x7F : 0xFF, outer [1] << 6 );
+		}
+		else if ( reg & 2 )
+			OUTER_32K( reg >> 3 );
+		else
+			OUTER_16K( reg >> 2 );
+		break;
+	
+	case 456:
+	case 616:
+		OUTER_PRG( 0x0F, reg << 4 );
+		OUTER_CHR( 0x7F, reg << 7 );
+		if ( mapper == 616 )
+			map.chr_ram = reg >> 2 & 1;
+		break;
+	
+	case 457:
+		OUTER_PRG( (reg & 8) ? 0x1F : 0x0F, reg << 4 & 0x70 );
+		OUTER_CHR( (reg & 8) ? 0xFF : 0x7F, reg << 7 );
+		break;
+	
+	case 458:
+		if ( reg & (submapper == 1 ? 8 : 0x10) )
+			OUTER_32K( reg >> 1 );
+		else
+			OUTER_16K( reg );
+		OUTER_CHR( 0x7F, reg << 4 );
+		if ( submapper == 1 && (reg & 0x80) )
+			OUTER_JUMPERS( 0x0F );
+		if ( submapper != 1 && (reg & 0x20) )
+			OUTER_JUMPERS( 1 );
+		break;
+	
+	case 460:
+		OUTER_PRG( 0x0F, reg << 4 );
+		if ( reg & 4 )
+		{
+			map.wide    = 1;
+			map.chr_and = 0x1FF;
+		}
+		else
+			map.chr_ram = 1;
+		if ( reg & 8 )
+			OUTER_KEEP( 1, (reg & 0x10) ? 3 : 1 );
+		if ( reg & (submapper == 1 ? 0x20 : 0x80) )
+			OUTER_JUMPERS( 1 );
+		break;
+	
+	case 467:
+		if ( reg & 0x20 )
+			OUTER_PRG( (reg & 0x40) ? 0x0F : 3, (reg << 1 & 0x3C) | 0x40 );
+		else
+			OUTER_16K( reg & 0x1F );
+		break;
+	
+	case 473:
+		OUTER_PRG( 0, 0x3F );
+		if ( reg & 0x20 )
+			OUTER_PRG( 0xFF >> (7 - (reg & 7)), outer [1] | outer [2] << 8 );
+		if ( !(reg & 0x80) )
+			map.chr_8k = outer [3];
+		break;
+	
+	case 474:
+		if ( reg & 4 )
+			OUTER_16K( (reg >> 3 & 0x1F) | (reg << 5 & 0x20) );
+		else
+			OUTER_32K( (reg >> 4 & 0x0F) | (reg << 4 & 0x10) );
+		map.chr_or = reg << 7 & 0x100;
+		break;
+	
+	case 475:
+		OUTER_PRG( 0x0F, reg << 4 & 0xF0 );
+		OUTER_CHR( 0x7F, reg << 7 & 0x180 );
+		if ( !(jumpers & 1) )
+		{
+			OUTER_32K( (reg >> 4 & 3) | 0x10 );
+			map.chr_or = 0x200;
+		}
+		else if ( (reg & 3) == 3 )
+			OUTER_32K( (reg << 2 & 0x0C) | (reg >> 2 & 3) );
+		break;
+	
+	case 478:
+		OUTER_PRG( (reg & 0x0C) == 0x0C ? 3 : 0x0F, reg << 2 );
+		OUTER_CHR( (reg & 0x0C) == 0x0C ? 0x1F : 0x7F, reg << 5 );
+		break;
+	
+	case 480: {
+		static uint8_t const prg_games [3] [2] = { { 0x20, 0x20 }, { 0x1F, 0x1F }, { 0x0E, 0x0E } };
+		int const type = (submapper < 3) ? submapper : 0;
+		int const chr_more = (type == 0) ? reg & 0x20 : (type == 1) ? (reg & 0x1F) == 0x19 :
+				(reg & 0x0F) == 3 || (reg & 0x0F) == 0x0F;
+		OUTER_PRG( (reg & prg_games [type] [0]) == prg_games [type] [1] ? 0x1F : 0x0F, reg << 4 );
+		OUTER_CHR( chr_more ? 0xFF : 0x7F, reg << 7 );
+		if ( type == 1 )
+			map.chr_ram = reg >> 5 & 1;
+		if ( type == 2 && (reg & 0x20) )
+			OUTER_32K( (outer [1] & 3) | (reg << 2 & ~3) );
+		break;
+	}
+	
+	case 484: OUTER_PRG( (reg & 0x80) ? 0x1F : 0x3F, reg << 5 & 0x20 ); break;
+	
+	case 490:
+	case 503:
+		if ( reg & (mapper == 490 ? 0x20 : 0x10) )
+			OUTER_32K( reg >> 1 );
+		else
+			OUTER_16K( reg );
+		OUTER_CHR( (mapper == 490) ? 0xFF : 0x7F, reg << 4 );
+		if ( reg & (mapper == 490 ? 0x80 : 0x20) )
+			OUTER_JUMPERS( mapper == 490 ? 1 : 3 );
+		break;
+	
+	case 504:
+		OUTER_PRG( (reg & 2) ? 0x0F : 0x1F, reg << 4 );
+		OUTER_CHR( (reg & 2) ? 0x7F : 0xFF, reg << 7 );
+		if ( (reg & 0x0B) == 3 )
+			OUTER_KEEP( 1, 1 );
+		break;
+	
+	case 505:
+		if ( reg & 1 )
+			OUTER_PRG( 0x1F, reg & 0x60 );
+		else
+			OUTER_32K( outer [1] << 6 | reg >> 2 );
+		OUTER_CHR( (outer [1] & 1) ? 0x7F : 0xFF, 0 );
+		map.chr_or = (outer [1] << 7 & 0x100) | (reg & 0x80);
+		break;
+	
+	case 506:
+		OUTER_PRG( (reg & 3) == 3 ? 0x1F : 0x0F, (reg << 5 & 0x20) | (reg << 3 & 0x10) );
+		OUTER_CHR( (reg & 3) ? 0x7F : 0xFF, (reg << 7 & 0x100) | (~reg & 1) << 7 );
+		break;
+	
+	case 507:
+		OUTER_PRG( (reg & 0x20) ? 0x0F : 0x1F, reg );
+		OUTER_CHR( (reg & 0x20) ? 0x7F : 0xFF, reg << 3 );
+		break;
+	
+	case 508: {
+		int const bank = (reg & 0x0F) | (reg >> 2 & ~0x0F);
+		if ( reg & 0x80 )
+			OUTER_PRG( 0x1F, reg >> 1 );
+		else if ( reg & 0x20 )
+			OUTER_32K( bank >> 1 );
+		else
+			OUTER_16K( bank );
+		map.chr_8k = 0;
+		break;
+	}
+	
+	case 509:
+		OUTER_PRG( (reg & 0x10) ? 0x1F : 0x0F, reg << 1 );
+		OUTER_CHR( (reg & 0x10) ? 0xFF : 0x7F, reg << 4 );
+		if ( reg & 0x20 )
+			break;
+		if ( reg & 6 )
+			OUTER_32K( reg >> 1 );
+		else
+			OUTER_16K( reg );
+		break;
+	
+	case 510:
+		OUTER_PRG( (reg & 0x20) ? 0x0F : 0x1F, (reg << 2 & 0x20) | (reg >> 2 & 0x10) );
+		OUTER_CHR( (reg & 1) ? 0xFF : 0x7F, (reg << 6 & 0x180) );
+		break;
+	
+	case 511:
+		OUTER_PRG( 0x0F, reg << 4 );
+		OUTER_CHR( (submapper == 1) ? 0x7F : 0xFF, reg << 7 );
+		if ( reg & 4 )
+			OUTER_KEEP( 1, (reg & 2) ? 1 : 3 );
+		if ( reg & 8 )
+			OUTER_JUMPERS( 3 );
+		break;
+	
+	case 512:
+		OUTER_PRG( 0x3F, 0 );
+		if ( reg == 1 )
+			map.nametables = nt_four;
+		break;
+	
+	case 516:
+		OUTER_PRG( 0x0F, reg << 4 & 0x30 );
+		OUTER_CHR( 0x7F, reg << 5 & 0x180 );
+		break;
+	
+	case 536: {
+		int const bank = (reg & 0x1F) | (reg >> 1 & 0x20);
+		if ( reg & 0x80 )
+			OUTER_PRG( 0x0F, 0 );
+		else if ( reg & 0x20 )
+			OUTER_32K( bank >> 1 );
+		else
+			OUTER_16K( bank );
+		map.prg_or = bank << 2;
+		map.chr_8k = 0;
+		break;
+	}
+	
+	case 545: OUTER_CHR( 0x7F, 0 ); map.chr_or = reg << 7 | (~reg & 4) << 4; break;
+	
+	case 566:
+		OUTER_PRG( (reg & 4) ? 0x0F : 0x1F, (reg << 4 & 0x10) | (reg << 2 & 0x20) | (reg << 1 & 0xC0) );
+		OUTER_CHR( (reg & 2) ? 0x7F : 0xFF, (reg << 7 & 0x80) | (reg << 4 & 0x700) );
+		if ( reg & 0x80 )
+			map.nametables = (outer_chr_bank( m, 0 ) & 0x80) ? nt_one : nt_zero;
+		break;
+	
+	case 567:
+		OUTER_PRG( 0x0F, reg << 4 );
+		OUTER_CHR( 0x7F, reg << 7 & 0x380 );
+		if ( reg == 8 )
+			OUTER_KEEP( 1, 3 );
+		if ( reg == 0x0F )
+		{
+			map.wide = 1;
+			OUTER_CHR( 0x1FF, 0x400 );
+		}
+		break;
+	
+	case 568:
+		if ( submapper == 1 )
+		{
+			OUTER_PRG( 0x0F, (reg & 0x20) | (reg << 1 & 0x10) );
+			OUTER_CHR( 0x7F, reg << 3 & 0x180 );
+			map.open = (jumpers << 6 & 0xC0) & reg;
+		}
+		else
+		{
+			OUTER_PRG( (reg & 0x20) ? 0x1F : 0x0F, reg << 1 );
+			OUTER_CHR( (reg & 0x20) ? 0xFF : 0x7F, reg << 4 );
+			if ( reg & 0x40 )
+				OUTER_JUMPERS( 0x0F );
+		}
+		if ( reg & 2 )
+			OUTER_KEEP( 0, (reg & 1) ? 3 : 1 );
+		break;
+	
+	case 569:
+		map.wide = reg & 4;
+		OUTER_PRG( 0x0F, reg << 4 );
+		OUTER_CHR( (reg & 4) ? 0x1FF : (reg & 2) ? 0xFF : 0x7F, reg << 7 );
+		if ( reg & 8 )
+			OUTER_KEEP( 0, 3 );
+		break;
+	
+	case 572:
+		OUTER_PRG( 0x1F, reg << 5 );
+		OUTER_CHR( 0x7F, reg << 7 );
+		break;
+	
+	case 578:
+		OUTER_PRG( (reg & 6) == 6 ? 0x1F : 0x0F, reg << 4 );
+		OUTER_CHR( (reg & 6) == 6 ? 0xFF : 0x7F, reg << 7 );
+		break;
+	
+	case 596:
+		OUTER_PRG( (reg & 4) ? 0x1F : 0x0F, reg << 4 );
+		OUTER_CHR( 0x7F, reg << 7 );
+		break;
+	
+	case 597:
+		OUTER_PRG( 0x0F, reg << 4 );
+		OUTER_CHR( (reg & 1) ? 0xFF : 0x7F, (reg << 6 & 0x80) | ((reg & 3) == 1 ? 0x100 : 0) );
+		if ( reg & 4 )
+			OUTER_KEEP( 0, (reg & 0x10) ? 1 : 3 );
+		if ( reg & 0x20 )
+			OUTER_JUMPERS( 1 );
+		break;
+	
+	case 618:
+		if ( submapper == 2 )
+		{
+			OUTER_PRG( 0x0F, reg << 3 & 0x30 );
+			OUTER_CHR( (outer [1] & 4) ? 0xFF : (reg & 0x80) ? 0x3F : 0x7F,
+					(reg << 5 & 0x100) | (reg << 1 & 0x80) | (reg >> 1 & 0x40) );
+			if ( outer [1] & 4 )
+				OUTER_32K( (reg << 1 & 0x0C) | (reg >> 4 & 1) | (reg << 1 & 2) );
+			if ( outer [1] & 8 )
+				map.nametables = (outer_chr_bank( m, 0 ) & 0x80) ? nt_one : nt_zero;
+			break;
+		}
+		if ( submapper == 1 )
+			OUTER_PRG( 0x0F, reg << 4 );
+		else if ( reg & 2 )
+			OUTER_PRG( 0x0F, (reg >> 1 & 0x20) | (reg << 2 & 0x10) );
+		else
+			OUTER_32K( (reg >> 3 & 8) | (reg & 4) | (reg >> 4 & 1) | (reg << 1 & 2) );
+		if ( reg & 0x80 )
+		{
+			map.wide = 2;
+			OUTER_CHR( 0x1FF, 0x200 );
+		}
+		else
+			OUTER_CHR( 0xFF, reg << (submapper == 1 ? 7 : 6) & 0x100 );
+		break;
+	
+	case 620:
+		if ( reg & 0x40 )
+			OUTER_16K( (reg >> 3 & 0x0E) | reg >> 7 );
+		else
+			OUTER_32K( reg >> 4 & 7 );
+		OUTER_CHR( 0x7F, reg << 1 & 0x80 );
+		break;
+	
+	case 629:
+		OUTER_PRG( 0x0F, 0 );
+		OUTER_CHR( 0x7F, reg << 1 );
+		if ( jumpers & 1 )
+		{
+			OUTER_32K( reg >> 4 | 4 );
+			OUTER_CHR( 0x7F, reg << 1 | 0x80 );
+		}
+		break;
+	
+	case 630:
+		OUTER_PRG( 0x0F, reg << 3 );
+		OUTER_CHR( 0x7F, reg << 6 );
+		if ( reg & 8 )
+			OUTER_KEEP( 1, 3 );
+		else if ( reg & 4 )
+		{
+			OUTER_KEEP( 1, 1 );
+			map.prg_and &= ~2;
+			map.prg_or  |= reg << 1 & 2;
+		}
+		break;
+	
+	case 631:
+		OUTER_PRG( 0x0F, reg >> 2 & 0x30 );
+		OUTER_CHR( (reg & 0x10) ? 0xFF : (reg & 0x20) ? 0x3F : 0x7F, (reg << 7 & 0x180) | (reg << 1 & 0x40) );
+		break;
+	}
+	
+	for ( i = 0; i < 4; i++ )
+		prg [i] = map.fixed ? ((i & 2) ? map.high : map.low) * 2 | (i & 1) :
+				(((outer_prg_bank( m, i & map.from ) & ~map.keep) | (i & map.keep)) & map.prg_and) | map.prg_or;
+	
+	for ( i = 0; i < 8; i++ )
+	{
+		int const from = (map.wide == 2) ? (i & 4) | (i >> 1 & 1) : (i & 6) | (i >> 1 & 1);
+		int const bank = map.wide ? outer_chr_bank( m, from ) << 1 | (i & 1) : outer_chr_bank( m, i );
+		chr [i] = (map.chr_8k >= 0) ? map.chr_8k * 8 + i : (bank & map.chr_and) | map.chr_or;
+	}
+	
+	/* those that don't fit into this */
+	switch ( mapper )
+	{
+	case 262:
+		for ( i = 0; i < 4; i++ )
+		{
+			static uint8_t const bits [4] = { 3, 2, 0, 1 };
+			int const high = (reg >> bits [i] & 1) << 8;
+			chr [i * 2]     |= high;
+			chr [i * 2 + 1] |= high;
+		}
+		break;
+	
+	case 268: mapper268_map( m, &map, prg, chr ); break;
+	
+	case 292:
+		prg [0] = reg & 0x1F;
+		for ( i = 0; i < 8; i++ )
+			chr [i] = (i < 2) ? (s->banks [0] >> 1 ^ outer [1]) << 1 | i :
+					(i < 4) ? ((s->banks [1] >> 1) | (outer [2] << 1 & 0x80)) << 1 | (i & 1) :
+					(outer [2] & 0x3F) << 2 | (i & 3);
+		break;
+	
+	case 315:
+	case 348:
+		if ( (mapper == 315) ? reg & 8 : (reg & 0x0C) == 0x0C )
+			for ( i = 0; i < 2; i++ )
+				prg [i + 2] = (outer_prg_bank( m, i ) & 0x0F) | 0x32;
+		break;
+	
+	case 344:
+		if ( reg & 4 )
+			for ( i = 0; i < 4; i++ )
+				prg [i] |= reg << 4;
+		break;
+	
+	case 353:
+		for ( i = 0; i < 4; i++ )
+		{
+			int const high = s->banks [0] & 0x80;
+			if ( reg == 2 )
+				prg [i] = (prg [i] & 0x0F) | high >> 3 | 0x40;
+			else if ( reg == 3 && !high )
+				prg [i] = (i & 2) ? s->banks [6 | (i & 1)] | 0x70 : prg [i];
+			else
+				prg [i] = (prg [i] & 0x1F) | reg << 5;
+		}
+		if ( reg == 2 && (s->banks [0] & 0x80) )
+			map.chr_ram = 1;
+		break;
+	
+	case 370:
+		for ( i = 0; i < 8; i++ )
+		{
+			int const bank = outer_chr_bank( m, i );
+			int const mask = (reg & 4) && !((reg & 7) == 6 && (bank & 0x80)) ? 0x7F : 0xFF;
+			chr [i] = (bank & mask) | (reg << 7 & 0x380);
+		}
+		break;
+	
+	case 399:
+		for ( i = 0; i < 8; i++ )
+			chr [i] = s->banks [i >> 2] << 2 | (i & 3);
+		prg [0] = (submapper == 1) ? s->banks [6] << 1 : 0;
+		prg [1] = (submapper == 1) ? s->banks [6] << 1 | 1 : s->banks [6];
+		prg [2] = s->banks [7];
+		prg [3] = 0xFF;
+		break;
+	
+	case 422:
+	case 534:
+		mapper422_map( m, &map, prg );
+		for ( i = 0; i < 8; i++ )
+			chr [i] = (map.chr_8k >= 0) ? map.chr_8k * 8 + i : (outer_chr_bank( m, i ) & map.chr_and) | map.chr_or;
+		break;
+	
+	case 430:
+		if ( reg & 8 )
+			for ( i = 0; i < 4; i++ )
+				prg [i] = (reg << 4 & 0x30) | (s->banks [6 | (i & 1)] & 0x0D) | (i & 2);
+		break;
+	
+	case 467:
+		for ( i = 0; i < 4; i++ )
+		{
+			int const bank = outer_chr_bank( m, (i & 2) << 1 | (i & 1) );
+			int const two  = (reg & 0x40) ? bank | 0x100 : (bank & ~3) | i;
+			chr [i * 2]     = two << 1;
+			chr [i * 2 + 1] = two << 1 | 1;
+		}
+		break;
+	
+	case 480:
+		if ( submapper == 2 && (reg & 0x10) )
+			for ( i = 0; i < 4; i++ )
+			{
+				static uint8_t const from [4] = { 0, 1, 2, 5 };
+				int const two = (i == 0) ? s->banks [0] & 0xFE : (i == 1) ? s->banks [1] | 1 : s->banks [from [i]];
+				chr [i * 2]     = (two | 0x400) << 1;
+				chr [i * 2 + 1] = (two | 0x400) << 1 | 1;
+			}
+		break;
+	
+	case 512:
+		if ( reg & 2 )
+			for ( i = 0; i < 8; i++ )
+				chr [i] = ~(i & 3);
+		break;
+	
+	case 513:
+		for ( i = 0; i < 2; i++ )
+			prg [i] = (outer [1] & 0xC0) | (outer_prg_bank( m, i ) & 0x3F);
+		prg [2] = (s->mode & 0x40) ? (outer [1] & 0xC0) | (s->banks [6] & 0x3F) : 62;
+		if ( s->mode & 0x40 )
+			prg [0] = 62;
+		prg [3] = 63;
+		break;
+	
+	case 545:
+		for ( i = 0; i < 4; i++ )
+			prg [i] = (prg [i] & 0x0F) | (((reg & 8) && !(prg [i] & 0x10)) ? 0x40 : reg << 4 & 0x30);
+		break;
+	}
+	
+	for ( i = 0; i < 4; i++ )
+		set_prg_bank( m, 0x8000 + i * 0x2000, bank_8k, prg [i] );
+	
+	for ( i = 0; i < 8; i++ )
+	{
+		int bank = chr [i];
+		if ( map.chr_ram && chr_rom )
+			bank = chr_rom + ((map.chr_ram == 1) ? i : outer_chr_bank( m, i ) & 7);
+		else if ( bank < 0 )
+			bank = chr_rom + ~bank; /* RAM */
+		else if ( chr_rom )
+			bank %= chr_rom;
+		set_chr_bank( m, i * 0x400, bank_1k, bank );
+	}
+	
+	switch ( map.nametables )
+	{
+	case nt_vert:  mirror_vert( m ); break;
+	case nt_horiz: mirror_horiz( m ); break;
+	case nt_zero:  mirror_single( m, 0 ); break;
+	case nt_one:   mirror_single( m, 1 ); break;
+	case nt_four:  mirror_full( m ); break;
+	default:
+		if ( (mapper == 370) ? (reg & 7) == 1 : mapper == 353 && !reg ) /* as TxSROM */
+			mirror_manual( m, outer_chr_bank( m, 0 ) >> 7, outer_chr_bank( m, 1 ) >> 7,
+					outer_chr_bank( m, 2 ) >> 7, outer_chr_bank( m, 3 ) >> 7 );
+		else if ( !(nes_cart_mirroring( m->cart ) & 8) )
+			MIRROR_HV( m, s->mirror & 1 )
+		break;
+	}
+	
+	if ( mapper == 268 )
+		protect_chr_ram( m, (submapper & ~1) == 8 && (reg & 0x10) );
+	if ( mapper == 399 && submapper == 1 )
+		set_prg_bank( m, 0x6000, bank_8k, -2 );
+	
+	if ( map.value >= 0 )
+		memset( map_prg_image( m ), map.value, 0x8000 );
+	else if ( map.open )
+		map_open_bus( m );
+	else if ( map.jumper_mask )
+		map_jumpers( m, map.jumper_mask, map.jumpers );
+}
+
+static void outer_board_apply_mapping( nes_mapper_t* m )
+{
+	mmc3_apply_mapping( m );
+	outer_board_map( m );
+}
+
+static void outer_board_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	uint8_t* const outer = m->u.mmc3.outer;
+	mmc3_state_t* const s = &m->u.mmc3.s;
+	switch ( nes_cart_mapper_code( m->cart ) )
+	{
+	case 258: {
+		static uint8_t const banks [8] [8] = {
+			{ 0, 1, 2, 3, 4, 5, 6, 7 }, { 0, 2, 6, 1, 7, 3, 4, 5 }, { 0, 5, 4, 1, 7, 2, 6, 3 }, { 0, 6, 3, 7, 5, 2, 4, 1 },
+			{ 0, 2, 5, 3, 6, 1, 7, 4 }, { 0, 1, 2, 3, 4, 5, 6, 7 }, { 0, 1, 2, 3, 4, 5, 6, 7 }, { 0, 1, 2, 3, 4, 5, 6, 7 }
+		};
+		static uint8_t const regs [8] [8] = {
+			{ 0, 1, 2, 3, 4, 5, 6, 7 }, { 3, 2, 0, 4, 1, 5, 6, 7 }, { 0, 1, 2, 3, 4, 5, 6, 7 }, { 5, 0, 1, 2, 3, 7, 6, 4 },
+			{ 3, 1, 0, 5, 2, 4, 6, 7 }, { 0, 1, 2, 3, 4, 5, 6, 7 }, { 0, 1, 2, 3, 4, 5, 6, 7 }, { 0, 1, 2, 3, 4, 5, 6, 7 }
+		};
+		int const reg = regs [outer [2] & 7] [(addr >> 12 & 6) | (addr & 1)];
+		addr = 0x8000 | (nes_addr_t) (reg & 6) << 12 | (reg & 1);
+		if ( !reg )
+			data = (data & 0xC0) | banks [outer [2] & 7] [data & 7];
+		break;
+	}
+	
+	case 260:
+		if ( outer [0] & 4 )
+		{
+			outer [4] = (uint8_t) data;
+			outer_board_map( m );
+			return;
+		}
+		break;
+	
+	case 263:
+		if ( addr <= 0xA000 || (addr >= 0xC000 && addr <= 0xF000) )
+			data = (data & 0xD8) | (data >> 4 & 2) | (data << 3 & 0x20) | (data >> 1 & 1) | (data << 2 & 4);
+		if ( addr == 0x9000 || addr == 0xD000 || addr == 0xF000 )
+			addr = (addr & 0xE000) | 1;
+		break;
+	
+	case 333:
+		if ( addr & 0x1000 )
+		{
+			outer [0] = (uint8_t) data;
+			outer_board_map( m );
+			return;
+		}
+		break;
+	
+	case 353:
+		if ( addr & 0x80 )
+		{
+			outer [0] = (uint8_t) (addr >> 13 & 3);
+			outer_board_map( m );
+			return;
+		}
+		break;
+	
+	case 393: outer [1] = (uint8_t) data; break;
+	
+	case 399:
+		if ( m->cart->submapper == 1 )
+			addr = ((addr + 0x2000) & 0xFFFF) | 0x8000;
+		if ( addr < 0xA000 )
+		{
+			s->banks [((addr & 1) ? 6 : 0) + (data >> 7)] = (uint8_t) data;
+			outer_board_map( m );
+			return;
+		}
+		break;
+	
+	case 422:
+	case 534:
+		if ( (outer [3] & 9) == 9 )
+			addr = 0x8001;
+		else if ( addr >= 0xC000 && nes_cart_mapper_code( m->cart ) == 534 )
+			data ^= 0xFF;
+		break;
+	
+	case 467:
+		if ( (addr & 0xF000) == 0x9000 )
+		{
+			outer [0] = (uint8_t) data;
+			s->mirror = (uint8_t) (data >> 7);
+			outer_board_map( m );
+			return;
+		}
+		if ( addr < 0x9000 && !(addr & 1) )
+			data &= 0x3F;
+		break;
+	
+	case 473:
+		if ( outer [0] & 0x40 )
+			return;
+		break;
+	
+	case 478:
+		if ( !(outer [1] & 0x80) )
+		{
+			int i;
+			for ( i = 0; i < 6; i++ )
+				s->banks [i] = (uint8_t) ((s->banks [i] & ~0x18) | (data << 3 & 0x18));
+			outer_board_map( m );
+			return;
+		}
+		break;
+	
+	case 513:
+		if ( (addr & 0xE001) == 0x8001 && (s->mode & 7) < 6 )
+			outer [1] = (uint8_t) data;
+		break;
+	
+	case 516:
+		if ( addr & 0x10 )
+			outer [0] = addr & 0x0F;
+		break;
+	
+	case 545:
+		if ( addr >= 0xF000 && (addr & 0x120) == 0x120 )
+		{
+			outer [0] = (uint8_t) data;
+			outer_board_map( m );
+			return;
+		}
+		break;
+	
+	case 578:
+		if ( addr & 2 )
+		{
+			outer [0] = (uint8_t) data;
+			outer_board_map( m );
+			return;
+		}
+		break;
+	}
+	mmc3_write( m, time, addr, data );
+	if ( addr < 0xC000 || nes_cart_mapper_code( m->cart ) == 393 || nes_cart_mapper_code( m->cart ) == 516 )
+		outer_board_map( m );
+}
+
+static int outer_board_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	uint8_t* const outer = m->u.mmc3.outer;
+	int const submapper  = m->cart->submapper;
+	int const reg        = outer [0];
+	int const ram_mode   = m->u.mmc3.s.sram_mode & 0xC0;
+	int const low        = addr & 0xFF;
+	int const mapper     = nes_cart_mapper_code( m->cart );
+	int handled = 1;
+	(void) time;
+	
+	if ( addr > 0x7FFF )
+		return 0;
+	
+	switch ( mapper )
+	{
+	/* at $5000 */
+	case 258:
+		switch ( addr & 0xF007 )
+		{
+		case 0x5000: outer [0] = (uint8_t) data; break;
+		case 0x5001: outer [1] = (uint8_t) data; break;
+		case 0x5002: outer [3] = (uint8_t) data; break;
+		case 0x5007: outer [2] = (uint8_t) data; break;
+		default: return 0;
+		}
+		break;
+	
+	case 260:
+		if ( (addr & 0xF000) != 0x5000 )
+			return 0;
+		if ( !(outer [5] & 0x80) )
+		{
+			outer [addr & 3] = (uint8_t) data;
+			outer [5] = (uint8_t) data;
+		}
+		break;
+	
+	case 370:
+	case 484:
+		if ( (addr & 0xF000) != 0x5000 )
+			return 0;
+		if ( mapper == 370 )
+			outer [0] = (uint8_t) low;
+		else if ( !(reg & 0x80) )
+			outer [0] = (uint8_t) data;
+		break;
+	
+	case 473:
+		if ( (addr & 0xF800) != 0x4800 )
+			return 0;
+		outer [addr & 3] = (uint8_t) data;
+		break;
+	
+	/* four registers in turn */
+	case 269:
+	case 372:
+	case 401: {
+		int const locked = outer [3] & (mapper == 269 ? 0x80 : 0x40);
+		if ( addr < 0x5000 || (mapper == 269 && addr >= 0x6000) || (mapper == 401 && addr < 0x6000) )
+			return 0;
+		if ( locked )
+			return addr < 0x6000;
+		outer [outer [4] & 3] = (uint8_t) data;
+		outer [4] = (outer [4] + 1) & 3;
+		handled = (mapper != 401);
+		break;
+	}
+	
+	/* with A8, from $4100 */
+	case 262:
+		if ( addr != 0x4100 )
+			return 0;
+		outer [0] = (uint8_t) data;
+		break;
+	
+	case 455:
+	case 456:
+	case 474:
+	case 512:
+	case 620:
+		if ( addr < 0x4020 || (addr >= 0x6000 && mapper != 620) || !(addr & 0x100) )
+			return 0;
+		outer [0] = (uint8_t) data;
+		outer [1] = (uint8_t) low;
+		break;
+	
+	/* at $6000; some of 268 at $5000 */
+	default:
+		if ( addr < (mapper == 268 ? 0x5000u : 0x6000u) )
+			return 0;
+		switch ( mapper )
+		{
+		/* data */
+		case 291:
+		case 345:
+		case 364:
+		case 334:
+			if ( mapper == 334 && (addr & 1) )
+				return 1;
+			outer [0] = (uint8_t) data;
+			break;
+		
+		case 292:
+			if ( addr >= 0x7000 )
+				return 0;
+			if ( !(addr & 1) )
+				outer [0] = (uint8_t) data;
+			break;
+		
+		case 259:
+			if ( ram_mode & 0x80 )
+				outer [0] = data & 0x0F;
+			break;
+		
+		case 348:
+			if ( (addr & 0xFF00) != 0x6800 )
+				return 0;
+			outer [0] = (uint8_t) data;
+			break;
+		
+		case 457:
+		case 631:
+			if ( ram_mode == 0x80 )
+				outer [0] = (uint8_t) data;
+			break;
+		
+		case 629:
+			if ( ram_mode == 0x80 )
+				outer [0] = data & 0x30;
+			break;
+		
+		case 321:
+		case 361:
+		case 507:
+		case 508:
+		case 578:
+			if ( !(ram_mode & 0x40) )
+				outer [0] = (uint8_t) data;
+			break;
+		
+		case 510:
+		case 596:
+			if ( ram_mode & 0x40 )
+				return 1;
+			if ( (mapper == 510) ? reg : reg & 8 )
+				return 0;
+			outer [0] = (uint8_t) data;
+			handled   = 0;
+			break;
+		
+		case 536:
+			if ( !(ram_mode & 0x40) )
+				outer [addr & 1] = (uint8_t) data;
+			break;
+		
+		case 618:
+			if ( ram_mode == 0x80 )
+			{
+				outer [0] = (uint8_t) data;
+				outer [1] = (uint8_t) low;
+			}
+			break;
+		
+		case 432:
+			if ( !(ram_mode & 0x40) && !(submapper == 3 && (outer [1] & 0x80)) )
+				outer [addr & 1] = (uint8_t) data;
+			break;
+		
+		case 441:
+			if ( !(reg & 0x80) )
+				outer [0] = (uint8_t) ((submapper == 1) ? (data & ~4) | (low & 4) : data);
+			handled = 0;
+			break;
+		
+		case 376: outer [addr & 1] = (uint8_t) data; break;
+		case 420: outer [addr & 3] = (uint8_t) data; break;
+		
+		case 391:
+			if ( !(reg & 0x80) )
+			{
+				outer [0] = (uint8_t) data;
+				outer [1] = (uint8_t) (addr >> 8);
+			}
+			break;
+		
+		case 395:
+			if ( !(outer [1] & 0x80) )
+				outer [addr >> 4 & 1] = (uint8_t) data;
+			break;
+		
+		case 412:
+			if ( !(outer [1] & 1) )
+				outer [addr & 3] = (uint8_t) data;
+			handled = 0;
+			break;
+		
+		case 422:
+		case 534:
+			if ( submapper == 5 && !(addr & 3) && (data & 0x24) == 0x20 && (reg & 4) )
+				outer [4] = (uint8_t) (outer [4] << 1 | (reg >> 1 & 1));
+			if ( (submapper == 6 || submapper == 7) && !(addr & 3) && !(reg & 4) && (data & 4) )
+				outer [4] = data & ~6 & 0xFF;
+			if ( (addr & 3) == 2 )
+			{
+				int const mask = ((outer [2] & 0x80) ? 0x0F : 0xFF) & ~(outer [2] >> 3 & 0x0E);
+				outer [2] = (uint8_t) ((outer [2] & ~mask) | (data & mask));
+			}
+			else if ( !(outer [3] & 0x80) )
+				outer [addr & 3] = (uint8_t) data;
+			handled = 0;
+			break;
+		
+		case 268: {
+			int const index = addr & 7;
+			int const at_5000 = submapper & 1;
+			if ( at_5000 == (addr >= 0x6000) )
+				return 0;
+			handled = at_5000;
+			if ( (outer [3] & 0x80) && index != 2 )
+				break;
+			if ( index == 2 )
+			{
+				if ( outer [2] & 0x80 )
+					data = (data & 0x0F) | (outer [2] & 0xF0);
+				data &= (~outer [2] >> 3 & 0x0E) | 0xF1;
+			}
+			if ( (submapper & ~1) == 8 && index == 1 && (data & 0x0C) == 0x0C )
+				outer [6] = (uint8_t) data;
+			if ( index <= 5 )
+				outer [index] = (uint8_t) data;
+			break;
+		}
+		
+		case 475: outer [0] = (uint8_t) ((outer [7] & 1) ? low : data); break;
+		
+		case 478:
+			if ( outer [1] & 0x60 )
+			{
+				outer [0] = (uint8_t) low;
+				outer [1] = (uint8_t) data;
+			}
+			break;
+		
+		/* address */
+		case 315:
+			if ( (addr & 0xFF00) != 0x6800 )
+				return 0;
+			outer [0] = (uint8_t) low;
+			break;
+		
+		case 327:
+			if ( ram_mode != 0x80 || (reg & 7) )
+				return 0;
+			outer [0] = addr & 0x3F;
+			break;
+		
+		case 344:
+		case 430:
+		case 460:
+		case 567:
+		case 569:
+		case 597:
+		case 616:
+		case 630:
+			if ( ram_mode == 0x80 )
+				outer [0] = (uint8_t) low;
+			break;
+		
+		case 367:
+			if ( ram_mode == 0x80 )
+				outer [0] = (uint8_t) (low | (submapper == 0 && (low & outer [7] & 1) ? 2 : 0));
+			break;
+		
+		case 366:
+		case 509:
+			if ( ram_mode & 0x40 )
+				return 1;
+			if ( reg & (mapper == 366 ? 0x80 : 0x20) )
+				return 0;
+			outer [0] = (uint8_t) low;
+			handled   = 0;
+			break;
+		
+		case 572:
+			if ( !(ram_mode & 0x40) && !(reg & 8) )
+				outer [0] = (uint8_t) low;
+			break;
+		
+		case 505:
+			if ( !(ram_mode & 0x40) )
+			{
+				outer [0] = (uint8_t) (low ^ 0x1C);
+				outer [1] = (uint8_t) (addr >> 8);
+			}
+			break;
+		
+		case 458:
+		case 490:
+		case 503:
+		case 504:
+		case 506:
+		case 511:
+		case 566:
+		case 568:
+			if ( !(ram_mode & 0x40) )
+				outer [0] = (uint8_t) low;
+			break;
+		
+		case 480:
+			if ( submapper == 2 && (reg & 0x30) )
+				outer [1] = (uint8_t) ((addr & 0x100) ? low >> 4 : (data << 1 & 2) | (data >> 4 & 1));
+			else
+				outer [0] = (uint8_t) low;
+			break;
+		
+		default: /* 287, 322, 339, 393, 443, 444 */
+			outer [0] = (uint8_t) low;
+			break;
+		}
+		break;
+	}
+	outer_board_map( m );
+	return handled;
+}
+
+static int outer_board_read( nes_mapper_t* m, nes_time_t time, nes_addr_t addr )
+{
+	uint8_t* const outer = m->u.mmc3.outer;
+	int const jumpers    = outer [7];
+	(void) time;
+	switch ( nes_cart_mapper_code( m->cart ) )
+	{
+	case 258:
+		if ( (addr & 0xF000) == 0x5000 )
+		{
+			/* an answer for each game */
+			static uint8_t const answers [8] [8] = {
+				{ 0 }, { 0, 0, 0, 0, 0, 0, 3, 0 }, { 0, 0, 0, 0, 3, 4, 0, 0 }, { 0, 0, 0, 1, 0, 4, 5, 0 },
+				{ 0 }, { 0 }, { 0 }, { 0, 0, 0, 1, 2, 4, 0x0F, 0 }
+			};
+			return answers [outer [3] & 7] [addr & 7] | 0x50;
+		}
+		break;
+	
+	case 260:
+		if ( (addr & 0xF000) == 0x5000 )
+			return jumpers & 0x0F;
+		break;
+	
+	case 262:
+		if ( addr == 0x4100 )
+			return (jumpers & 1) ? 0xFF : 0;
+		break;
+	
+	case 292: /* takes what the game left in RAM */
+		if ( (addr & 0xF000) != 0x6000 )
+			break;
+		if ( !(addr & 1) )
+		{
+			if ( (outer [0] & 0xE0) == 0xC0 )
+				outer [1] = m->emu->cpu.low_mem [0x6A];
+			else
+				outer [2] = m->emu->cpu.low_mem [0xFF];
+			outer_board_map( m );
+		}
+		return 0;
+	
+	case 334:
+		if ( addr >= 0x6000 )
+			return (int) (addr >> 8 & 0xFE) | ((addr & 2) ? jumpers & 1 : (int) (addr >> 8 & 1));
+		break;
+	
+	case 370:
+		if ( (addr & 0xF000) == 0x5000 )
+			return (jumpers & 1) ? 0 : 0x80;
+		break;
+	
+	case 372:
+		if ( (addr & 0xF000) == 0x5000 )
+			return addr >> 8 | ((addr & ((0x20 << (jumpers & 7)) - 1)) != 0);
+		break;
+	
+	case 412:
+		if ( addr >= 0x5000 )
+			return jumpers;
+		break;
+	
+	case 376:
+	case 505:
+	case 508:
+		if ( addr >= 0x6000 )
+			return jumpers;
+		break;
+	
+	case 507:
+		if ( addr >= 0x6000 )
+			return jumpers << 7 & 0x80;
+		break;
+	}
+	return -1;
+}
+
+static void outer_board_reset_state( nes_mapper_t* m )
+{
+	uint8_t* const outer = m->u.mmc3.outer;
+	mmc3_reset_state( m );
+	m->u.mmc3.resets = m->full_reset ? 0 : (uint8_t) (m->u.mmc3.resets + 1);
+	outer [7] = m->u.mmc3.resets;
+	switch ( nes_cart_mapper_code( m->cart ) )
+	{
+	case 263:
+	case 313:
+	case 333:
+	case 353:
+	case 399:
+	case 467:
+	case 513:
+	case 516:
+	case 545: return; /* nothing below $8000 */
+	
+	case 258: outer [1] = 0x0F; outer [3] = 7; break;
+	case 269:
+	case 401: outer [2] = 0x0F; break;
+	case 478: outer [1] = 0xF0; break;
+	case 480: outer [1] = 3; break;
+	case 505: outer [0] = 0xFE; break;
+	case 508: outer [0] = 0x0F; break;
+	case 536: outer [0] = 0x60; break;
+	case 618:
+		outer [0] = (m->cart->submapper == 2) ? 0 : (m->cart->submapper == 1) ? 0xC3 : 0xC2;
+		outer [1] = 1;
+		break;
+	case 620: outer [0] = 0x40; break;
+	}
+	
+	switch ( nes_cart_mapper_code( m->cart ) )
+	{
+	case 262:
+		INTERCEPT_READS( m, 0x4000, 0x1000 );
+		/* fall through */
+	case 455:
+	case 456:
+	case 473:
+	case 474:
+	case 512:
+		INTERCEPT_WRITES( m, 0x4000, 0x2000 );
+		break;
+	
+	case 258:
+	case 260:
+	case 370:
+	case 372:
+		INTERCEPT_READS( m, 0x5000, 0x1000 );
+		/* fall through */
+	case 268:
+	case 269:
+	case 484:
+		INTERCEPT_WRITES( m, 0x5000, 0x3000 );
+		break;
+	
+	case 412:
+		INTERCEPT_READS( m, 0x5000, 0x1000 );
+		/* fall through */
+	case 292:
+	case 334:
+	case 376:
+	case 505:
+	case 507:
+	case 508:
+		INTERCEPT_READS( m, 0x6000, 0x2000 );
+		/* fall through */
+	default:
+		INTERCEPT_WRITES( m, 0x6000, 0x2000 );
+		break;
+	
+	case 620:
+		INTERCEPT_WRITES( m, 0x4000, 0x4000 );
+		break;
+	}
+}
+
+static void outer_board_state_loaded( nes_mapper_t* m )
+{
+	m->u.mmc3.resets = m->u.mmc3.outer [7];
+}
+
+static void outer_board_init( nes_mapper_t* m )
+{
+	mapper004_init( m );
+	REGISTER_STATE( m, &m->u.mmc3.s, sizeof m->u.mmc3.s + sizeof m->u.mmc3.outer );
+	m->reset_state       = outer_board_reset_state;
+	m->apply_mapping     = outer_board_apply_mapping;
+	m->write             = outer_board_write;
+	m->write_intercepted = outer_board_write_intercepted;
+	m->read              = outer_board_read;
+	m->state_loaded      = outer_board_state_loaded;
+}
+
 /* Creation */
 
 static uint8_t no_state;
@@ -13175,6 +14869,90 @@ int nes_mapper_create( nes_mapper_t* m, nes_cart_t const* cart, struct nes_core*
 		case 636:
 		case 639: init = latch_board_init; break;
 		case 517: init = mapper002_init; break;
+		case 258:
+		case 259:
+		case 260:
+		case 262:
+		case 263:
+		case 268:
+		case 269:
+		case 287:
+		case 291:
+		case 292:
+		case 313:
+		case 315:
+		case 321:
+		case 322:
+		case 327:
+		case 333:
+		case 334:
+		case 339:
+		case 344:
+		case 345:
+		case 348:
+		case 353:
+		case 361:
+		case 364:
+		case 366:
+		case 367:
+		case 370:
+		case 372:
+		case 376:
+		case 391:
+		case 393:
+		case 395:
+		case 399:
+		case 401:
+		case 412:
+		case 420:
+		case 422:
+		case 430:
+		case 432:
+		case 441:
+		case 443:
+		case 444:
+		case 455:
+		case 456:
+		case 457:
+		case 458:
+		case 460:
+		case 467:
+		case 473:
+		case 474:
+		case 475:
+		case 478:
+		case 480:
+		case 484:
+		case 490:
+		case 503:
+		case 504:
+		case 505:
+		case 506:
+		case 507:
+		case 508:
+		case 509:
+		case 510:
+		case 511:
+		case 512:
+		case 513:
+		case 516:
+		case 534:
+		case 536:
+		case 545:
+		case 566:
+		case 567:
+		case 568:
+		case 569:
+		case 572:
+		case 578:
+		case 596:
+		case 597:
+		case 616:
+		case 618:
+		case 620:
+		case 629:
+		case 630:
+		case 631: init = outer_board_init; break;
 		case 538: init = mapper538_init; break;
 		default: break;
 	}

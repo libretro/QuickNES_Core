@@ -31,6 +31,7 @@ typedef struct mmc3_mapper
 	uint8_t chips [17]; /* more of them, saved after those by boards that have any */
 	nes_time_t next_time;
 	int counter_just_clocked; /* used only for debugging */
+	uint8_t resets; /* how many there were; kept over them */
 } mmc3_mapper_t;
 
 NES_STATIC_ASSERT( mmc3_outer_check, offsetof (mmc3_mapper_t, outer) == sizeof (mmc3_state_t) );

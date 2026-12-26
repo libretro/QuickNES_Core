@@ -425,6 +425,22 @@ static const case_t cases[] = {
       { 0x3A, 0x3B, 0x3E, 0x3F }, { X, X, X, X, X, X, X, X }, 0, 0 },
    { "454: UNROM in a multicart", 454, 0, 64, 0, { { 0x8124, 1 }, { 0x8FFF, 6 } },
       { 0x5C, 0x5D, 0x5E, 0x5F }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "268: registers at $5000", 268, 1, 128, 0, { { 0x5000, 0x44 } },
+      { 0x40, 0x41, 0x6E, 0x6F }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "268: and at $6000", 268, 0, 128, 0, { { 0x6000, 0x44 }, { 0x5000, 0 } },
+      { 0x40, 0x41, 0x6E, 0x6F }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "269: CHR is PRG with other data lines", 269, 0, 8, 0, { { 0xA001, 0x80 } },
+      { X, X, X, X }, { X, X, X, X, 0xC9, X, X, X }, 0, 0 },
+   { "322: 32 KiB of PRG", 322, 0, 64, 32, { { 0xA001, 0x80 }, { 0x6056, 0 } },
+      { 0x6C, 0x6D, 0x6E, 0x6F }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "361: a block for each game", 361, 0, 32, 32,
+      { { 0xA001, 0x80 }, { 0x6000, 0x15 }, { 0x8000, 6 }, { 0x8001, 0x23 } },
+      { 0x13, 0x11, 0x1E, 0x1F }, { 0x80, 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87 }, 0, 0 },
+   { "460: 2 KiB of CHR", 460, 0, 16, 32,
+      { { 0xA001, 0x80 }, { 0x6004, 0 }, { 0x8000, 0 }, { 0x8001, 0x24 } },
+      { X, X, X, X }, { 0x48, 0x49, 0x06, 0x07, 0x08, 0x09, 0x0E, 0x0F }, 0, 0 },
+   { "516: a register in any address of the MMC3", 516, 0, 32, 32, { { 0xC012, 0 } },
+      { 0x20, 0x21, 0x2E, 0x2F }, { X, X, X, X, X, X, X, X }, 0, 0 },
    { "599: a game with CHR RAM", 599, 0, 32, 32,
       { { 0x8000, 0 }, { 0x1000, RAM }, { 0x8480, 1 }, { 0x1000, 0 }, { 0x8000, 0 } },
       { X, X, X, X }, { X, X, X, X, RAM, X, X, X }, 0, 0 },
@@ -2229,11 +2245,13 @@ static void test_jumpers(void)
       { "439: a reset is counted at $6000", 439, 0, 16, 0, { { 0x0041, 0 } },
          { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0x6000, 0 },
       { "624: a reset is counted in the low lines of PRG", 624, 0, 16, 0, { { 0x8024, 0 } },
-         { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0x9FFA, 0 } };
-   static const unsigned expected[2][2] = { { 0, 1 }, { 4, 0 } }; /* $9FF0 has the bank */
+         { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0x9FFA, 0 },
+      { "412: a reset is counted at $5000", 412, 0, 16, 16, { { 0x0041, 0 } },
+         { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0x5000, 0 } };
+   static const unsigned expected[3][2] = { { 0, 1 }, { 4, 0 }, { 0, 1 } }; /* $9FF0 has the bank */
    unsigned i;
 
-   for (i = 0; i < 2; i++)
+   for (i = 0; i < 3; i++)
    {
       int frames;
       unsigned before;

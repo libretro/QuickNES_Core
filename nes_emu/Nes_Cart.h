@@ -27,6 +27,8 @@ typedef struct nes_cart
 	/* Copiers have RAM in place of ROM: 'owned' isn't NULL then, so PRG can be
 	written, and what CHR there is in the file is only what's in RAM at first. */
 	int32_t chr_loaded_size;
+	const uint8_t* samples; /* another ROM after those, or NULL */
+	int32_t samples_size;   /* a power of 2 */
 	const uint8_t* trainer; /* nes_trainer_size bytes, or NULL */
 } nes_cart_t;
 

@@ -99,6 +99,8 @@ typedef struct nes_core
 	int gun_x;    /* where it points, on the screen */
 	int gun_y;
 	uint8_t gun_light [512]; /* for how many scanlines it sees each color */
+	
+	nes_mapper_t chips [2]; /* of boards that have two, only one in use at a time */
 } nes_core_t;
 
 /* An EEPROM is there if a board also has the usual 8K */

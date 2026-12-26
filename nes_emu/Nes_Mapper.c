@@ -178,7 +178,7 @@ static void protect_chr_ram( nes_mapper_t* m, int b )
 
 /* Sets mirroring, maps first 8K CHR in, first and last 16K of PRG,
 intercepts writes to upper half of memory, and clears registered state. */
-static void default_reset_state( nes_mapper_t* m )
+static void default_mapping( nes_mapper_t* m )
 {
 	int mirroring = nes_cart_mirroring( m->cart );
 	if ( mirroring & 8 )
@@ -198,7 +198,11 @@ static void default_reset_state( nes_mapper_t* m )
 	m->emu->cpu.io_size         = nes_cpu_io_size;
 	m->emu->ppu.tiles_by_row    = 0;
 	m->emu->ppu.chr_write_start = m->emu->ppu.chr_ram_start;
-	
+}
+
+static void default_reset_state( nes_mapper_t* m )
+{
+	default_mapping( m );
 	memset( m->state, 0, m->state_size );
 }
 
@@ -1052,9 +1056,9 @@ static void mapper009_apply_mapping( nes_mapper_t* m )
 	uint8_t const* const regs = m->u.regs;
 	MMC24_MIRROR( m, regs [5] )
 	set_prg_bank( m, 0x8000, bank_8k, regs [0] );
-	set_prg_bank( m, 0xa000, bank_8k, 13 );
-	set_prg_bank( m, 0xc000, bank_8k, 14 );
-	set_prg_bank( m, 0xe000, bank_8k, 15 );
+	set_prg_bank( m, 0xa000, bank_8k, last_bank - 2 );
+	set_prg_bank( m, 0xc000, bank_8k, last_bank - 1 );
+	set_prg_bank( m, 0xe000, bank_8k, last_bank );
 	
 	set_chr_bank( m, 0x0000, bank_4k, regs [1] );
 	set_chr_bank( m, 0x1000, bank_4k, regs [3] );
@@ -10219,19 +10223,20 @@ static void mapper178_apply_mapping( nes_mapper_t* m )
 	}
 }
 
+static uint16_t const adpcm_steps [49] = {
+	  16,   17,   19,   21,   23,   25,   28,   31,   34,   37,
+	  41,   45,   50,   55,   60,   66,   73,   80,   88,   97,
+	 107,  118,  130,  143,  157,  173,  190,  209,  230,  253,
+	 279,  307,  337,  371,  408,  449,  494,  544,  598,  658,
+	 724,  796,  876,  963, 1060, 1166, 1282, 1411, 1552
+};
+
 /* Adds a code to the 12-bit level, which wraps, and returns it as the DAC of
 the DMC takes it: 0 to 127, with silence in the middle */
 static int mapper178_decode( m178_state_t* s, int code )
 {
-	static uint16_t const steps [49] = {
-		  16,   17,   19,   21,   23,   25,   28,   31,   34,   37,
-		  41,   45,   50,   55,   60,   66,   73,   80,   88,   97,
-		 107,  118,  130,  143,  157,  173,  190,  209,  230,  253,
-		 279,  307,  337,  371,  408,  449,  494,  544,  598,  658,
-		 724,  796,  876,  963, 1060, 1166, 1282, 1411, 1552
-	};
 	static uint8_t const faster [4] = { 2, 5, 7, 9 };
-	int const change = (2 * (code & 7) + 1) * steps [s->step] / 8;
+	int const change = (2 * (code & 7) + 1) * adpcm_steps [s->step] / 8;
 	int level = (s->level [0] | s->level [1] << 8) + ((code & 8) ? -change : change);
 	int step  = s->step;
 	level &= 0xFFF;
@@ -10927,7 +10932,15 @@ static void mapper099_init( nes_mapper_t* m )
 
 /* Super Magic Card and its predecessors, which are copiers (6, 8, 17). Files
 have what was on a disk for them, and start as it did. All of PRG and CHR is
-RAM. Of 32K of RAM at $6000 the games can use 8K, and there's 4K at $5000. */
+RAM. Of 32K of RAM at $6000 the games can use 8K, and there's 4K at $5000.
+Those of Bung and Venus (561, 562) are alike, but have other extensions, and
+registers of the CHR modes keep what they need. */
+
+enum { smc_chr_8k = 10, smc_target = 8 }; /* in chr: 561 and 562, and 562, of two bytes */
+
+#define SMC_IS_BUNG( m )  (nes_cart_mapper_code( (m)->cart ) == 561)
+#define SMC_IS_VENUS( m ) (nes_cart_mapper_code( (m)->cart ) == 562)
+#define SMC_IS_FFE( m )   (nes_cart_mapper_code( (m)->cart ) < 561)
 
 #define SMC_PRG_WRITABLE( s ) (!((s)->mode & 2)) /* then there's no latch */
 
@@ -10943,6 +10956,15 @@ static void smc_map_latched_prg( nes_mapper_t* m )
 	case 1: low = latch >> 2 & 0x0F; break;
 	case 2: low = latch & 0x0F; high = 0x0F; break;
 	case 3: low = 0x0F; high = latch & 0x0F; break;
+	case 6:
+	case 7:
+		if ( SMC_IS_FFE( m ) )
+			break;
+		low = s->mode >> 5 & 1; /* that is for an even bank and an odd one */
+		set_prg_bank( m, 0x8000, bank_8k, latch & 0x0F & ~low );
+		set_prg_bank( m, 0xA000, bank_8k, latch >> 4 | low );
+		set_prg_bank( m, 0xC000, bank_16k, 7 );
+		return;
 	}
 	if ( low < 0 )
 	{
@@ -10975,9 +10997,13 @@ static void smc_apply_mapping( nes_mapper_t* m )
 	int i;
 	
 	ENABLE_SRAM( m, 1, 0 );
-	nes_cpu_map_code( &m->emu->cpu, 0x5000, 0x1000, m->emu->extra_ram );
+	if ( SMC_IS_FFE( m ) )
+		nes_cpu_map_code( &m->emu->cpu, 0x5000, 0x1000, m->emu->extra_ram );
 	
-	if ( s->prg_mode & 1 )
+	if ( SMC_IS_VENUS( m ) && !(s->chr_mode & 0x80) && !(s->prg_mode & 1) )
+		for ( i = 0; i < 4; i++ )
+			set_prg_bank( m, 0x8000 + i * 0x2000, bank_8k, (s->prg [i] & 0x0F) | ((i < 2) ? s->prg_mode >> 2 & 0x10 : 0) );
+	else if ( SMC_IS_VENUS( m ) ? !(s->chr_mode & 0x80) : s->prg_mode & 1 )
 		smc_map_latched_prg( m );
 	else
 		for ( i = 0; i < 4; i++ )
@@ -10985,11 +11011,15 @@ static void smc_apply_mapping( nes_mapper_t* m )
 	
 	nes_ppu_render_until( ppu, nes_core_clock( m->emu ) )
 	ppu->mmc24_enabled = 0;
-	if ( !(s->chr_mode & 1) )
+	if ( !SMC_IS_FFE( m ) && !(SMC_IS_VENUS( m ) && (s->chr_mode & 0x40)) )
+	{
+		set_chr_bank( m, 0, bank_8k, s->chr [smc_chr_8k] );
+	}
+	else if ( SMC_IS_FFE( m ) && !(s->chr_mode & 1) )
 	{
 		set_chr_bank( m, 0, bank_8k, smc_latched_chr( s ) );
 	}
-	else if ( s->chr_mode & 4 )
+	else if ( (s->chr_mode & 4) || SMC_IS_VENUS( m ) )
 	{
 		for ( i = 0; i < 8; i++ )
 			set_chr_bank( m, i * 0x400, bank_1k, s->chr [i] );
@@ -11002,9 +11032,9 @@ static void smc_apply_mapping( nes_mapper_t* m )
 			set_chr_bank_ex( m, i * 0x400, bank_4k, s->chr [i + 2] >> 2 );
 		}
 	}
-	protect_chr_ram( m, (s->mode & 0xE1) > 0x80 || s->chr_locked );
+	protect_chr_ram( m, (SMC_IS_FFE( m ) ? (s->mode & 0xE1) > 0x80 : s->mode >= 0x80) || s->chr_locked );
 	
-	if ( !(s->chr_mode & 2) )
+	if ( SMC_IS_FFE( m ) && !(s->chr_mode & 2) )
 	{
 		for ( i = 0; i < 8; i++ )
 		{
@@ -11027,7 +11057,7 @@ static void smc_chr_written( nes_core_t* core, int addr )
 {
 	smc_state_t* const s = &core->mapper.u.smc.s;
 	(void) addr;
-	if ( s->mode >= 0xA0 && !(s->mode & 1) )
+	if ( s->mode >= 0xA0 && !(s->mode & 1) && !SMC_IS_BUNG( &core->mapper ) )
 		s->chr_locked = s->mode >> 4 & 1;
 }
 
@@ -11041,6 +11071,17 @@ static int32_t smc_clocks( smc_state_t const* s )
 	return 0x10000 - s->irq_count;
 }
 
+/* That of 562 counts up to a number, and stays there. Cycles until then */
+static int32_t smc_venus_clocks( smc_state_t const* s )
+{
+	int const target = s->chr [smc_target + 1] << 8 | s->chr [smc_target];
+	if ( !(target & 0x8000) )
+		return NO_IRQ;
+	if ( target == 0xFFFF && s->irq_count == 0xFFFF )
+		return 0x10000;
+	return (target - s->irq_count) & 0xFFFF;
+}
+
 static void smc_run_until( nes_mapper_t* m, nes_time_t time )
 {
 	smc_state_t* const s = &m->u.smc.s;
@@ -11049,17 +11090,25 @@ static void smc_run_until( nes_mapper_t* m, nes_time_t time )
 	int32_t disk;
 	if ( cycles <= 0 )
 		return;
-	if ( s->chr_mode & 8 )
+	if ( (s->chr_mode & 8) && SMC_IS_FFE( m ) )
 		clocks = PPU_ENABLED( m ) ? (timer_scanlines( time ) - timer_scanlines( m->u.smc.last_time )) * 8 : 0;
 	m->u.smc.last_time = time;
 	
-	if ( s->irq_enabled )
+	if ( SMC_IS_VENUS( m ) )
+	{
+		int32_t const until = smc_venus_clocks( s );
+		if ( until != NO_IRQ )
+			s->irq_count = (uint16_t) (s->irq_count + NES_MIN( until, cycles ));
+		if ( until < cycles )
+			s->irq_pending = 1;
+	}
+	else if ( s->irq_enabled )
 	{
 		if ( clocks >= smc_clocks( s ) )
 		{
 			s->irq_enabled = 0;
 			s->irq_pending = 1;
-			s->irq_count   = 0xFFFF;
+			s->irq_count   = SMC_IS_BUNG( m ) ? 0 : 0xFFFF;
 		}
 		else
 		{
@@ -11091,7 +11140,13 @@ static nes_time_t smc_next_irq( nes_mapper_t* m, nes_time_t present )
 	(void) present;
 	if ( s->irq_pending )
 		return 0;
-	if ( s->irq_enabled && !(s->chr_mode & 8) )
+	if ( SMC_IS_VENUS( m ) )
+	{
+		int32_t const until = smc_venus_clocks( s );
+		if ( until != NO_IRQ )
+			next = last + until + 1;
+	}
+	else if ( s->irq_enabled && (!(s->chr_mode & 8) || !SMC_IS_FFE( m )) )
 	{
 		next = last + (nes_time_t) smc_clocks( s );
 	}
@@ -11125,16 +11180,56 @@ static void smc_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int da
 		return;
 	}
 	s->latch = (uint8_t) data;
-	if ( s->prg_mode & 3 )
+	if ( (s->prg_mode & 3) || !SMC_IS_FFE( m ) )
 		s->prg [addr >> 13 & 3] = (uint8_t) (data >> 2);
+	if ( !SMC_IS_FFE( m ) )
+	{
+		int const mode = s->mode >> 5;
+		if ( mode == 1 || mode == 4 || mode == 5 )
+			s->chr [smc_chr_8k] = data & 3;
+		else if ( mode == 3 )
+			s->chr [smc_chr_8k] = data >> 4 & 3;
+	}
 	smc_apply_mapping( m );
+}
+
+/* What 561 and 562 have more */
+static void smc_write_extension( nes_mapper_t* m, nes_addr_t addr, int data )
+{
+	smc_state_t* const s = &m->u.smc.s;
+	if ( SMC_IS_BUNG( m ) )
+	{
+		if ( addr != 0x4100 && addr != 0x4101 )
+			return;
+		if ( addr & 1 )
+			s->irq_count = (uint16_t) ((s->irq_count & 0x00FF) | data << 8);
+		else
+			s->irq_count = (uint16_t) (data ? (s->irq_count & 0xFF00) | data : 0);
+		s->irq_enabled = s->irq_count >> 15;
+		s->irq_pending = 0;
+	}
+	else if ( (addr & ~7u) == 0x4400 )
+	{
+		s->chr [addr & 7] = (uint8_t) data;
+	}
+	else if ( addr == 0x440C || addr == 0x440D )
+	{
+		s->irq_pending = 0;
+		s->chr [smc_target + (~addr & 1)] = (uint8_t) data;
+		if ( addr == 0x440C && !(data & 0x80) )
+			s->irq_count = 0x8000;
+	}
+	else if ( addr == 0x4411 )
+	{
+		s->chr_mode = (uint8_t) data;
+	}
 }
 
 static int smc_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
 {
 	smc_state_t* const s = &m->u.smc.s;
 	int const low = addr & 0x1F;
-	if ( (addr & 0xF000) == 0x5000 )
+	if ( (addr & 0xF000) == 0x5000 && SMC_IS_FFE( m ) )
 	{
 		m->emu->extra_ram [addr & 0xFFF] = (uint8_t) data;
 		return 1;
@@ -11171,9 +11266,16 @@ static int smc_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_addr_t a
 	case 0x43FF:
 		s->prg_mode = (uint8_t) ((data & 0xF0) | (addr & 3));
 		s->latch    = (uint8_t) data;
+		if ( !SMC_IS_FFE( m ) )
+			s->chr [smc_chr_8k] = data & 3;
 		break;
 	
 	default:
+		if ( !SMC_IS_FFE( m ) )
+		{
+			smc_write_extension( m, addr, data );
+			break;
+		}
 		if ( addr < 0x4500 || addr > 0x451F )
 			return 1;
 		m->emu->extra_ram [0x500 | low] = (uint8_t) data; /* the BIOS keeps a copy */
@@ -11212,7 +11314,34 @@ static int smc_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_addr_t a
 
 static int smc_read( nes_mapper_t* m, nes_time_t time, nes_addr_t addr )
 {
-	(void) time;
+	if ( SMC_IS_VENUS( m ) )
+	{
+		/* jumps into its BIOS that some games look at */
+		static uint8_t const bios [32] = {
+			0xFE, 0x60, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+			0xFF, 0x4C, 0xD9, 0x48, 0x4C, 0x18, 0x49, 0x4C, 0x23, 0x4F, 0x4C, 0x3F, 0x4F, 0x4C, 0x78, 0x4F
+		};
+		smc_state_t const* const s = &m->u.smc.s;
+		if ( (addr & 0xF800) == 0x4800 )
+			return bios [addr & 0x1F];
+		if ( (addr & ~7u) == 0x4400 )
+			return s->chr [addr & 7];
+		if ( (addr & ~3u) == 0x4408 )
+			return (s->prg [addr & 3] << 2 | (s->latch & 3)) & 0xFF;
+		switch ( addr )
+		{
+		case 0x440C:
+		case 0x440D:
+			CPU_IRQ_SYNC( m, &m->u.smc )
+			return s->irq_count >> ((addr & 1) ? 0 : 8) & 0xFF;
+		case 0x4411: return s->chr_mode;
+		case 0x4415: return s->mode;
+		case 0x4420: return s->chr [m->emu->ppu.st.vram_addr >> 10 & 7]; /* of the bank last read */
+		}
+		return -1;
+	}
+	if ( !SMC_IS_FFE( m ) )
+		return -1;
 	if ( addr == 0x4500 )
 		return m->u.smc.s.chr_mode;
 	return ((addr & 0xF000) == 0x5000) ? (int) m->emu->extra_ram [addr & 0xFFF] : -1;
@@ -11222,9 +11351,28 @@ static int smc_read( nes_mapper_t* m, nes_time_t time, nes_addr_t addr )
 static void smc_load_trainer( nes_mapper_t* m )
 {
 	int const type = (nes_cart_mapper_code( m->cart ) == 17) ? m->cart->submapper & 3 : 0;
+	int entry      = 0x7003;
 	m->start = 0;
-	if ( !m->cart->trainer )
+	if ( !SMC_IS_FFE( m ) && !m->cart->trainer && m->cart->samples_size > 4 )
+	{
+		/* one that says where it goes and starts */
+		uint8_t const* const in = m->cart->samples;
+		int32_t const to  = in [0] | in [1] << 8;
+		int32_t size      = m->cart->samples_size - 4;
+		int32_t const at  = (to < 0x2000) ? to & 0x7FF : to & 0x1FFF;
+		if ( to < 0x2000 )
+			memcpy( &m->emu->cpu.low_mem [at], in + 4, (size_t) NES_MIN( size, 0x800 - at ) );
+		else if ( to >= 0x6000 && to < 0x8000 )
+			memcpy( &m->emu->sram [at], in + 4, (size_t) NES_MIN( size, 0x2000 - at ) );
+		else
+			return;
+		entry = in [2] | in [3] << 8;
+	}
+	else if ( !m->cart->trainer )
+	{
 		return;
+	}
+	else
 	if ( type )
 		memcpy( &m->emu->extra_ram [0xC00 | type << 8], m->cart->trainer, nes_trainer_size - (type == 3) * 0x100 );
 	else
@@ -11238,6 +11386,8 @@ static void smc_load_trainer( nes_mapper_t* m )
 	{
 		static uint8_t const call [6] = { 0x20, 0x03, 0x70, 0x6C, 0xFC, 0xFF }; /* jsr $7003, jmp ($FFFC) */
 		memcpy( &m->emu->cpu.low_mem [0x500], call, sizeof call );
+		m->emu->cpu.low_mem [0x501] = (uint8_t) entry;
+		m->emu->cpu.low_mem [0x502] = (uint8_t) (entry >> 8);
 		m->start = 0x500;
 	}
 }
@@ -11257,19 +11407,26 @@ static void smc_reset_state( nes_mapper_t* m )
 	s->prg_mode = is_super ? 0x00 : 0x03;
 	s->chr_mode = is_super ? 0x47 : 0x42;
 	for ( i = 0; i < 4; i++ )
-		s->prg [i] = (uint8_t) (cart->prg_size / 0x2000 - 4 + i);
+		s->prg [i] = (uint8_t) (SMC_IS_FFE( m ) ? cart->prg_size / 0x2000 - 4 + i : 0x1C + i);
 	for ( i = 0; i < 12; i++ )
 		s->chr [i] = (uint8_t) (i & 7);
+	if ( !SMC_IS_FFE( m ) )
+	{
+		s->chr_mode = 3;
+		memset( s->chr + 8, 0, 4 );
+		if ( SMC_IS_VENUS( m ) )
+			s->irq_count = 0xFFFF;
+	}
 	m->u.smc.last_time = 0;
 	memset( core->ppu.mmc24_latched, 0, sizeof core->ppu.mmc24_latched );
 	
 	/* all of it is put there again */
-	core->extra_ram_size = 0x1000;
+	core->extra_ram_size = SMC_IS_FFE( m ) ? 0x1000 : 0;
 	memset( core->extra_ram, 0, 0x1000 );
 	ENABLE_SRAM( m, 1, 0 );
 	memset( core->sram, 0, nes_core_sram_size );
 	memcpy( core->ppu.chr_data, cart->chr, (size_t) loaded );
-	if ( loaded == 0x2000 ) /* modes differ in which of these they show */
+	if ( loaded == 0x2000 && SMC_IS_FFE( m ) ) /* modes differ in which of these they show */
 		for ( i = 1; i < 4; i++ )
 			memcpy( core->ppu.chr_data + i * 0x2000, cart->chr, 0x2000 );
 	
@@ -11281,7 +11438,7 @@ static void smc_reset_state( nes_mapper_t* m )
 	nes_apu_write_register( &core->apu, 0, 0x4017, 0x40 );
 	
 	INTERCEPT_WRITES( m, 0x4000, 0x0800 );
-	INTERCEPT_READS( m, 0x4000, 0x0800 );
+	INTERCEPT_READS( m, 0x4000, 0x1000 );
 	INTERCEPT_WRITES( m, 0x5000, 0x1000 );
 	INTERCEPT_READS( m, 0x5000, 0x1000 );
 	core->ppu.chr_rom_written = smc_chr_written;
@@ -19254,6 +19411,987 @@ static void two_chips_init( nes_mapper_t* m )
 
 static uint8_t no_state;
 
+/* 594: an MMC3 with more CHR, and a player of 4-bit ADPCM with a queue of 1K,
+which is in extra_ram. After the board's registers, chips has the state of it. */
+
+enum { adpcm_first = 0, adpcm_end = 2, adpcm_level = 4, adpcm_wait = 6, adpcm_step = 10, adpcm_rate, adpcm_byte,
+	adpcm_has_half };
+enum { adpcm_queue_size = 0x400 };
+enum { adpcm_volume = 4 }; /* all of the range is what the DMC has, or a bit more */
+enum { adpcm_clock = 1789773 }; /* a cycle counts as much as there are codes in a second */
+
+#define ADPCM_GET16( p )    ((p) [0] | (p) [1] << 8)
+#define ADPCM_SET16( p, n ) ((void) ((p) [0] = (uint8_t) (n), (p) [1] = (uint8_t) ((n) >> 8)))
+
+#define ADPCM_QUEUED( chips ) \
+	((ADPCM_GET16( (chips) + adpcm_end ) - ADPCM_GET16( (chips) + adpcm_first )) & (adpcm_queue_size - 1))
+
+static int adpcm_next_code( nes_mapper_t* m )
+{
+	uint8_t* const chips = m->u.mmc3.chips;
+	if ( (chips [adpcm_has_half] ^= 1) )
+	{
+		chips [adpcm_byte] = 0;
+		if ( ADPCM_QUEUED( chips ) )
+		{
+			int const at = ADPCM_GET16( chips + adpcm_first ) & (adpcm_queue_size - 1);
+			chips [adpcm_byte] = m->emu->extra_ram [at];
+			ADPCM_SET16( chips + adpcm_first, at + 1 );
+		}
+		return chips [adpcm_byte] >> 4;
+	}
+	return chips [adpcm_byte] & 0x0F;
+}
+
+static void adpcm_run_until( nes_mapper_t* m, nes_time_t end )
+{
+	static uint8_t const faster [4] = { 2, 4, 6, 8 };
+	uint8_t* const chips = m->u.mmc3.chips;
+	nes_time_t time      = m->u.mmc3.last_time;
+	int const rate       = chips [adpcm_rate] ? 2000 << (chips [adpcm_rate] & 7) : 0;
+	int32_t wait         = (int32_t) (retro_get_unaligned_32le( chips + adpcm_wait ) % adpcm_clock);
+	int level            = (int) (ADPCM_GET16( chips + adpcm_level ) & 0xFFF) - 0x800;
+	int step             = NES_MIN( chips [adpcm_step], 48 );
+	if ( end <= time )
+		return;
+	m->u.mmc3.last_time = end;
+	if ( !rate )
+		return;
+	for ( ;; )
+	{
+		int const cycles = (wait + rate - 1) / rate;
+		int code, size, delta;
+		if ( time + cycles > end )
+			break;
+		time += cycles;
+		wait += adpcm_clock - cycles * rate;
+		
+		code  = adpcm_next_code( m );
+		size  = adpcm_steps [step];
+		delta = (size >> 3) + ((code & 1) ? size >> 2 : 0) + ((code & 2) ? size >> 1 : 0) + ((code & 4) ? size : 0);
+		level += (code & 8) ? -delta : delta;
+		level = NES_MIN( NES_MAX( level, -0x800 ), 0x7FF );
+		step += (code & 4) ? faster [code & 3] : -1;
+		step = NES_MIN( NES_MAX( step, 0 ), 48 );
+		
+		delta = level * adpcm_volume - m->emu->adpcm.last_amp;
+		if ( delta && m->emu->adpcm.output )
+		{
+			m->emu->adpcm.last_amp += delta;
+			blip_add_good( m->emu->adpcm.synth.impulses, m->emu->adpcm.output->buffer,
+					blip_buffer_resampled_time( m->emu->adpcm.output, time ), delta );
+		}
+	}
+	wait -= (end - time) * rate;
+	retro_set_unaligned_32le( chips + adpcm_wait, (uint32_t) wait );
+	ADPCM_SET16( chips + adpcm_level, level + 0x800 );
+	chips [adpcm_step] = (uint8_t) step;
+}
+
+static void mapper594_map( nes_mapper_t* m )
+{
+	uint8_t const* const regs = m->u.mmc3.outer;
+	int const jumbled = regs [2] & 0xC0;
+	int const outer   = (jumbled << 1 & 0x80) | (jumbled & 0x40) | (jumbled << 1 & 0x100);
+	int prg [4];
+	int chr [8];
+	int i;
+	outer_map_t map;
+	outer_map_init( &map );
+	for ( i = 0; i < 4; i++ )
+		prg [i] = outer_prg_bank( m, i );
+	for ( i = 0; i < 8; i++ )
+		chr [i] = outer_chr_bank( m, i ) | (i << 6 & 0x100);
+	map.nametables = (m->u.mmc3.s.mirror & 1) ? nt_horiz : nt_vert;
+	OUTER_PRG( 0x3F, outer );
+	OUTER_CHR( jumbled ? 0xFF : 0x1FF, ((jumbled & 0x40) ? 0x200 : 0) | ((jumbled & 0x80) ? 0x300 : 0) );
+	outer_combine( &map, prg, chr );
+	outer_set( m, &map, prg, chr );
+	set_prg_bank( m, 0x6000, bank_8k, regs [0] | outer );
+}
+
+static void mapper594_apply_mapping( nes_mapper_t* m )
+{
+	mmc3_apply_mapping( m );
+	mapper594_map( m );
+}
+
+static void mapper594_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	if ( addr < 0xC000 && (addr & 0x1000) )
+		m->u.mmc3.outer [(addr >> 12 & 2) | (addr & 1)] = (uint8_t) data;
+	else
+		mmc3_write( m, time, addr, data );
+	if ( addr < 0xC000 )
+		mapper594_map( m );
+}
+
+static int mapper594_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	uint8_t* const chips = m->u.mmc3.chips;
+	if ( (addr & 0xF000) != 0x5000 )
+		return 0;
+	adpcm_run_until( m, time );
+	if ( addr & 1 )
+	{
+		chips [adpcm_rate] = (uint8_t) ((data >> 6) + 1);
+		memset( chips, 0, 4 );
+	}
+	else
+	{
+		int const at = ADPCM_GET16( chips + adpcm_end ) & (adpcm_queue_size - 1);
+		m->emu->extra_ram [at] = (uint8_t) data;
+		ADPCM_SET16( chips + adpcm_end, at + 1 );
+	}
+	return 1;
+}
+
+static int mapper594_read( nes_mapper_t* m, nes_time_t time, nes_addr_t addr )
+{
+	if ( (addr & 0xF000) != 0x5000 )
+		return -1;
+	adpcm_run_until( m, time );
+	return (ADPCM_QUEUED( m->u.mmc3.chips ) >= adpcm_queue_size / 2) ? 0 : 0x40;
+}
+
+static void mapper594_end_frame( nes_mapper_t* m, nes_time_t time )
+{
+	mmc3_end_frame( m, time );
+	adpcm_run_until( m, time );
+	m->u.mmc3.last_time -= time;
+}
+
+static void mapper594_reset_state( nes_mapper_t* m )
+{
+	mmc3_reset_state( m );
+	ADPCM_SET16( m->u.mmc3.chips + adpcm_level, 0x800 - 2 );
+	m->u.mmc3.last_time    = 0;
+	m->emu->extra_ram_size = adpcm_queue_size;
+	INTERCEPT_WRITES( m, 0x5000, 0x1000 );
+	INTERCEPT_READS( m, 0x5000, 0x1000 );
+}
+
+static void mapper594_state_loaded( nes_mapper_t* m )
+{
+	m->u.mmc3.last_time = 0;
+}
+
+static void mapper594_set_channel_buf( nes_mapper_t* m, int i, blip_buffer_t* b )
+{
+	(void) i;
+	m->emu->adpcm.output = b;
+}
+
+static void mapper594_set_treble( nes_mapper_t* m, blip_eq_t const* eq )
+{
+	blip_synth_treble_eq( &m->emu->adpcm.synth, eq );
+}
+
+static void mapper594_init( nes_mapper_t* m )
+{
+	mapper004_init( m );
+	REGISTER_STATE( m, &m->u.mmc3.s, sizeof m->u.mmc3.s + sizeof m->u.mmc3.outer + sizeof m->u.mmc3.chips );
+	memset( &m->emu->adpcm, 0, sizeof m->emu->adpcm );
+	blip_synth_init( &m->emu->adpcm.synth, BLIP_GOOD_QUALITY );
+	blip_synth_volume( &m->emu->adpcm.synth, BLIP_Q30_ONE / 4, 1 ); /* so that the kernel is as it is */
+	m->reset_state       = mapper594_reset_state;
+	m->apply_mapping     = mapper594_apply_mapping;
+	m->write             = mapper594_write;
+	m->write_intercepted = mapper594_write_intercepted;
+	m->read              = mapper594_read;
+	m->end_frame         = mapper594_end_frame;
+	m->state_loaded      = mapper594_state_loaded;
+	m->channel_count     = 1;
+	m->set_channel_buf   = mapper594_set_channel_buf;
+	m->set_treble        = mapper594_set_treble;
+}
+
+/* 446 and 468: boards whose logic can become that of most others, which a menu
+selects for each game. That is a mapper of its own then, in core->chips, whose
+cartridge is a part of this one. The simple ones are done here. */
+
+enum { /* in regs */
+	host_reg     = 0,  /* those of the board */
+	host_custom  = 8,  /* those of a game with logic that nothing else has */
+	host_latch   = 12,
+	host_mirror  = 13, /* what the last MMC3 had */
+	host_ram     = 14, /* 446: which of the four 8K are in SRAM, and then in extra_ram */
+	host_key     = 18, /* 468: how far reading the key has come */
+	host_command = 19,
+	host_line    = 20,
+	host_clock   = 21,
+	host_key_ram = 24
+};
+
+/* Logic that is done here. Others are the number of a mapper. */
+enum { host_none = -1, host_menu = -2, host_uxrom = -3, host_axrom = -4, host_bnrom = -5, host_cnrom = -6,
+	host_konami = -7, host_gnrom = -8, host_152 = -9, host_unrom512 = -10, host_if12 = -11, host_lf36 = -12,
+	host_misc = -13, host_nanjing = -14 };
+
+typedef struct host_game
+{
+	int logic;
+	int a0, a1;          /* lines of a VRC2 or VRC4, if not 0 */
+	int is_22;
+	int is_vrc2;         /* without a counter, and with less at $9000 */
+	int prg_and, prg_or; /* 8K */
+	int chr_and, chr_or; /* 1K */
+	int horiz;           /* the nametables, where the logic doesn't select them */
+} host_game_t;
+
+#define HOST_CHIP( m )    (&(m)->emu->chips [0])
+#define HOST_IS_468( m )  (nes_cart_mapper_code( (m)->cart ) == 468)
+
+#define HOST_VRC( n, l0, l1 ) ((void) (g->logic = (n), g->a0 = (l0), g->a1 = (l1)))
+
+static void mapper446_describe( nes_mapper_t const* m, host_game_t* g )
+{
+	uint8_t const* const regs = m->u.host.regs;
+	g->prg_and = (m->cart->submapper == 2) ? regs [3] : regs [3] ^ 0xFF;
+	g->prg_or  = regs [1] | regs [2] << 8;
+	g->chr_and = (regs [4] << 2 & 0xE0) ^ 0xFF;
+	g->chr_or  = regs [6];
+	g->horiz   = !(regs [4] & 1);
+	if ( !(regs [0] & 0x80) )
+	{
+		g->logic = host_menu;
+		return;
+	}
+	switch ( m->cart->submapper << 8 | (regs [0] & 0x1F) )
+	{
+	case 0x000: case 0x100: case 0x200: case 0x400: g->logic = host_uxrom; break;
+	case 0x001: case 0x105: case 0x205:
+	case 0x106: case 0x206: /* one that takes 256K at most */
+		g->logic    = 1;
+		g->prg_or  &= ~g->prg_and;
+		g->prg_and &= 0x1F;
+		break;
+	case 0x107: case 0x208: g->logic = 1; g->chr_and &= 0x3F; break;
+	case 0x002: case 0x102: case 0x202: g->logic = host_bnrom; break;
+	case 0x003: case 0x103: case 0x203: g->logic = host_cnrom; break;
+	case 0x004: case 0x101: case 0x201: case 0x209:
+	case 0x10A: case 0x20A: g->logic = 4; break;
+	case 0x10E: case 0x20E: g->logic = 118; g->chr_or &= ~g->chr_and; g->chr_and &= 0x7F; break;
+	case 0x006: HOST_VRC( 23, 0x42, 0x84 ); break;
+	case 0x007: case 0x112: case 0x212: HOST_VRC( 23, 2, 1 ); g->is_22 = 1; g->is_vrc2 = 1; break;
+	case 0x008: case 0x118: case 0x218: case 0x403: HOST_VRC( 23, 5, 0x0A ); break;
+	case 0x00A: case 0x115: case 0x215: HOST_VRC( 23, 0x0A, 5 ); break;
+	case 0x009: case 0x110: g->logic = 24; break;
+	case 0x00B: g->logic = 26; break;
+	case 0x00C: case 0x406: g->logic = 73; break;
+	case 0x00D: g->logic = 85; break;
+	case 0x00E: g->logic = host_konami; break;
+	case 0x104: case 0x204: g->logic = host_axrom; break;
+	case 0x108: g->logic = host_gnrom; break;
+	case 0x109: g->logic = 9; break;
+	case 0x10B: case 0x20B: g->logic = host_152; break;
+	case 0x10F: g->logic = 189; break;
+	case 0x119: g->logic = 47; break;
+	case 0x11A: case 0x21A: g->logic = 75; break;
+	case 0x301: g->logic = 65; g->chr_and = 0xFF; break;
+	case 0x401: g->logic = 45; break;
+	case 0x402: g->logic = 69; break;
+	}
+}
+
+static void mapper468_describe( nes_mapper_t const* m, host_game_t* g )
+{
+	uint8_t const* const regs = m->u.host.regs;
+	int const mode = regs [0];
+	int const is_1 = (m->cart->submapper == 1);
+	/* how much of PRG a chip gets, by three lines */
+	int const wide = (mode & 8) ? (mode & 4) ? (mode & 2) ? 0x0F : 0x1F : 0x3F : 0x7F;
+	int const half = (mode & 2) ? 0x0F : 0x1F;
+	g->prg_or  = (regs [is_1 ? 2 : 3] << 9 & 0x2000) | (regs [1] << 5 & 0x1FE0) | (mode << 4 & 0x10);
+	g->prg_and = half;
+	g->chr_and = 0xFF;
+	g->horiz   = mode & 4;
+	switch ( m->cart->submapper << 8 | mode >> 4 )
+	{
+	case 0x000: case 0x302:
+		g->logic   = 1;
+		g->prg_and = (mode & 2) ? (mode & 8) ? 7 : 0x0F : 0x1F;
+		g->prg_or |= mode << 1 & 0x0C;
+		g->chr_and = 0x7F;
+		break;
+	case 0x001: g->logic = 1; g->prg_and = 0x3F; g->chr_and = 0x3F; break;
+	case 0x004: case 0x006: case 0x104: case 0x106:
+		g->logic   = (mode & 8) ? host_bnrom : host_axrom;
+		g->prg_and = (mode & 0x20) ? 0x3F : (mode & 2) ? 0x0F : 0x1F;
+		break;
+	case 0x005: case 0x105: g->logic = host_misc; break;
+	case 0x007: g->logic = host_lf36; g->prg_or |= mode & 8; break;
+	case 0x008: g->logic = 10; break;
+	case 0x009: case 0x107: case 0x307:
+		g->logic = (mode & 8) ? host_uxrom : host_if12;
+		if ( (mode & 8) && !(mode & 2) && is_1 && !(mode & 4) )
+			g->prg_and = 0x3F;
+		break;
+	case 0x00A: g->logic = 9; g->prg_and = 0x0F; break;
+	case 0x00B: g->logic = host_unrom512; g->prg_and = 0x3F; break;
+	case 0x00C: case 0x00D: case 0x10C: case 0x10D:
+		g->logic   = host_gnrom;
+		g->prg_and = (mode & 8) ? 7 : 0x0F;
+		g->horiz   = mode & 0x10;
+		break;
+	case 0x00E: case 0x10E: g->logic = host_nanjing; break;
+	case 0x100: case 0x101: case 0x102:
+		g->logic   = 4;
+		g->prg_and = (wide == 0x0F && (regs [2] & 2)) ? 7 : wide;
+		g->prg_or |= (regs [2] & 1) ? 0x0C : 0;
+		g->chr_and = ((mode & 0x10) && mode >> 4 != 2) ? 0xFF : 0x7F;
+		break;
+	case 0x200:
+	case 0x201: HOST_VRC( 23, 5, 0x0A ); g->is_vrc2 = !(mode & 0x10); break;
+	case 0x202:
+	case 0x203: HOST_VRC( 23, 0x0A, 5 ); g->is_vrc2 = !(mode & 0x10); break;
+	case 0x300: case 0x301: g->logic = 24; break;
+	case 0x400: g->logic = 75; g->prg_and = wide; g->chr_and = 0x7F; break;
+	case 0x401: g->logic = 85; g->prg_and = wide; g->chr_and = (mode & 0x10) ? 0xFF : 0x7F; break;
+	case 0x404: g->logic = 73; g->prg_and = 0x0F; break;
+	case 0x500: g->logic = 69; break;
+	}
+}
+
+static void host_describe( nes_mapper_t const* m, host_game_t* g )
+{
+	memset( g, 0, sizeof *g );
+	g->logic = host_none;
+	if ( HOST_IS_468( m ) )
+		mapper468_describe( m, g );
+	else
+		mapper446_describe( m, g );
+}
+
+/* Have the chip see just its part of the cartridge */
+static void host_set_cart( nes_mapper_t* m, host_game_t const* g )
+{
+	nes_cart_t* const part       = &m->emu->host.cart;
+	nes_cart_t const* const cart = m->cart;
+	int32_t size = 0x2000;
+	int32_t at;
+	int const code = g->logic;
+	while ( size <= g->prg_and * 0x2000 && size < cart->prg_size )
+		size *= 2;
+	at = (int32_t) (g->prg_or % (cart->prg_size / 0x2000)) * 0x2000 & ~(size - 1);
+	*part = *cart;
+	part->prg          = cart->prg + at;
+	part->prg_size     = NES_MIN( size, cart->prg_size - at );
+	part->chr_size     = m->emu->ppu.chr_size; /* so that RAM is banked like ROM */
+	part->chr_ram_size = 0;
+	part->submapper    = 0;
+	part->mapper       = (unsigned) ((code & 0xF0) << 8 | (code & 0x0F) << 4 | !g->horiz);
+}
+
+static void host_map_own( nes_mapper_t* m, host_game_t const* g )
+{
+	uint8_t const* const regs   = m->u.host.regs;
+	uint8_t const* const custom = regs + host_custom;
+	int const is_468   = HOST_IS_468( m );
+	int const latch    = regs [host_latch];
+	int const high_16k = (g->prg_or & ~g->prg_and) >> 1;
+	int const high_32k = (g->prg_or & ~g->prg_and) >> 2;
+	int chr   = is_468 ? 0 : g->chr_or;
+	int horiz = g->horiz;
+	int page  = -1;
+	int rows  = 0;
+	
+	switch ( g->logic )
+	{
+	case host_none: /* what isn't defined keeps showing the menu */
+	case host_menu: {
+		int const last = (m->cart->submapper == 3) ? 0x0F : 0x1F;
+		set_prg_bank( m, 0x8000, bank_8k, g->prg_or );
+		set_prg_bank( m, 0xA000, bank_8k, g->prg_or + 1 );
+		set_prg_bank( m, 0xC000, bank_16k, last );
+		break;
+	}
+	
+	case host_uxrom:
+		set_prg_bank( m, 0x8000, bank_16k, (latch & g->prg_and >> 1) | high_16k );
+		set_prg_bank( m, 0xC000, bank_16k, (g->prg_or | g->prg_and) >> 1 );
+		break;
+	
+	case host_unrom512:
+		set_prg_bank( m, 0x8000, bank_16k, (latch & 0x1F) | high_16k );
+		set_prg_bank( m, 0xC000, bank_16k, high_16k | 0x1F );
+		chr = latch >> 5;
+		break;
+	
+	case host_axrom:
+		set_prg_bank( m, 0x8000, bank_32k, (latch & g->prg_and >> 2) | high_32k );
+		page = latch >> 4 & 1;
+		break;
+	
+	case host_cnrom:
+	case host_konami:
+	case host_bnrom: {
+		int const bank = (g->logic == host_bnrom) ? latch << 2 : 0;
+		int i;
+		for ( i = 0; i < 4; i++ )
+			set_prg_bank( m, 0x8000 + i * 0x2000, bank_8k, ((bank | i) & g->prg_and) | (is_468 ? high_32k << 2 : g->prg_or) );
+		if ( g->logic == host_cnrom )
+			chr = latch & ((regs [4] & 1) ? 7 : 3);
+		else if ( g->logic == host_konami )
+			chr = (latch << 1 & 2) | (latch >> 1 & 1);
+		break;
+	}
+	
+	case host_gnrom:
+		if ( is_468 )
+		{
+			int const high = g->prg_or >> 2 | (regs [0] >> 1 & 2);
+			int const mask = g->prg_and >> 2;
+			int const swap = (m->cart->submapper == 1) ? !(regs [0] & 8) : g->prg_or & 0x2000;
+			set_prg_bank( m, 0x8000, bank_32k, ((swap ? latch >> 4 : latch) & mask) | (high & ~mask) );
+			chr = (swap ? latch : latch >> 4) & 0x0F;
+		}
+		else
+		{
+			set_prg_bank( m, 0x8000, bank_32k, (latch >> 4 & g->prg_and >> 2) | high_32k );
+			chr = latch & 3;
+		}
+		break;
+	
+	case host_152:
+		set_prg_bank( m, 0x8000, bank_16k, (latch >> 4 & g->prg_and >> 1) | high_16k );
+		set_prg_bank( m, 0xC000, bank_16k, (g->prg_or | g->prg_and) >> 1 );
+		chr  = (latch & g->chr_and >> 3) | (g->chr_or >> 3 & ~(g->chr_and >> 3));
+		page = latch >> 7;
+		break;
+	
+	case host_if12:
+		set_prg_bank( m, 0x8000, bank_16k, (custom [1] & g->prg_and >> 1) | high_16k );
+		set_prg_bank( m, 0xC000, bank_16k, (g->prg_or | g->prg_and) >> 1 );
+		chr   = custom [0] >> 1 & 0x0F;
+		horiz = custom [0] & 1;
+		break;
+	
+	case host_lf36:
+		set_prg_bank( m, 0x8000, bank_8k, 4 | g->prg_or );
+		set_prg_bank( m, 0xA000, bank_8k, 5 | g->prg_or );
+		set_prg_bank( m, 0xC000, bank_8k, (custom [0] & 7) | g->prg_or );
+		set_prg_bank( m, 0xE000, bank_8k, 7 | g->prg_or );
+		break;
+	
+	case host_misc: /* several of discrete logic */
+		if ( regs [0] & 2 )
+			SET_PRG_16K_TWICE( m, (custom [2] << 1 & 0x0E) | (regs [0] & 1) | (g->prg_or >> 1 & ~0x0F) )
+		else
+			set_prg_bank( m, 0x8000, bank_32k, (custom [2] & 7) | (g->prg_or >> 2 & ~7) );
+		chr = custom [0] & ((regs [0] & 2) ? 3 : 0x0F);
+		if ( !(regs [0] & 8) )
+			page = custom [1] >> 4 & 1;
+		break;
+	
+	case host_nanjing:
+		set_prg_bank( m, 0x8000, bank_32k, (custom [2] << 4 & 0x30) | (custom [0] & 0x0F) |
+				((custom [3] & 4) ? 0 : 3) | g->prg_or >> 2 );
+		rows = (custom [0] & 0x80) ? nes_ppu_rows_select_chr : 0;
+		break;
+	}
+	
+	ENABLE_SRAM( m, 1, 0 );
+	set_chr_bank( m, 0, bank_8k, chr );
+	set_tiles_by_row( m, rows );
+	if ( page >= 0 )
+		mirror_single( m, page );
+	else
+		MIRROR_HV( m, horiz )
+}
+
+/* What the board makes of what the chip has mapped. Nothing is changed if that's
+done again. */
+static void host_finish( nes_mapper_t* m, host_game_t const* g )
+{
+	nes_mapper_t* const chip = HOST_CHIP( m );
+	nes_ppu_t* const ppu     = &m->emu->ppu;
+	int i;
+	if ( g->logic == 45 ) /* only with CHR RAM */
+		set_chr_bank( m, 0, bank_8k, 0 );
+	else if ( g->logic > 0 && ((g->chr_or & ~g->chr_and) || g->chr_and < ppu->chr_size / 0x400 - 1) )
+	{
+		for ( i = 0; i < 8; i++ )
+		{
+			int const bank   = (int) ((ppu->chr_pages [i] + i * 0x400) >> 10);
+			int const wanted = (bank & g->chr_and) | (g->chr_or & ~g->chr_and);
+			if ( bank != wanted )
+				set_chr_bank( m, i * 0x400, bank_1k, wanted );
+			if ( g->logic == 9 || g->logic == 10 )
+			{
+				int const other = (int) ((ppu->chr_pages_ex [i] + i * 0x400) >> 10);
+				set_chr_bank_ex( m, i * 0x400, bank_1k, (other & g->chr_and) | (g->chr_or & ~g->chr_and) );
+			}
+		}
+	}
+	
+	if ( HOST_IS_468( m ) && g->logic == 4 )
+	{
+		mmc3_state_t const* const s = &chip->u.mmc3.s;
+		m->u.host.regs [host_mirror] = s->mirror;
+		if ( m->u.host.regs [0] >> 4 == 2 && (s->mirror & 2) ) /* one page, that CHR can select */
+			mirror_single( m, (s->mirror & 1) ? 1 : outer_chr_bank( chip, 0 ) >> 7 & 1 );
+	}
+	if ( g->logic == 73 )
+		MIRROR_HV( m, g->horiz )
+	if ( !HOST_IS_468( m ) )
+		protect_chr_ram( m, m->u.host.regs [5] & 4 );
+}
+
+static void host_map( nes_mapper_t* m )
+{
+	nes_mapper_t* const chip = HOST_CHIP( m );
+	nes_ppu_t* const ppu     = &m->emu->ppu;
+	host_game_t g;
+	host_describe( m, &g );
+	nes_ppu_render_until( ppu, nes_core_clock( m->emu ) )
+	ppu->mmc24_enabled = 0;
+	if ( g.logic <= 0 )
+	{
+		host_map_own( m, &g );
+	}
+	else
+	{
+		host_set_cart( m, &g );
+		default_mapping( chip );
+		if ( chip->apply_mapping )
+			chip->apply_mapping( chip );
+	}
+	host_finish( m, &g );
+}
+
+static int mapper_start( nes_mapper_t*, nes_cart_t const*, struct nes_core* );
+
+/* Become what the registers say. Sound of the chip goes to where that of this
+one does. */
+static void host_plug( nes_mapper_t* m )
+{
+	nes_mapper_t* const chip = HOST_CHIP( m );
+	host_game_t g;
+	int i;
+	host_describe( m, &g );
+	if ( g.logic <= 0 )
+	{
+		memset( chip, 0, sizeof *chip );
+		return;
+	}
+	host_set_cart( m, &g );
+	mapper_start( chip, &m->emu->host.cart, m->emu );
+	if ( g.a0 )
+	{
+		chip->u.vrc2.is22     = (unsigned) g.is_22;
+		chip->u.vrc2.reg1mask = (unsigned) g.a0;
+		chip->u.vrc2.reg2mask = (unsigned) g.a1;
+		chip->reset_state     = vrc_chip_reset_state;
+	}
+	if ( chip->set_treble )
+		chip->set_treble( chip, &m->emu->host.eq );
+	for ( i = 0; i < chip->channel_count && i < host_osc_count; i++ )
+		chip->set_channel_buf( chip, i, m->emu->host.outputs [i] );
+}
+
+/* Menus and some games count on the banks of a chip that was just selected being
+in order */
+static void host_order_banks( nes_mapper_t* chip )
+{
+	static uint8_t const prg [3] = { 0, 1, 0xFE };
+	uint8_t* banks;
+	int i;
+	switch ( nes_cart_mapper_code( chip->cart ) )
+	{
+	case 24:
+	case 26:
+		chip->u.vrc6.s.prg_8k_bank = 0xFE;
+		banks = chip->u.vrc6.s.chr_banks;
+		break;
+	case 65:
+		memcpy( chip->u.h3001.s.prg, prg, 2 );
+		banks = chip->u.h3001.s.chr;
+		break;
+	case 85:
+		memcpy( chip->u.vrc7.s.prg_banks, prg, 3 );
+		banks = chip->u.vrc7.s.chr_banks;
+		break;
+	default: return;
+	}
+	for ( i = 0; i < 8; i++ )
+		banks [i] = (uint8_t) i;
+}
+
+static void host_start( nes_mapper_t* m, nes_time_t time )
+{
+	nes_mapper_t* const chip = HOST_CHIP( m );
+	uint8_t* const regs      = m->u.host.regs;
+	int const ram_size       = m->emu->extra_ram_size;
+	int const mirror         = regs [host_mirror];
+	memset( regs + host_custom, 0, 5 );
+	m->u.host.last_time = time;
+	host_plug( m );
+	if ( chip->state )
+	{
+		nes_mapper_reset( chip, 1 );
+		m->emu->extra_ram_size = ram_size;
+		host_order_banks( chip );
+		if ( nes_cart_mapper_code( chip->cart ) == 4 )
+			chip->u.mmc3.s.mirror = (uint8_t) (HOST_IS_468( m ) ? mirror : !(regs [4] & 4));
+		if ( chip->run_until )
+			chip->run_until( chip, time );
+	}
+	host_map( m );
+	IRQ_CHANGED( m );
+}
+
+static void host_apply_mapping( nes_mapper_t* m )
+{
+	host_map( m );
+}
+
+/* 446 has 32K of RAM. What isn't in use is kept in extra_ram. */
+static void mapper446_select_ram( nes_mapper_t* m, int bank )
+{
+	uint8_t* const order = &m->u.host.regs [host_ram];
+	int i, at;
+	for ( at = 1; at < 4 && order [at] != bank; at++ ) { }
+	if ( at < 4 && order [0] != bank )
+	{
+		uint8_t* const other = m->emu->extra_ram + (at - 1) * 0x2000;
+		for ( i = 0; i < 0x2000; i++ )
+		{
+			uint8_t const temp = other [i];
+			other [i]        = m->emu->sram [i];
+			m->emu->sram [i] = temp;
+		}
+		order [at] = order [0];
+		order [0]  = (uint8_t) bank;
+	}
+	memcpy( m->u.host.ram_order, order, 4 );
+}
+
+/* The logic of 468 can only be used with what a key makes of some bytes */
+static void mapper468_set_lines( nes_mapper_t* m, int selected, int clock, int data )
+{
+	/* the key has the numbers in order, but for these places */
+	static uint16_t const places [15] [2] = {
+		{ 506, 512 }, { 346, 349 }, { 255, 257 }, { 254, 6 }, { 253, 256 }, { 236, 238 }, { 139, 140 }, { 138, 5 },
+		{ 128, 130 }, { 126, 2 }, { 87, 91 }, { 86, 4 }, { 68, 73 }, { 66, 0 }, { 0, 7 }
+	};
+	uint8_t* const regs = m->u.host.regs;
+	uint8_t* const ram  = regs + host_key_ram;
+	int const command   = regs [host_command];
+	int const step      = regs [host_key];
+	if ( selected )
+	{
+		regs [host_key] = 0;
+	}
+	else if ( clock && !regs [host_clock] )
+	{
+		if ( step < 8 )
+		{
+			int const next = (command << 1 | data) & 0xFF;
+			regs [host_command] = (uint8_t) next;
+			regs [host_key]     = (uint8_t) ((step == 7 && (next & 0xF0) != 0x50 && (next & 0xF0) != 0xA0) ? 0 : step + 1);
+		}
+		else
+		{
+			int const mask = 0x80 >> (step & 7);
+			uint8_t* const byte = &ram [command & 0x0F];
+			int value = *byte;
+			if ( command & 0x80 )
+			{
+				int number;
+				int i;
+				*byte  = (uint8_t) ((*byte & ~mask) | (data ? mask : 0));
+				number = ram [0] | ram [1] | (ram [2] << 8 & 0x1FF);
+				for ( i = 0; number < places [i] [0]; i++ ) { }
+				number += places [i] [1] - places [i] [0];
+				value = (command & 1) ? number : number >> 8;
+			}
+			regs [host_line] = (value & mask) != 0;
+			regs [host_key]  = (uint8_t) ((step == 15) ? 0 : step + 1);
+		}
+	}
+	regs [host_clock] = (uint8_t) clock;
+}
+
+static int host_is_lf36( nes_mapper_t const* m )
+{
+	return m->u.host.regs [0] >> 4 == 7 && HOST_IS_468( m ) && m->cart->submapper == 0;
+}
+
+static void host_run_until( nes_mapper_t* m, nes_time_t time )
+{
+	nes_mapper_t* const chip = HOST_CHIP( m );
+	uint8_t* const custom    = &m->u.host.regs [host_custom];
+	if ( chip->run_until )
+		chip->run_until( chip, time );
+	if ( time > m->u.host.last_time )
+	{
+		if ( host_is_lf36( m ) && (custom [1] & 1) )
+		{
+			int const count = (custom [3] << 8 | custom [2]) + (time - m->u.host.last_time);
+			custom [2] = (uint8_t) count;
+			custom [3] = (uint8_t) (count >> 8);
+		}
+		m->u.host.last_time = time;
+	}
+}
+
+static nes_time_t host_next_irq( nes_mapper_t* m, nes_time_t present )
+{
+	nes_mapper_t* const chip    = HOST_CHIP( m );
+	uint8_t const* const custom = &m->u.host.regs [host_custom];
+	if ( chip->next_irq )
+		return chip->next_irq( chip, present );
+	if ( !host_is_lf36( m ) || !(custom [1] & 1) )
+		return NO_IRQ;
+	if ( custom [3] & 0x10 )
+		return 0;
+	return m->u.host.last_time + 0x1000 - ((custom [3] << 8 | custom [2]) & 0xFFF);
+}
+
+static void host_end_frame( nes_mapper_t* m, nes_time_t time )
+{
+	nes_mapper_t* const chip = HOST_CHIP( m );
+	host_run_until( m, time );
+	m->u.host.last_time -= time;
+	if ( chip->end_frame )
+		chip->end_frame( chip, time );
+}
+
+static void host_a12_clocked( nes_mapper_t* m )
+{
+	nes_mapper_t* const chip = HOST_CHIP( m );
+	if ( chip->a12_clocked )
+		chip->a12_clocked( chip );
+}
+
+static void host_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	nes_mapper_t* const chip = HOST_CHIP( m );
+	uint8_t* const regs      = m->u.host.regs;
+	uint8_t* const custom    = regs + host_custom;
+	host_game_t g;
+	host_describe( m, &g );
+	if ( g.logic > 0 )
+	{
+		if ( g.a0 && (addr & 0xF000) == 0x9000 && ((addr & (unsigned) g.a0) || (g.is_vrc2 && (addr & (unsigned) g.a1))) )
+			return; /* nothing is there */
+		if ( g.is_vrc2 && addr >= 0xF000 )
+			return;
+		chip->write( chip, time, addr, data );
+		host_finish( m, &g );
+		return;
+	}
+	switch ( g.logic )
+	{
+	case host_none:
+	case host_menu:
+	case host_konami:
+	case host_nanjing: return;
+	
+	case host_if12: custom [addr >> 14 & 1] = (uint8_t) data; break;
+	
+	case host_lf36:
+		host_run_until( m, time );
+		if ( !(addr & 0x4000) )
+		{
+			custom [1] = addr >> 13 & 1;
+			if ( !custom [1] )
+				custom [2] = custom [3] = 0;
+			IRQ_CHANGED( m );
+			return;
+		}
+		if ( !(addr & 0x2000) )
+			return;
+		custom [0] = (uint8_t) data;
+		break;
+	
+	case host_misc:
+		switch ( addr >> 12 & 7 )
+		{
+		case 1:  custom [(regs [0] & 8) ? 0 : 1] = (uint8_t) data; break;
+		case 4:
+		case 5:  return;
+		case 6:
+		case 7:  custom [2] = (uint8_t) data; break;
+		default: custom [0] = (uint8_t) data; break;
+		}
+		break;
+	
+	default: regs [host_latch] = (uint8_t) data; break;
+	}
+	host_map( m );
+}
+
+static int host_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	nes_mapper_t* const chip = HOST_CHIP( m );
+	uint8_t* const regs      = m->u.host.regs;
+	if ( addr > 0x7FFF )
+		return 0;
+	if ( (addr & 0xF000) != 0x5000 )
+	{
+		host_game_t g;
+		host_describe( m, &g );
+		if ( g.logic == host_konami && addr >= 0x6000 )
+		{
+			regs [host_latch] = (uint8_t) data;
+			host_map( m );
+			return 1;
+		}
+		if ( g.logic > 0 && chip->write_intercepted && chip->write_intercepted( chip, time, addr, data ) )
+		{
+			host_finish( m, &g );
+			return 1;
+		}
+		return 0;
+	}
+	
+	host_run_until( m, time );
+	if ( !HOST_IS_468( m ) )
+	{
+		if ( regs [0] & 0x80 )
+			return 0;
+		regs [addr & 7] = (uint8_t) data;
+		if ( (addr & 7) == 5 )
+			mapper446_select_ram( m, data & 3 );
+		if ( !(addr & 7) )
+			host_start( m, time );
+		else
+			host_map( m );
+		return 1;
+	}
+	if ( regs [0] >> 4 == 0x0E && m->cart->submapper < 2 && addr < 0x5400 ) /* nanjing */
+	{
+		regs [host_custom + (addr >> 8 & 3)] = (uint8_t) data;
+		host_map( m );
+		return 1;
+	}
+	switch ( addr )
+	{
+	case 0x5301:
+		if ( m->cart->submapper == 0 )
+			mapper468_set_lines( m, data & 4, data >> 1 & 1, data & 1 );
+		return 1;
+	case 0x5601:
+		if ( m->cart->submapper == 1 )
+			mapper468_set_lines( m, data & 0x10, data >> 1 & 1, data & 1 );
+		if ( regs [3] & 0x80 )
+			return 1;
+		regs [3] = (uint8_t) data;
+		break;
+	case 0x5700:
+		regs [0] = (uint8_t) data;
+		host_start( m, time );
+		return 1;
+	case 0x5701:
+	case 0x5702: regs [addr & 3] = (uint8_t) data; break;
+	default: return 1;
+	}
+	host_map( m );
+	return 1;
+}
+
+static int host_read( nes_mapper_t* m, nes_time_t time, nes_addr_t addr )
+{
+	nes_mapper_t* const chip = HOST_CHIP( m );
+	if ( HOST_IS_468( m ) && (addr & 0xF000) == 0x5000 )
+		return (addr != 0x5301 && addr != 0x5601) ? 0xFF : m->u.host.regs [host_line] ? 0x80 : 0;
+	return chip->read ? chip->read( chip, time, addr ) : -1;
+}
+
+static void host_reset_state( nes_mapper_t* m )
+{
+	uint8_t* const regs = m->u.host.regs;
+	int i;
+	if ( m->full_reset )
+		for ( i = 0; i < 4; i++ )
+			m->u.host.ram_order [i] = (uint8_t) i;
+	INTERCEPT_WRITES( m, 0x5000, 0x3000 );
+	if ( HOST_IS_468( m ) )
+	{
+		regs [0] = 0x0F;
+		regs [1] = 0xFF;
+		regs [2] = (m->cart->submapper == 1) ? 0x10 : 0;
+		regs [host_line]  = 1;
+		regs [host_clock] = 1;
+		INTERCEPT_READS( m, 0x5000, 0x1000 );
+	}
+	else
+	{
+		memcpy( regs + host_ram, m->u.host.ram_order, 4 );
+		m->emu->extra_ram_size = 0x6000;
+		mapper446_select_ram( m, 0 );
+	}
+	host_start( m, 0 );
+}
+
+static void host_save_state( nes_mapper_t* m, uint8_t* out )
+{
+	nes_mapper_t* const chip = HOST_CHIP( m );
+	memset( out, 0, m->state_size );
+	memcpy( out, m->u.host.regs, sizeof m->u.host.regs );
+	out += sizeof m->u.host.regs;
+	if ( !chip->state )
+		return;
+	if ( chip->save_state )
+		chip->save_state( chip, out );
+	else
+		memcpy( out, chip->state, chip->state_size );
+}
+
+static void host_read_state( nes_mapper_t* m, const void* data, unsigned size )
+{
+	nes_mapper_t* const chip = HOST_CHIP( m );
+	uint8_t* const in        = m->emu->host.state;
+	memset( in, 0, sizeof m->emu->host.state );
+	memcpy( in, data, NES_MIN( size, m->state_size ) );
+	memcpy( m->u.host.regs, in, sizeof m->u.host.regs );
+	memcpy( m->u.host.ram_order, m->u.host.regs + host_ram, 4 );
+	m->u.host.last_time = 0;
+	host_plug( m );
+	if ( chip->state )
+		nes_mapper_load_state( chip, in + sizeof m->u.host.regs, chip->state_size );
+}
+
+static void host_set_channel_buf( nes_mapper_t* m, int i, blip_buffer_t* b )
+{
+	nes_mapper_t* const chip = HOST_CHIP( m );
+	m->emu->host.outputs [i] = b;
+	if ( i < chip->channel_count )
+		chip->set_channel_buf( chip, i, b );
+}
+
+static void host_set_treble( nes_mapper_t* m, blip_eq_t const* eq )
+{
+	nes_mapper_t* const chip = HOST_CHIP( m );
+	m->emu->host.eq = *eq;
+	if ( chip->set_treble )
+		chip->set_treble( chip, eq );
+}
+
+static void host_init( nes_mapper_t* m )
+{
+	memset( HOST_CHIP( m ), 0, sizeof *HOST_CHIP( m ) );
+	memset( &m->emu->host, 0, sizeof m->emu->host );
+	REGISTER_STATE( m, m->u.host.regs, sizeof m->u.host.regs );
+	m->state_size        = host_state_size;
+	m->reset_state       = host_reset_state;
+	m->apply_mapping     = host_apply_mapping;
+	m->write             = host_write;
+	m->write_intercepted = host_write_intercepted;
+	m->read              = host_read;
+	m->run_until         = host_run_until;
+	m->next_irq          = host_next_irq;
+	m->end_frame         = host_end_frame;
+	m->a12_clocked       = host_a12_clocked;
+	m->save_state        = host_save_state;
+	m->read_state        = host_read_state;
+	m->channel_count     = host_osc_count;
+	m->set_channel_buf   = host_set_channel_buf;
+	m->set_treble        = host_set_treble;
+}
+
 /* The sound chip of a disk system, on conversions that have it. It answers at
 $4040-$4097 before the mapper does; the rest is passed on. */
 
@@ -19346,7 +20484,7 @@ static void disk_sound_add( nes_mapper_t* m )
 	m->set_treble        = disk_sound_set_treble;
 }
 
-int nes_mapper_create( nes_mapper_t* m, nes_cart_t const* cart, struct nes_core* emu )
+static int mapper_start( nes_mapper_t* m, nes_cart_t const* cart, struct nes_core* emu )
 {
 	void (*init)( nes_mapper_t* ) = NULL;
 	
@@ -19369,7 +20507,9 @@ int nes_mapper_create( nes_mapper_t* m, nes_cart_t const* cart, struct nes_core*
 		case  14: init = multichip_init; break;
 		case  15: init = mapper015_init; break;
 		case  16: init = bandai_init; break;
-		case  17: init = smc_init; break;
+		case  17:
+		case 561:
+		case 562: init = smc_init; break;
 		case  18: init = mapper018_init; break;
 		case  19: init = mapper019_init; break;
 		case  21: init = mapper021_init; break;
@@ -19918,6 +21058,9 @@ int nes_mapper_create( nes_mapper_t* m, nes_cart_t const* cart, struct nes_core*
 		case 631: init = outer_board_init; break;
 		case 514:
 		case 518: init = keyboard_init; break;
+		case 594: init = mapper594_init; break;
+		case 446:
+		case 468: init = host_init; break;
 		case 538: init = mapper538_init; break;
 		default: break;
 	}
@@ -19934,6 +21077,13 @@ int nes_mapper_create( nes_mapper_t* m, nes_cart_t const* cart, struct nes_core*
 	m->cart = cart;
 	m->state = &no_state;
 	init( m );
+	return 1;
+}
+
+int nes_mapper_create( nes_mapper_t* m, nes_cart_t const* cart, struct nes_core* emu )
+{
+	if ( !mapper_start( m, cart, emu ) )
+		return 0;
 	
 	emu->disk_sound.present = has_disk_sound( nes_cart_mapper_code( cart ) );
 	if ( emu->disk_sound.present )

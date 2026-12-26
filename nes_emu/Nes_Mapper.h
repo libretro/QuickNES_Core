@@ -44,6 +44,17 @@ typedef struct two_chips
 	uint8_t state [160]; /* where one is put together from those of the chips */
 } two_chips_t;
 
+/* Boards that become others, with that in the core */
+enum { host_osc_count = 6 };
+enum { host_state_size = 40 + sizeof (vrc7_snapshot_t) + 20 }; /* the VRC7 has most to save */
+
+typedef struct host_mapper
+{
+	uint8_t regs [40];
+	uint8_t ram_order [4]; /* kept over a reset, as the RAM is */
+	nes_time_t last_time;
+} host_mapper_t;
+
 NES_STATIC_ASSERT( mmc3_outer_check, offsetof (mmc3_mapper_t, outer) == sizeof (mmc3_state_t) );
 
 /* Registered (savestated) MMC5 state. All bytes, so no padding. ExRAM is
@@ -665,6 +676,7 @@ struct nes_mapper
 		mmc3_mapper_t mmc3;
 		mmc5_mapper_t mmc5;
 		two_chips_t two;
+		host_mapper_t host;
 		mapper015_state_t m015;
 		m164_state_t m164;
 		m178_mapper_t m178;

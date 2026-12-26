@@ -78,7 +78,8 @@ int nes_cart_eeprom_size( nes_cart_t const* );
 enum { nes_datach_one_eeprom = 1 };
 
 /* Whether it is what a copier has in its memory */
-#define NES_CART_IS_COPIER( code ) ((code) == 6 || (code) == 8 || (code) == 17)
+#define NES_CART_IS_COPIER( code ) \
+	((code) == 6 || (code) == 8 || (code) == 17 || (code) == 561 || (code) == 562)
 
 /* How much at the end of CHR RAM a battery keeps, in place of other RAM */
 int nes_cart_saved_chr_size( nes_cart_t const* );

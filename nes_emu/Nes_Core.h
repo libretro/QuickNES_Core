@@ -102,6 +102,23 @@ typedef struct nes_core
 	
 	nes_mapper_t chips [3]; /* of boards that have several, only one in use at a time */
 	
+	/* The sound of 594 */
+	struct
+	{
+		blip_buffer_t* output;
+		int last_amp;
+		blip_synth_t synth;
+	} adpcm;
+	
+	/* For boards that become others */
+	struct
+	{
+		nes_cart_t cart;         /* the part of the cartridge that the chip sees */
+		uint8_t state [host_state_size]; /* while one is loaded */
+		blip_buffer_t* outputs [host_osc_count];
+		blip_eq_t eq;
+	} host;
+	
 	/* The sound chip of a disk system, which some conversions of its games
 	have. It takes the place of the functions of the mapper that it needs, and
 	calls these. */

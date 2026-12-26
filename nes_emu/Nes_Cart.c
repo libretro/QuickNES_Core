@@ -119,6 +119,11 @@ static int32_t chr_ram_size( nes_cart_t const* cart, uint8_t const* in )
 	case 6:
 	case 8:
 	case 17:  return 0x40000;
+	case 561:
+	case 562: /* as much as there is to load */
+		if ( cart->chr_loaded_size )
+			return cart->chr_loaded_size;
+		break;
 	case 168: return 0x10000;
 	case 218: return 0x800; /* that of the nametables */
 	}
@@ -297,6 +302,10 @@ nes_err_t nes_cart_load_ines( nes_cart_t* cart, const void* data, size_t size, i
 			samples_size *= 2;
 	}
 	
+	/* a program that is loaded before the game */
+	if ( nes_cart_mapper_code( cart ) == 561 || nes_cart_mapper_code( cart ) == 562 )
+		samples_size = NES_MIN( size - pos - prg_size - chr_size, 0x2004 );
+	
 	is_copier = NES_CART_IS_COPIER( nes_cart_mapper_code( cart ) );
 	is_twice  = nes_cart_mapper_code( cart ) == 269 && !chr_size;
 	/* 351 can run its CHR, so that needs padding as well */
@@ -310,12 +319,18 @@ nes_err_t nes_cart_load_ines( nes_cart_t* cart, const void* data, size_t size, i
 	}
 	else
 	{
-		uint8_t* p = (uint8_t*) malloc( prg_size * (is_twice + 1) + prg_padding + chr_size + samples_size + nes_trainer_size );
+		/* 561 has as much again of nothing after 128K in one mode */
+		size_t const loaded = prg_size;
+		uint8_t* p;
+		if ( nes_cart_mapper_code( cart ) == 561 && cart->submapper == 3 && prg_size == 0x20000 )
+			prg_size *= 2;
+		p = (uint8_t*) malloc( prg_size * (is_twice + 1) + prg_padding + chr_size + samples_size + nes_trainer_size );
 		if ( !p )
 			return "Out of memory";
-		memcpy( p, in + pos, prg_size );
+		memcpy( p, in + pos, loaded );
+		memset( p + loaded, 0xFF, prg_size - loaded );
 		memset( p + prg_size, 0, prg_padding );
-		memcpy( p + prg_size + prg_padding, in + pos + prg_size, chr_size + samples_size );
+		memcpy( p + prg_size + prg_padding, in + pos + loaded, chr_size + samples_size );
 		memset( p + prg_size * (is_twice + 1) + prg_padding + chr_size + samples_size, 0, nes_trainer_size );
 		cart->owned = p;
 		cart->prg = p;

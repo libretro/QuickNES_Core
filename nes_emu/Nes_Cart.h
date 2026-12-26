@@ -18,7 +18,7 @@ typedef struct nes_cart
 	uint8_t* owned;  /* allocation holding PRG and CHR, NULL when borrowed */
 	int32_t prg_size;
 	int32_t chr_size;
-	unsigned mapper; /* iNES header bytes 7 and 6 */
+	unsigned mapper; /* iNES header bytes 7 and 6, and above them the high bits of the number */
 	int32_t chr_ram_size;
 	unsigned submapper; /* NES 2.0 submapper number, 0 if there is none */
 	nes_vs_t vs;
@@ -86,6 +86,6 @@ int nes_cart_saved_chr_size( nes_cart_t const* );
 
 /* iNES mapper code */
 #define nes_cart_mapper_code( c ) \
-	((int) ((((c)->mapper >> 8) & 0xf0) | (((c)->mapper >> 4) & 0x0f)))
+	((int) ((((c)->mapper >> 8) & 0xf00) | (((c)->mapper >> 8) & 0xf0) | (((c)->mapper >> 4) & 0x0f)))
 
 #endif

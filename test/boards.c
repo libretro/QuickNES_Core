@@ -415,6 +415,21 @@ static const case_t cases[] = {
    { "218: tiles are in the RAM of the nametables", 218, -1, 2, 0,
       { { 0x0400, 0x12 }, { 0x0800, 0x34 } },
       { 0x00, 0x01, 0x02, 0x03 }, { 0x12, 0x12, 0x34, 0x34, 0x12, 0x12, 0x34, 0x34 }, 0x0000, 0x00 },
+   { "265: a lock leaves the data", 265, 0, 64, 0, { { 0xA160, 1 }, { 0x8000, 2 } },
+      { 0x74, 0x75, 0x7E, 0x7F }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "277: a lock of all", 277, 0, 32, 0, { { 0x8000, 0x3C }, { 0x8000, 0x01 } },
+      { 0x38, 0x39, 0x3A, 0x3B }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "402: a bank at $6000 that stays", 402, 0, 32, 0, { { 0x8810, 0 }, { 0x8041, 0 } },
+      { 2, 3, 2, 3 }, { X, X, X, X, X, X, X, X }, 0x7FF0, 0x23 },
+   { "439: a register at $6000", 439, 0, 64, 0, { { 0x6000, 0x32 }, { 0x8000, 0x85 } },
+      { 0x3A, 0x3B, 0x3E, 0x3F }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "454: UNROM in a multicart", 454, 0, 64, 0, { { 0x8124, 1 }, { 0x8FFF, 6 } },
+      { 0x5C, 0x5D, 0x5E, 0x5F }, { X, X, X, X, X, X, X, X }, 0, 0 },
+   { "599: a game with CHR RAM", 599, 0, 32, 32,
+      { { 0x8000, 0 }, { 0x1000, RAM }, { 0x8480, 1 }, { 0x1000, 0 }, { 0x8000, 0 } },
+      { X, X, X, X }, { X, X, X, X, RAM, X, X, X }, 0, 0 },
+   { "599: and one with ROM", 599, 0, 32, 32, { { 0x8000, 0 }, { 0x1000, RAM }, { 0x8481, 1 } },
+      { 0x00, 0x01, 0x02, 0x03 }, { 0x88, 0x89, 0x8A, 0x8B, 0x8C, 0x8D, 0x8E, 0x8F }, 0, 0 },
    { "99: a line of $4016 selects CHR and PRG", 99, -1, 3, 2, { { 0x4016, 4 } },
       { 4, 1, 2, 3 }, { 8, 9, 10, 11, 12, 13, 14, 15 }, 0x0000, 0x00 },
    { "99: and the first ones", 99, -1, 3, 2, { { 0x4016, 4 }, { 0x4016, 0 } },
@@ -820,7 +835,7 @@ static int write_rom(const case_t *t)
    if (t->submapper >= 0)
    {
       rom[7] |= 0x08;
-      rom[8]  = (unsigned char)(t->submapper << 4);
+      rom[8]  = (unsigned char)(t->submapper << 4 | t->mapper >> 8);
       rom[10] = 0x07;                           /* 8 KiB of PRG RAM */
       rom[11] = (unsigned char)chr_ram;
       if (vs)
@@ -2206,6 +2221,34 @@ static void test_pads(void)
    check(ok, t.name);
 }
 
+/* Boards that count resets for their menu show the number in place of PRG, or
+ * at an address of its own. */
+static void test_jumpers(void)
+{
+   static const case_t t[] = {
+      { "439: a reset is counted at $6000", 439, 0, 16, 0, { { 0x0041, 0 } },
+         { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0x6000, 0 },
+      { "624: a reset is counted in the low lines of PRG", 624, 0, 16, 0, { { 0x8024, 0 } },
+         { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0x9FFA, 0 } };
+   static const unsigned expected[2][2] = { { 0, 1 }, { 4, 0 } }; /* $9FF0 has the bank */
+   unsigned i;
+
+   for (i = 0; i < 2; i++)
+   {
+      int frames;
+      unsigned before;
+      int ok = play(&t[i]);
+      before = ok ? ram(EXTRA) : 0;
+      if (ok)
+         c.reset();
+      for (frames = 0; ok && frames < 10; frames++)
+         c.run();
+      ok = ok && before == expected[i][0] && ram(EXTRA) == expected[i][1];
+      c.unload_game();
+      check(ok, t[i].name);
+   }
+}
+
 /* The last of 256 KiB of CHR RAM is not the end of 128. */
 static void test_chr_ram(void)
 {
@@ -2343,6 +2386,7 @@ int main(int argc, char **argv)
    test_shared();
    test_shared_rom();
    test_clock();
+   test_jumpers();
    test_chr_ram();
    test_games();
    test_irq();

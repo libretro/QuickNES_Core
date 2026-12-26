@@ -4288,15 +4288,17 @@ static void map_open_bus( nes_mapper_t* m )
 		memset( image + i * 0x100, 0x80 + i, 0x100 );
 }
 
-/* PRG as mapped now, with the address bits of mask read as 0 */
-static uint8_t* map_masked_prg( nes_mapper_t* m, int mask )
+/* PRG as mapped now, with the address bits of mask read as those of jumpers */
+static uint8_t* map_jumpers( nes_mapper_t* m, int mask, int jumpers )
 {
 	uint8_t* const image = m->emu->extra_ram;
 	int i;
 	for ( i = 0; i < 0x8000; i++ )
-		image [i] = nes_cpu_get_code( &m->emu->cpu, 0x8000 + (i & ~mask) ) [0];
+		image [i] = nes_cpu_get_code( &m->emu->cpu, 0x8000 + ((i & ~mask) | jumpers) ) [0];
 	return map_prg_image( m );
 }
+
+#define map_masked_prg( m, mask ) map_jumpers( m, mask, 0 )
 
 /* One register, of data */
 
@@ -11686,6 +11688,1164 @@ static void x1017_init( nes_mapper_t* m )
 	m->write_intercepted = x1017_write_intercepted;
 }
 
+/* Multicarts and pirates with numbers above 255 that have a latch: a write to
+$8000-$FFFF gives an address and data, which select everything. Some have one
+or more registers below that as well, and jumpers, which stand for the number of
+resets here: with each one, a menu can show other games. */
+
+enum { nt_keep, nt_vert, nt_horiz, nt_zero, nt_one, nt_header, nt_mostly_zero };
+
+typedef struct latch_map
+{
+	int low, high;      /* 16K of PRG at $8000 and $C000 */
+	int chr;            /* 8K, or -1 for the RAM of a board that also has ROM */
+	int nametables;
+	int chr_locked;
+	int open;           /* nothing is mapped as PRG */
+	int jumper_mask;    /* address lines that go to jumpers in place of PRG, */
+	int jumpers;        /* and what these are at */
+	int prg_6000;       /* 8K, or -1 */
+} latch_map_t;
+
+#define PRG_32K( bank )         ((void) (map.low = (int) (bank) * 2, map.high = map.low + 1))
+#define PRG_16K( bank )         ((void) (map.low = map.high = (bank)))
+#define PRG_16K_16K( b1, b2 )   ((void) (map.low = (b1), map.high = (b2)))
+#define HORIZ_IF( x )           (map.nametables = (x) ? nt_horiz : nt_vert)
+#define ONE_IF( x )             (map.nametables = (x) ? nt_one : nt_zero)
+
+static void latch_board_apply_mapping( nes_mapper_t* m )
+{
+	latch_board_state_t const* const s = &m->u.latch_board.s;
+	int const addr      = (s->addr [1] & 0x7F) << 8 | s->addr [0];
+	int const data      = s->data;
+	int const reg       = s->regs [0];
+	int const jumpers   = s->resets;
+	int const submapper = m->cart->submapper;
+	int const prg_count = m->cart->prg_size / 0x4000;
+	int prg = 0;
+	latch_map_t map;
+	memset( &map, 0, sizeof map );
+	map.prg_6000 = -1;
+	
+	switch ( nes_cart_mapper_code( m->cart ) )
+	{
+	case 261:
+		if ( addr & 0x40 )
+			PRG_32K( addr >> 7 );
+		else
+			PRG_16K( (addr >> 6 & ~1) | (addr >> 5 & 1) );
+		map.chr = addr & 0x0F;
+		HORIZ_IF( addr & 0x10 );
+		break;
+	
+	case 265:
+		prg = (addr >> 3 & 0x60) | (addr >> 2 & 0x18) | (data & 7);
+		if ( !(addr & 0x80) )
+			PRG_16K_16K( prg, prg | 7 );
+		else if ( prg )
+			PRG_16K( prg );
+		else
+			PRG_32K( 0 );
+		HORIZ_IF( addr & 2 );
+		break;
+	
+	case 271:
+		PRG_32K( data >> 4 );
+		map.chr = data & 0x0F;
+		HORIZ_IF( !(data & 0x20) );
+		break;
+	
+	case 277:
+		map.nametables = nt_header;
+		if ( !(data & 8) )
+			PRG_16K_16K( data, data | 7 );
+		else
+		{
+			if ( data & 1 )
+				PRG_16K( data );
+			else
+				PRG_32K( data >> 1 );
+			HORIZ_IF( data & 0x10 );
+		}
+		break;
+	
+	case 285:
+		if ( submapper == 1 )
+		{
+			prg = data >> 1 & ~7;
+			if ( data & 0x40 )
+				PRG_32K( prg >> 1 | (data >> 1 & 3) );
+			else
+				PRG_16K_16K( prg | (data & 7), prg | 7 );
+			HORIZ_IF( data & 8 );
+		}
+		else
+		{
+			if ( data & 0x40 )
+				PRG_32K( data >> 1 );
+			else
+				PRG_16K_16K( data, data | 7 );
+			HORIZ_IF( data & 0x20 );
+		}
+		if ( data & 0x80 )
+			ONE_IF( data & 0x20 );
+		break;
+	
+	case 288:
+		PRG_32K( addr >> 3 );
+		map.chr = addr;
+		HORIZ_IF( addr & 0x20 );
+		if ( (addr & 0x120) && !(addr & 0x10) )
+			map.jumpers = jumpers & 0x0F; /* or-ed with the address */
+		break;
+	
+	case 290:
+		prg = addr >> 10 & 0x1E;
+		if ( addr & 0x80 )
+			PRG_16K( prg | (addr >> 6 & 1) );
+		else
+			PRG_32K( prg >> 1 );
+		map.chr = (addr >> 5 & 0x18) | (addr & 7);
+		HORIZ_IF( addr & 0x400 );
+		break;
+	
+	case 299:
+		PRG_32K( data >> 4 & 7 );
+		map.chr = (data >> 2 & 0x1C) | (data & 3);
+		HORIZ_IF( !(data & 0x80) );
+		break;
+	
+	case 300:
+		PRG_16K( addr >> 2 & 7 );
+		map.chr = addr >> 2 & 7;
+		HORIZ_IF( addr & 1 );
+		break;
+	
+	case 301:
+		prg = (jumpers << 5 & 0x20) | (reg << 3 & 0x18);
+		PRG_16K_16K( prg | (data & 7), prg | 7 );
+		HORIZ_IF( reg & 4 );
+		break;
+	
+	case 336:
+		PRG_16K_16K( data, data | 7 );
+		HORIZ_IF( data & (submapper == 2 ? 8 : 0x20) );
+		break;
+	
+	case 338:
+		PRG_16K( addr & 0x0F );
+		map.chr = addr & 0x0F;
+		HORIZ_IF( !(addr & 8) );
+		break;
+	
+	case 340:
+		prg = (addr >> 2 & 0x20) | (addr & 0x1F);
+		if ( addr & 0x20 )
+		{
+			PRG_32K( prg >> 1 );
+			HORIZ_IF( addr & 4 );
+		}
+		else
+		{
+			PRG_16K_16K( prg, prg | 7 );
+			HORIZ_IF( (submapper == 1) ? (addr & 0x18) == 0x10 : addr & 0x40 );
+		}
+		map.chr_locked = addr & 0x20;
+		break;
+	
+	case 341:
+		PRG_32K( addr >> 8 );
+		map.chr = addr >> 8;
+		HORIZ_IF( addr & (submapper == 1 ? 0x800 : 0x200) );
+		break;
+	
+	case 343:
+		if ( submapper == 0 && !(reg & 7) )
+			PRG_32K( reg << 2 | (data & 3) );
+		else
+			PRG_16K_16K( reg << 3 | (data & 7), reg << 3 | 7 );
+		HORIZ_IF( reg & 8 );
+		break;
+	
+	case 349:
+		prg = addr & 0x1F;
+		if ( addr & 0x800 )
+			PRG_16K_16K( prg | (addr >> 6 & addr & 1), (prg & 0x18) | 7 );
+		else if ( addr & 0x40 )
+			PRG_16K( prg );
+		else
+			PRG_32K( prg >> 1 );
+		HORIZ_IF( addr & 0x80 );
+		break;
+	
+	case 363:
+		PRG_16K_16K( addr << 3 | (data & 7), addr << 3 | 7 );
+		HORIZ_IF( addr & 0x20 );
+		break;
+	
+	case 378:
+		if ( data & 0x20 )
+		{
+			prg = 0x10 | (data << 1 & 0x0E);
+			PRG_16K_16K( prg | (data >> 3 & 1), prg | 7 );
+			HORIZ_IF( data & 4 );
+		}
+		else
+		{
+			PRG_32K( data & 7 );
+			ONE_IF( data & 0x10 );
+		}
+		break;
+	
+	case 379:
+		PRG_32K( data & 3 );
+		map.chr = data >> 2;
+		break;
+	
+	case 381:
+		prg = jumpers << 4 & 0x10;
+		PRG_16K_16K( prg | (data << 1 & 0x0E) | (data >> 4 & 1), prg | 0x0F );
+		break;
+	
+	case 385:
+		PRG_16K( addr >> 1 & 7 );
+		HORIZ_IF( addr & 1 );
+		break;
+	
+	case 400:
+		PRG_16K_16K( (s->regs [2] & ~7) | (data & 7), s->regs [3] | 7 );
+		map.chr = data >> 5;
+		HORIZ_IF( s->regs [3] & 0x20 );
+		break;
+	
+	case 402:
+		if ( addr & 0x40 )
+			PRG_16K( addr & 0x1F );
+		else
+			PRG_32K( addr >> 1 & 0x1F );
+		map.prg_6000 = reg - 1;
+		HORIZ_IF( addr & 0x80 );
+		break;
+	
+	case 409:
+		PRG_16K_16K( addr & 0xFFF, -1 );
+		break;
+	
+	case 415:
+		PRG_32K( -1 );
+		map.prg_6000 = data & 0x0F;
+		HORIZ_IF( data & 0x10 );
+		break;
+	
+	case 429:
+		PRG_32K( data >> 2 );
+		map.chr = (submapper != 2) ? data : (data & 3) | ((data & 0x0C) == 0x0C ? 4 : 0);
+		break;
+	
+	case 435:
+	case 449: {
+		int const is_435 = (nes_cart_mapper_code( m->cart ) == 435);
+		int const nrom   = addr & (is_435 ? 0x200 : 0x80);
+		prg = (addr >> 2 & 0x1F) | (addr >> 3 & 0x20) | (addr >> 4 & 0x40);
+		if ( !nrom )
+			PRG_16K_16K( prg, prg | 7 );
+		else if ( is_435 == (addr & 1) )
+			PRG_16K( prg );
+		else
+			PRG_32K( prg >> 1 );
+		HORIZ_IF( addr & 2 );
+		if ( is_435 )
+		{
+			map.chr_locked = nrom;
+			map.open       = !nrom && (addr & (submapper == 1 ? 1 : 0x400)) && (jumpers & 1);
+			break;
+		}
+		map.chr        = data;
+		map.chr_locked = nrom && submapper == 0;
+		map.jumper_mask = (submapper == 0 && (addr & 0x200)) ? 0x0F : (submapper == 2 && (reg & 1)) ? 3 : 0;
+		map.jumpers     = jumpers & map.jumper_mask;
+		break;
+	}
+	
+	case 438: {
+		int const mask = (submapper == 1) ? prg_count - 9 : ~0;
+		if ( submapper == 1 && (jumpers & 1) ) /* the UNROM game at the end, with RAM */
+		{
+			PRG_16K_16K( prg_count - 8 + (data & 7), -1 );
+			map.chr        = -1;
+			map.nametables = nt_vert;
+			break;
+		}
+		if ( addr & 1 )
+			PRG_32K( addr >> 2 & mask >> 1 );
+		else
+			PRG_16K( addr >> 1 & mask );
+		map.chr  = data >> 1;
+		map.open = submapper == 0 && (addr & 0x1A0) == 0x80 && (jumpers & 1);
+		HORIZ_IF( data & 1 );
+		break;
+	}
+	
+	case 439:
+		prg = reg >> 1 & ~7;
+		PRG_16K_16K( prg | (data & 7), prg | 7 );
+		HORIZ_IF( data & 0x80 );
+		break;
+	
+	case 453:
+		if ( data & 0x40 )
+		{
+			PRG_32K( (data >> 3 & 0x18) | (data & 7) );
+			ONE_IF( !(data & 0x10) );
+		}
+		else
+		{
+			prg = data >> 2 & 0x38;
+			PRG_16K_16K( prg | (data & 7), prg | 7 );
+			HORIZ_IF( data & 0x10 );
+		}
+		break;
+	
+	case 454:
+		prg = (addr >> 3 & 0x20) | (addr >> 2 & 0x1F);
+		if ( addr & 0x100 )
+			PRG_16K_16K( (prg & ~(addr & 1) & ~7) | data, prg | 7 );
+		else
+			PRG_16K_16K( prg & ~(addr & 1), (prg | (addr & 1)) & ((addr & 0x80) ? ~0 : 0x20) );
+		map.chr_locked = addr & 0x80;
+		HORIZ_IF( addr & 2 );
+		break;
+	
+	case 459:
+		if ( addr & 4 )
+			PRG_32K( addr >> 5 );
+		else
+			PRG_16K_16K( addr >> 4 & ~1, addr >> 4 | 7 );
+		map.chr = ((addr & 3) | (addr >> 2 & 4) | (addr >> 4 & 8)) & ((addr & 8) ? 0x0F : 8);
+		HORIZ_IF( addr & 0x100 );
+		break;
+	
+	case 462:
+		if ( reg & 0x40 )
+		{
+			PRG_32K( (reg >> 3 & ~7) | (data & 7) );
+			ONE_IF( data & 0x10 );
+		}
+		else
+		{
+			prg = reg >> 2 & ~7;
+			PRG_16K_16K( prg | (data & 7), prg | 7 );
+			HORIZ_IF( !(reg & 0x10) );
+		}
+		break;
+	
+	case 464:
+		if ( addr & 0x40 )
+			PRG_32K( addr >> 8 );
+		else
+			PRG_16K( addr >> 7 );
+		map.chr = addr & 0x1F;
+		HORIZ_IF( addr & 0x20 );
+		break;
+	
+	case 477:
+		if ( data & 0x0E )
+			PRG_16K_16K( -1, data );
+		else
+			PRG_32K( data >> 1 );
+		map.chr = data;
+		break;
+	
+	case 481:
+		prg = data >> 4 & ~7;
+		PRG_16K_16K( prg | (data & 7), prg | 7 );
+		break;
+	
+	case 482:
+		if ( data & 0x80 )
+			PRG_16K( data & 0x3F );
+		else
+			PRG_32K( data >> 1 & 0x1F );
+		HORIZ_IF( data & 0x40 );
+		break;
+	
+	case 485:
+		if ( data & 0x20 )
+			PRG_16K( reg << 5 | (data & 0x1F) );
+		else
+			PRG_32K( reg << 4 | (data >> 1 & 0x0F) );
+		if ( data & 0x40 )
+			map.nametables = (data & 0x80) ? nt_one : nt_vert;
+		else
+			map.nametables = (data & 0x80) ? nt_horiz : nt_zero;
+		break;
+	
+	case 488:
+		if ( addr & 4 )
+			PRG_32K( addr );
+		else
+			PRG_16K( addr << 1 | (addr >> 4 & 1) );
+		map.chr = addr;
+		if ( addr & 0x100 )
+		{
+			map.jumper_mask = 0x0F;
+			map.jumpers     = jumpers & 0x0F;
+		}
+		break;
+	
+	case 489: {
+		static uint8_t const nametables [4] = { nt_mostly_zero, nt_vert, nt_horiz, nt_one };
+		if ( (data & 0x1F) == 2 )
+			PRG_32K( data >> 1 );
+		else
+			PRG_16K( data );
+		map.chr        = data;
+		map.nametables = nametables [data >> 6];
+		break;
+	}
+	
+	case 491:
+		if ( addr & 8 )
+			PRG_16K( addr );
+		else
+			PRG_32K( addr >> 1 );
+		map.chr = data;
+		HORIZ_IF( addr & 0x10 );
+		break;
+	
+	case 492:
+		if ( addr & 0x20 )
+			PRG_32K( addr >> 4 );
+		else
+			PRG_16K( addr >> 3 );
+		map.chr = (addr >> 1 & 3) | (addr >> 2 & 0x0C);
+		HORIZ_IF( addr & 1 );
+		break;
+	
+	case 494:
+	case 628:
+		prg = addr >> 2;
+		if ( !(addr & (nes_cart_mapper_code( m->cart ) == 494 ? 0x100 : 0x200)) )
+		{
+			PRG_16K_16K( prg, prg | 7 );
+			map.open = nes_cart_mapper_code( m->cart ) == 494 && (addr & jumpers & 1);
+		}
+		else if ( addr & 1 )
+			PRG_16K( prg );
+		else
+			PRG_32K( prg >> 1 );
+		map.chr = (nes_cart_mapper_code( m->cart ) == 494) ? (addr >> 5 & 7) | (addr >> 1 & 8) :
+				(addr >> 6 & 4) | (addr >> 5 & 3);
+		HORIZ_IF( addr & 2 );
+		break;
+	
+	case 500:
+		PRG_16K_16K( reg << 3 | (data & 7), reg << 3 | 7 );
+		HORIZ_IF( !(s->regs [1] & 1) );
+		break;
+	
+	case 501:
+		PRG_32K( (reg << 2) + (data & 7) );
+		ONE_IF( data & 0x10 );
+		break;
+	
+	case 502: {
+		int const mode = s->regs [1];
+		int const mask = (8 << (mode >> 4 & 3)) - 1;
+		if ( mode & 6 )
+			PRG_32K( (reg << 2) + (data & mask >> 1) );
+		else
+			PRG_16K_16K( (reg << 3) + (data & mask), (reg << 3) + mask );
+		HORIZ_IF( !(mode & 1) );
+		if ( mode & 2 )
+			ONE_IF( data & 0x10 );
+		break;
+	}
+	
+	case 541:
+		if ( addr & 2 )
+			PRG_16K( addr >> 2 );
+		else
+			PRG_32K( addr >> 3 );
+		HORIZ_IF( !(addr & 1) );
+		break;
+	
+	case 549: /* without the sound of a disk system */
+		PRG_32K( 2 );
+		map.prg_6000 = addr >> 2 | (addr >> 3 & 4);
+		break;
+	
+	case 564:
+		PRG_32K( data );
+		HORIZ_IF( data & 0x10 );
+		if ( data & 0x20 )
+			ONE_IF( data & 0x10 );
+		break;
+	
+	case 573: {
+		int const mask = (addr & 2) ? 0x0F : 7;
+		prg = addr << 3 & 0x18 & ~mask;
+		PRG_16K_16K( prg | (data & mask), prg | mask );
+		map.open = (addr & 0x10) && prg_count > 8;
+		break;
+	}
+	
+	case 574:
+		prg = addr >> 2;
+		if ( addr & 0x40 )
+			PRG_32K( (prg & ~7) | (data & 7) );
+		else
+			PRG_32K( (prg & ~3) | (((addr & 0x20) ? data : addr) & 3) );
+		HORIZ_IF( data & 0x10 );
+		if ( addr & 0x60 )
+			ONE_IF( data & 0x10 );
+		break;
+	
+	case 575:
+		if ( (addr & 6) == 6 )
+			PRG_32K( addr >> 1 );
+		else
+			PRG_16K( addr );
+		map.chr = addr;
+		HORIZ_IF( addr & 8 );
+		break;
+	
+	case 576:
+		if ( addr & 0x100 )
+			PRG_16K( addr >> 4 );
+		else
+			PRG_32K( addr >> 5 );
+		map.chr = addr;
+		HORIZ_IF( addr & 0x200 );
+		break;
+	
+	case 577:
+		PRG_16K( addr );
+		map.chr  = addr >> 1;
+		map.open = addr & jumpers << 4 & 0x30;
+		break;
+	
+	case 579:
+		prg = addr >> 2 & 0x1F;
+		if ( addr & 0x200 )
+			PRG_16K_16K( prg, prg | 7 );
+		else if ( addr & 1 )
+			PRG_32K( prg >> 1 );
+		else
+			PRG_16K( prg );
+		map.chr_locked = addr & 0x80;
+		HORIZ_IF( addr & 2 );
+		break;
+	
+	case 580:
+		if ( addr & 1 )
+		{
+			PRG_32K( addr >> 5 );
+			map.chr = (addr >> 3 & ~3) | (addr >> 2 & 3);
+		}
+		else
+		{
+			PRG_16K( addr >> 4 );
+			map.chr = (addr >> 3 & ~1) | (addr >> 2 & 1);
+		}
+		HORIZ_IF( addr & 2 );
+		break;
+	
+	case 581:
+		prg = (addr >> 1 & 0x20) | (addr & 0x1F);
+		if ( addr & 0x20 )
+			PRG_32K( prg >> 1 );
+		else
+			PRG_16K_16K( prg, prg | 7 );
+		map.chr_locked = addr & 0x20;
+		HORIZ_IF( addr & 0x80 );
+		break;
+	
+	case 583:
+		prg = (addr & ~0x0F) | (addr << 3 & 8);
+		if ( addr & 0x20 )
+		{
+			PRG_32K( (prg >> 1 & ~7) | (data & 7) );
+			ONE_IF( data & 0x10 );
+		}
+		else
+		{
+			int const half = (addr & 0x18) == 0x18;
+			int const mask = half ? 3 : 7;
+			PRG_16K_16K( prg | (data & mask), prg | mask );
+			HORIZ_IF( half );
+		}
+		break;
+	
+	case 585:
+	case 624:
+		if ( (addr & 1) == (nes_cart_mapper_code( m->cart ) == 585) )
+			PRG_32K( addr >> 2 );
+		else
+			PRG_16K( addr >> 1 );
+		map.chr = addr >> 1;
+		HORIZ_IF( !(addr & 0x10) );
+		if ( nes_cart_mapper_code( m->cart ) == 585 )
+			map.open = addr & jumpers << 5 & 0x60;
+		else if ( addr & 0x20 )
+		{
+			map.jumper_mask = 0x0F;
+			map.jumpers     = jumpers & 0x0F;
+		}
+		break;
+	
+	case 586:
+		if ( addr & 8 )
+			PRG_16K( addr );
+		else
+			PRG_32K( addr >> 1 );
+		map.chr = addr;
+		HORIZ_IF( !(addr & 8) );
+		break;
+	
+	case 589:
+		if ( addr & 0x20 )
+			PRG_16K_16K( (addr >> 1 & 8) | (data & 7), (addr >> 1 & 8) | 7 );
+		else
+			PRG_16K( 0x10 | (addr >> 1 & 7) );
+		HORIZ_IF( addr & 1 );
+		break;
+	
+	case 590:
+		if ( data & 8 )
+			PRG_32K( data >> 1 );
+		else
+			PRG_16K( data );
+		map.chr = data;
+		break;
+	
+	case 591:
+		if ( (addr & 0x0C) == 0x0C )
+			PRG_32K( addr >> 2 );
+		else
+			PRG_16K( addr >> 1 );
+		map.chr = addr;
+		HORIZ_IF( !(addr & 8) );
+		break;
+	
+	case 592:
+		if ( submapper == 1 )
+			PRG_32K( data );
+		else
+			PRG_16K( data );
+		map.chr = data;
+		HORIZ_IF( data & 8 );
+		break;
+	
+	case 599: {
+		int const large = prg_count >= 32;
+		int const cnrom = addr & 0x400;
+		int const high  = !cnrom ? 0 : large ? 0x20 : 0x10;
+		prg = high | (addr >> 2 & (cnrom ? 7 : large ? 0x1F : 0x0F));
+		if ( !(addr & 0x80) )
+			PRG_16K_16K( prg, high );
+		else if ( addr & 1 )
+			PRG_32K( prg >> 1 );
+		else
+			PRG_16K( prg );
+		map.chr  = cnrom ? (addr >> 6 & ~3) | (data & 3) : -1;
+		map.open = large && (addr & 0x600) == 0x200 && (jumpers & 1);
+		HORIZ_IF( addr & 2 );
+		break;
+	}
+	
+	case 603:
+		PRG_16K( addr >> 2 );
+		map.chr = addr;
+		break;
+	
+	case 606:
+		if ( reg & 0x80 )
+		{
+			PRG_32K( (reg >> 2 & 8) | (reg >> 4 & 4) | (data & 3) );
+			ONE_IF( data & 0x10 );
+		}
+		else
+		{
+			prg = (reg >> 1 & 0x10) | (reg >> 3 & 8);
+			PRG_16K_16K( prg | (data & 7), prg | 7 );
+			HORIZ_IF( data & 0x10 );
+		}
+		break;
+	
+	case 607:
+		if ( reg & 0x10 )
+			PRG_16K_16K( (reg << 3 & ~7) | (data & 7), reg << 3 | 7 );
+		else
+			PRG_32K( (reg << 3 & 4) | (data >> 1 & 3) );
+		map.open = reg & 0x0C;
+		HORIZ_IF( reg & 0x20 );
+		break;
+	
+	case 608:
+		PRG_16K_16K( addr << 3 | (data & 7), addr << 3 | 7 );
+		HORIZ_IF( !(addr & 4) );
+		break;
+	
+	case 610:
+		if ( reg & 0x10 )
+			PRG_16K( reg << 1 );
+		else
+			PRG_32K( reg );
+		map.chr = reg << 2 | (data & 3);
+		HORIZ_IF( reg & 8 );
+		break;
+	
+	case 611:
+		if ( (addr & 0x0C) == 0x0C )
+			PRG_32K( addr >> 3 );
+		else
+			PRG_16K( addr >> 2 );
+		map.chr = (addr >> 1 & 4) | (addr & 3);
+		break;
+	
+	case 612:
+		PRG_16K_16K( jumpers << 3 | (data & 7), jumpers << 3 | 7 );
+		break;
+	
+	case 619:
+		if ( addr & 0x1000 )
+			PRG_16K( addr >> 6 );
+		else
+			PRG_32K( addr >> 7 );
+		map.chr = addr;
+		HORIZ_IF( addr & 0x2000 );
+		break;
+	
+	case 622:
+		prg = (addr >> 2 & 8) | (addr & 7);
+		if ( addr & 0x10 )
+			PRG_32K( prg >> 1 );
+		else
+			PRG_16K( prg );
+		map.chr = prg;
+		HORIZ_IF( addr & 8 );
+		break;
+	
+	case 623:
+		if ( reg & 8 )
+			PRG_16K_16K( data & 0x0F, (data & 0x0F) | 7 );
+		else
+			PRG_32K( data >> 1 );
+		break;
+	
+	case 625:
+		prg = (data >> 1 & 0x40) | (addr << 5 & 0x20) | (data & 0x1F);
+		if ( prg & 0x40 )
+			prg ^= 0x20;
+		if ( addr & 8 )
+			PRG_16K_16K( prg, prg | 7 );
+		else if ( data & 0x20 )
+			PRG_16K( prg );
+		else
+			PRG_32K( prg >> 1 );
+		HORIZ_IF( !(data & 0x40) );
+		break;
+	
+	case 626:
+		if ( addr & 0x200 )
+			PRG_32K( addr );
+		else
+			PRG_16K( addr << 1 | (addr >> 8 & 1) );
+		HORIZ_IF( addr & 0x80 );
+		break;
+	
+	case 627:
+		if ( addr & 0x40 )
+			PRG_32K( addr >> 3 );
+		else
+			PRG_16K( addr >> 2 );
+		map.chr = (addr >> 1 & 0x1C) | (addr & 3);
+		HORIZ_IF( addr & 0x80 );
+		break;
+	
+	case 632:
+		prg = addr >> 1 & ~7;
+		PRG_16K_16K( prg | (data & 7), prg | 7 );
+		break;
+	
+	case 633: {
+		int const mask = (data == 0x32) ? 3 : 7;
+		prg = data >> 1 & ~mask;
+		PRG_16K_16K( prg | (data & mask), prg | mask );
+		HORIZ_IF( data & 0x20 );
+		break;
+	}
+	
+	case 634:
+		if ( data & 0x80 )
+			PRG_32K( data >> 4 );
+		else
+			PRG_16K( data >> 4 );
+		map.chr = data;
+		HORIZ_IF( data & 1 );
+		break;
+	
+	case 636:
+		PRG_32K( (data >> 1 & 0x0F) | (data >> 3 & 0x10) );
+		break;
+	
+	case 639:
+		PRG_32K( addr << 2 | (data >> 4 & 3) );
+		map.chr = addr << 2 | (data & 3);
+		HORIZ_IF( addr & 4 );
+		break;
+	}
+	
+	set_prg_bank( m, 0x8000, bank_16k, map.low );
+	set_prg_bank( m, 0xC000, bank_16k, map.high );
+	if ( m->cart->chr_size > 0x2000 && map.chr >= 0 )
+		map.chr %= m->cart->chr_size / 0x2000;
+	set_chr_bank( m, 0, bank_8k, (map.chr < 0) ? m->cart->chr_size / 0x2000 : map.chr );
+	protect_chr_ram( m, map.chr_locked );
+	switch ( map.nametables )
+	{
+	case nt_vert:        mirror_vert( m ); break;
+	case nt_horiz:       mirror_horiz( m ); break;
+	case nt_zero:        mirror_single( m, 0 ); break;
+	case nt_one:         mirror_single( m, 1 ); break;
+	case nt_mostly_zero: mirror_manual( m, 0, 0, 0, 1 ); break;
+	case nt_header:      MIRROR_HV( m, !(nes_cart_mirroring( m->cart ) & 1) ) break;
+	}
+	
+	if ( map.prg_6000 >= 0 )
+		set_prg_bank( m, 0x6000, bank_8k, map.prg_6000 );
+	
+	switch ( nes_cart_mapper_code( m->cart ) )
+	{
+	case 381:
+	case 435:
+	case 459:
+	case 464:
+	case 481:
+	case 627:
+		ENABLE_SRAM( m, 1, 0 );
+		break;
+	
+	case 482: /* all of PRG gives what the jumpers are at */
+		if ( (addr & 3) == 3 )
+			memset( map_prg_image( m ), jumpers & 7, 0x8000 );
+		break;
+	
+	case 500:
+	case 501:
+	case 502:
+		set_prg_bank( m, 0x7000, bank_4k, 0 );
+		break;
+	}
+	
+	if ( map.open )
+		map_open_bus( m );
+	else if ( map.jumper_mask | map.jumpers )
+		map_jumpers( m, map.jumper_mask, map.jumpers );
+}
+
+static void latch_board_write( nes_mapper_t* m, nes_time_t time, nes_addr_t new_addr, int new_data )
+{
+	latch_board_state_t* const s = &m->u.latch_board.s;
+	int const addr = s->addr [1] << 8 | s->addr [0];
+	int const data = s->data;
+	int const rom  = nes_cpu_get_code( &m->emu->cpu, new_addr ) [0];
+	int locked = 0; /* address stays */
+	(void) time;
+	
+	switch ( nes_cart_mapper_code( m->cart ) )
+	{
+	case 265: locked = addr & 0x2000; break;
+	case 277:
+		if ( data & 0x20 )
+			return;
+		break;
+	
+	case 336:
+		if ( m->cart->submapper == 1 )
+			new_data = rom & (new_data | 8);
+		break;
+	
+	case 341: locked = m->cart->submapper == 1 && (new_addr & 0xF0) != 0xA0; break;
+	case 343: new_data &= rom; break;
+	
+	case 363:
+		locked = (addr & 0x10) || !(new_addr & 0x10);
+		new_data &= rom;
+		break;
+	
+	case 400:
+	case 541:
+		if ( new_addr < 0xC000 )
+			return;
+		break;
+	
+	case 402: /* the bank at $6000 is kept */
+		if ( (new_addr & 0x840) == 0x800 )
+			s->regs [0] = (uint8_t) (((new_addr << 1 & 0x3F) | 3) + 1);
+		break;
+	
+	case 409:
+		if ( (new_addr & 0xF000) != 0xC000 )
+			return;
+		break;
+	
+	case 439:
+		if ( !(s->regs [0] & 0x80) )
+			new_data = (data & ~7) | (new_data & 7);
+		break;
+	
+	case 453:
+		if ( data & 0xE0 )
+			new_data = (data & 0xE0) | (new_data & 0x1F);
+		break;
+	
+	case 454:
+		locked = addr & 0x100;
+		if ( locked )
+			new_data &= 7;
+		break;
+	
+	case 462:
+		if ( (new_addr & 0xE000) == 0xA000 )
+		{
+			s->regs [0] = (uint8_t) new_data;
+			latch_board_apply_mapping( m );
+			return;
+		}
+		break;
+	
+	case 477: new_data = rom & (new_data | ((data & 8) ? 0x0F : 0)); break;
+	
+	case 564:
+		if ( data & 0x20 )
+		{
+			int const kept = (data & 8) ? 0x28 : 0x2C;
+			new_data = (data & kept) | (new_data & ~kept);
+		}
+		break;
+	
+	case 573:
+		locked = addr & 0x20;
+		new_data &= rom;
+		break;
+	
+	case 574:
+		if ( addr & 0x80 )
+			new_addr = (addr & ~3) | (new_addr & 3);
+		break;
+	
+	case 579:
+		if ( addr & 0x200 )
+			new_addr = (addr & ~0x1C) | (new_addr & 0x1C);
+		break;
+	
+	case 581:
+		if ( !(addr & 0x20) || (new_addr & 0x20) )
+			new_addr = (new_addr & ~0xC0) | (addr & 0xC0);
+		break;
+	
+	case 583: locked = (addr & 0x80) || !(new_addr & 0x80); break;
+	case 589: locked = !(data & 8) || (new_data & 8); break;
+	case 599: locked = addr & 0x4000; break;
+	case 608: locked = (new_addr & 0x18) != 8; break;
+	
+	case 625:
+		locked = addr & 8;
+		if ( locked )
+			new_data = (data & ~7) | (new_data & 7);
+		break;
+	
+	case 632:
+		locked = (addr & 0x40) || !(new_addr & 0x40);
+		new_data &= rom;
+		break;
+	
+	case 639: locked = (addr & 0x20) || !(new_addr & 0x20); break;
+	}
+	
+	if ( !locked )
+	{
+		s->addr [0] = (uint8_t) new_addr;
+		s->addr [1] = (uint8_t) (new_addr >> 8);
+	}
+	s->data = (uint8_t) new_data;
+	latch_board_apply_mapping( m );
+}
+
+/* Where the registers below $8000 are, or 0 */
+static nes_addr_t latch_board_registers( nes_mapper_t const* m )
+{
+	switch ( nes_cart_mapper_code( m->cart ) )
+	{
+	case 301:
+	case 343:
+	case 485:
+	case 610:
+	case 623: return 0x5000;
+	
+	case 400:
+	case 439:
+	case 500:
+	case 501:
+	case 502:
+	case 606:
+	case 607:
+	case 636: return 0x6000;
+	case 449: return (m->cart->submapper == 2) ? 0x6000 : 0;
+	}
+	return 0;
+}
+
+static int latch_board_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	latch_board_state_t* const s = &m->u.latch_board.s;
+	nes_addr_t const registers = latch_board_registers( m );
+	int reg = 0;
+	(void) time;
+	if ( !registers || addr < registers || addr > (registers | 0x0FFF | (registers >> 1 & 0x1000)) )
+		return 0;
+	
+	switch ( nes_cart_mapper_code( m->cart ) )
+	{
+	case 400:
+		if ( addr & 0x7FF )
+			return 1;
+		reg = addr >> 11 & 3;
+		break;
+	
+	case 439: reg = addr & 1; break;
+	
+	case 500:
+	case 501:
+	case 502:
+		if ( addr >= 0x7000 || (s->regs [1] & 0x80) )
+			return 1;
+		reg = addr & 1;
+		break;
+	
+	case 606:
+		if ( s->regs [0] & 0x10 )
+			return 1;
+		break;
+	
+	case 636:
+		eeprom_write( &m->u.latch_board.s.eeprom, m->emu->sram, 0x100, data >> 2 & 1, data & 1 );
+		return 1;
+	}
+	s->regs [reg] = (uint8_t) data;
+	latch_board_apply_mapping( m );
+	return 1;
+}
+
+static int latch_board_read( nes_mapper_t* m, nes_time_t time, nes_addr_t addr )
+{
+	int const jumpers = m->u.latch_board.s.resets;
+	(void) time;
+	switch ( nes_cart_mapper_code( m->cart ) )
+	{
+	case 285:
+		if ( (addr & 0xF000) == 0x5000 )
+		{
+			/* which of the address bits is set shows how many games there are */
+			int const n     = jumpers % 24;
+			int const games = (addr & 0x80) ? 20 : (addr & 0x40) ? 16 : (addr & 0x20) ? 12 : (addr & 0x10) ? 8 : 0;
+			if ( !games )
+				return (n < 8) ? n : 0;
+			return (n >= games) ? 4 | n % games : 0;
+		}
+		break;
+	
+	case 439:
+		if ( (addr & 0xE000) == 0x6000 )
+			return jumpers;
+		break;
+	
+	case 449:
+		if ( (addr & 0xF000) == 0x5000 )
+			return jumpers;
+		break;
+	
+	case 636:
+		if ( (addr & 0xE000) == 0x6000 )
+			return m->u.latch_board.s.eeprom.out;
+		break;
+	}
+	return -1;
+}
+
+static void latch_board_reset_state( nes_mapper_t* m )
+{
+	latch_board_state_t* const s = &m->u.latch_board.s;
+	nes_addr_t const registers = latch_board_registers( m );
+	m->u.latch_board.resets = m->full_reset ? 0 : (uint8_t) (m->u.latch_board.resets + 1);
+	s->resets = m->u.latch_board.resets;
+	
+	if ( registers )
+		INTERCEPT_WRITES( m, registers, (registers == 0x5000) ? 0x1000 : 0x2000 );
+	
+	switch ( nes_cart_mapper_code( m->cart ) )
+	{
+	case 277: s->data = 8; break;
+	case 400: s->regs [3] = 0x80; break;
+	case 429: s->data = m->full_reset ? 0 : 4; break;
+	case 439: s->regs [0] = s->regs [1] = 0xFF; /* fall through */
+	case 636: INTERCEPT_READS( m, 0x6000, 0x2000 ); break;
+	case 634: s->data = 0x80; break;
+	case 285: INTERCEPT_READS( m, 0x5000, 0x1000 ); break;
+	case 449:
+		if ( m->cart->submapper == 1 )
+			INTERCEPT_READS( m, 0x5000, 0x1000 );
+		break;
+	}
+}
+
+static void latch_board_state_loaded( nes_mapper_t* m )
+{
+	m->u.latch_board.resets = m->u.latch_board.s.resets;
+}
+
+static void latch_board_init( nes_mapper_t* m )
+{
+	REGISTER_STATE( m, &m->u.latch_board.s, sizeof m->u.latch_board.s );
+	m->reset_state       = latch_board_reset_state;
+	m->apply_mapping     = latch_board_apply_mapping;
+	m->write             = latch_board_write;
+	m->write_intercepted = latch_board_write_intercepted;
+	m->read              = latch_board_read;
+	m->state_loaded      = latch_board_state_loaded;
+}
+
+/* 538: 8K banks in an order of their own. It has no sound of a disk system. */
+
+static void mapper538_apply_mapping( nes_mapper_t* m )
+{
+	static uint8_t const banks [16] = { 0, 1, 2, 1, 3, 1, 4, 1, 5, 5, 1, 1, 6, 6, 7, 7 };
+	set_prg_bank( m, 0x6000, bank_8k, m->u.bank >> 1 | 8 );
+	set_prg_bank( m, 0x8000, bank_8k, banks [m->u.bank & 0x0F] );
+	set_prg_bank( m, 0xA000, bank_8k, 14 );
+	set_prg_bank( m, 0xC000, bank_8k, 7 );
+	set_prg_bank( m, 0xE000, bank_8k, 15 );
+	mirror_vert( m );
+}
+
+static void mapper538_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	(void) time;
+	if ( (addr & 0xF000) != 0xC000 )
+		return;
+	m->u.bank = (uint8_t) data;
+	mapper538_apply_mapping( m );
+}
+
+static void mapper538_init( nes_mapper_t* m )
+{
+	REGISTER_STATE( m, &m->u.bank, 1 );
+	m->apply_mapping = mapper538_apply_mapping;
+	m->write         = mapper538_write;
+}
+
 /* Creation */
 
 static uint8_t no_state;
@@ -11928,6 +13088,94 @@ int nes_mapper_create( nes_mapper_t* m, nes_cart_t const* cart, struct nes_core*
 		case 253: init = mapper252_init; break;
 		case 254: init = mapper254_init; break;
 		case 255: init = mapper225_init; break;
+		case 261:
+		case 265:
+		case 271:
+		case 277:
+		case 285:
+		case 288:
+		case 290:
+		case 299:
+		case 300:
+		case 301:
+		case 336:
+		case 338:
+		case 340:
+		case 341:
+		case 343:
+		case 349:
+		case 363:
+		case 378:
+		case 379:
+		case 381:
+		case 385:
+		case 400:
+		case 402:
+		case 409:
+		case 415:
+		case 429:
+		case 435:
+		case 438:
+		case 439:
+		case 449:
+		case 453:
+		case 454:
+		case 459:
+		case 462:
+		case 464:
+		case 477:
+		case 481:
+		case 482:
+		case 485:
+		case 488:
+		case 489:
+		case 491:
+		case 492:
+		case 494:
+		case 500:
+		case 501:
+		case 502:
+		case 541:
+		case 549:
+		case 564:
+		case 573:
+		case 574:
+		case 575:
+		case 576:
+		case 577:
+		case 579:
+		case 580:
+		case 581:
+		case 583:
+		case 585:
+		case 586:
+		case 589:
+		case 590:
+		case 591:
+		case 592:
+		case 599:
+		case 603:
+		case 606:
+		case 607:
+		case 608:
+		case 610:
+		case 611:
+		case 612:
+		case 619:
+		case 622:
+		case 623:
+		case 624:
+		case 625:
+		case 626:
+		case 627:
+		case 628:
+		case 632:
+		case 633:
+		case 634:
+		case 636:
+		case 639: init = latch_board_init; break;
+		case 517: init = mapper002_init; break;
+		case 538: init = mapper538_init; break;
 		default: break;
 	}
 	

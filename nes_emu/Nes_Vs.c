@@ -238,7 +238,7 @@ void nes_vs_identify( nes_vs_t* vs, uint8_t const* header, unsigned* mapper,
 		nes_vs_2c03,   nes_vs_2c03,   nes_vs_2c03,   nes_vs_2c03
 	};
 	int const nes20  = (header [7] & 0x0C) == 0x08;
-	int const code   = (*mapper >> 8 & 0xF0) | (*mapper >> 4 & 0x0F);
+	int const code   = (*mapper >> 8 & 0xF00) | (*mapper >> 8 & 0xF0) | (*mapper >> 4 & 0x0F);
 	int const marked = (*mapper >> 8 & 3) == 1;
 	uint32_t hash [2];
 	unsigned i;

@@ -88,6 +88,8 @@ static int32_t chr_ram_size( nes_cart_t const* cart, uint8_t const* in )
 		case 119: return 0x2000;
 		case 181:
 		case 185: return 0x2000; /* stands in for the disabled ROM */
+		case 438: return (cart->submapper == 1) ? 0x2000 : 0;
+		case 599: return 0x2000; /* for one of the games */
 		}
 		return 0;
 	}
@@ -128,6 +130,7 @@ int nes_cart_eeprom_size( nes_cart_t const* cart )
 	case 157: return 0x200;
 	case 159: return 0x80;
 	case 164: return 0x200;
+	case 636: return 0x100;
 	}
 	return 0;
 }
@@ -234,11 +237,10 @@ nes_err_t nes_cart_load_ines( nes_cart_t* cart, const void* data, size_t size, i
 	{
 		/* NES 2.0: bytes 8 to 15 are part of the format, and byte 15 names
 		the default input device, so it says nothing about the mapper
-		number. Byte 8 holds the mapper number's bits above 7, none of
-		which a supported mapper has, and byte 9 the bits above 7 of the
-		two bank counts; a count of 0xF00 and up is a size no cartridge
-		here comes in. */
-		if ( (in [8] & 0x0F) || (in [9] & 0x0F) == 0x0F || (in [9] & 0xF0) == 0xF0 )
+		number. Byte 8 holds the mapper number's bits above 7, and byte 9
+		the bits above 7 of the two bank counts; a count of 0xF00 and up is
+		a size no cartridge here comes in. */
+		if ( (in [9] & 0x0F) == 0x0F || (in [9] & 0xF0) == 0xF0 )
 			return "Unsupported mapper";
 		prg_size |= (in [9] & 0x0F) << 8;
 		chr_size |= (in [9] & 0xF0) << 4;
@@ -259,6 +261,8 @@ nes_err_t nes_cart_load_ines( nes_cart_t* cart, const void* data, size_t size, i
 		return "Truncated file";
 	
 	cart->mapper = flags2 * 0x100 + flags;
+	if ( (flags2 & 0x0C) == 0x08 )
+		cart->mapper |= (in [8] & 0x0Fu) << 16;
 	cart->submapper = ((flags2 & 0x0C) == 0x08) ? in [8] >> 4 : 0;
 	
 	is_copier = NES_CART_IS_COPIER( nes_cart_mapper_code( cart ) );

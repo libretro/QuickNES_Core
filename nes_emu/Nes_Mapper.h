@@ -529,6 +529,24 @@ typedef struct smc_mapper
 	nes_time_t last_time;
 } smc_mapper_t;
 
+/* A latch, and what else some boards with one have */
+typedef struct latch_board_state
+{
+	uint8_t addr [2];    /* low byte, high byte */
+	uint8_t data;
+	uint8_t resets;      /* how many there were, for boards that count them */
+	uint8_t regs [4];
+	eeprom_state_t eeprom;
+} latch_board_state_t;
+
+NES_STATIC_ASSERT( latch_board_state_size_check, sizeof (latch_board_state_t) == 16 );
+
+typedef struct latch_board
+{
+	latch_board_state_t s;
+	uint8_t resets;      /* kept over a reset */
+} latch_board_t;
+
 typedef struct m178_state
 {
 	uint8_t regs [4];
@@ -624,6 +642,7 @@ struct nes_mapper
 		mapper015_state_t m015;
 		m164_state_t m164;
 		m178_mapper_t m178;
+		latch_board_t latch_board;
 		smc_mapper_t smc;
 		m096_state_t m096;
 		namco106_mapper_t namco106;

@@ -184,6 +184,9 @@ static void cpu_write( nes_core_t* core, nes_addr_t addr, int data, nes_time_t t
 			core->vt.write_ppu( &core->mapper, addr, data );
 			return;
 		}
+		/* bit 14 of an address, which the NES doesn't have */
+		if ( (addr & 7) == 6 && core->vt.write_ppu && !core->ppu.st.second_write )
+			core->mapper.u.vt.s.vram_planes = data >> 6 & 1;
 #endif
 		if ( (addr & 7) == 7 )
 			cpu_write_2007( core, data );

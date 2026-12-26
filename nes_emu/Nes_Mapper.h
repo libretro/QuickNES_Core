@@ -120,7 +120,7 @@ typedef struct vt_state
 	uint8_t  serial_step;
 	uint8_t  serial_command;
 	uint8_t  serial_out;  /* 0 or 1 */
-	uint8_t  unused;
+	uint8_t  vram_planes; /* 1 if $2007 reads the last two of four */
 } vt_state_t;
 
 NES_STATIC_ASSERT( vt_state_size_check, sizeof (vt_state_t) == 106 );

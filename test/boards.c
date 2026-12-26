@@ -4349,6 +4349,69 @@ static int shows(unsigned bits, unsigned bg0, unsigned bg1, unsigned bg_low, uns
    return ok;
 }
 
+/* The first byte of each plane of tile 'mode', as $2007 has them, to $41-$44 */
+static void planes_code(void)
+{
+   unsigned i;
+   for (i = 0; i < 4; i++)
+   {
+      ppu_addr(((i & 2) ? 0x5800 : 0x1800) + (mode & 0x3F) * 16 + (i & 1) * 8);
+      op_abs(0xAD, 0x2007);
+      op_abs(0xAD, 0x2007);
+      op(0x85, 0x41 + i);
+   }
+   i = CODE + pc;
+   op_abs(0x4C, i);
+}
+
+static void test_planes(void)
+{
+   static const struct
+   {
+      case_t t;
+      unsigned long addr;
+      int planes, wide_bus;
+   } modes[] = {
+#define VT_CASE(name, bits, addr, planes, wide) \
+      { { name, 256, 0, 16, 128, { { 0x2014, 0x25 }, { 0x2018, 0x13 }, { 0x2010, bits } }, \
+         { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 }, addr, planes, wide }
+      VT_CASE("256: $2007 reads two planes",       0x80, 0x49400, 0, 0),
+      VT_CASE("256: or four",                      0x86, 0x92800, 1, 0),
+      VT_CASE("256: of a bank of its own",         0x9E, 0x95800, 1, 0),
+      VT_CASE("256: that alternate",               0xC6, 0x92800, 1, 1)
+#undef VT_CASE
+   };
+   unsigned i, k;
+   own_code    = planes_code;
+   solid_tiles = 1;
+   console     = 9;
+   for (i = 0; i < sizeof(modes) / sizeof(modes[0]); i++)
+   {
+      int ok = 1;
+      for (mode = 0; mode < 16 && ok; mode++)
+      {
+         unsigned const color = color_at(modes[i].addr + mode * (modes[i].planes ? 32 : 16),
+               modes[i].planes, modes[i].wide_bus);
+         unsigned const bits = (color & 3) | (modes[i].planes ? color >> 3 & 12 : (color & 3) << 2);
+         ok = play(&modes[i].t);
+         for (k = 0; k < 4; k++)
+         {
+            unsigned const want = (bits >> k & 1) ? 0xFF : 0;
+            if (ok && ram(0x41 + k) != want)
+            {
+               printf("  plane %u of tile $%02X is $%02X, not $%02X\n", k, mode, ram(0x41 + k), want);
+               ok = 0;
+            }
+         }
+         c.unload_game();
+      }
+      check(ok, modes[i].t.name);
+   }
+   console     = 0;
+   solid_tiles = 0;
+   own_code    = NULL;
+}
+
 static void test_more_colors(void)
 {
    /* where the tiles are: 16 bytes each, or 32 with four planes */
@@ -4860,6 +4923,7 @@ int main(int argc, char **argv)
    test_games();
    test_console_chips();
    test_more_colors();
+   test_planes();
    test_boards_that_watch();
    test_counted_writes();
    test_dual();

@@ -114,7 +114,11 @@ ptrdiff_t nes_vt_chr_offset( nes_ppu_t const* ppu, unsigned addr )
 	int const mode   = ppu->emu->vt.video.mode;
 	int const planes = mode & (nes_vt_bg_planes | nes_vt_sprite_planes);
 	int const banks  = mode & (nes_vt_bg_banks | nes_vt_sprite_banks);
-	return tile_offset( ppu, addr, banks ? ppu->emu->vt.video.vram_bank : -1, planes ) + (addr & 0x0F);
+	ptrdiff_t const tile = tile_offset( ppu, addr, banks ? ppu->emu->vt.video.vram_bank : -1, planes );
+	int const others = planes ? ppu->emu->mapper.u.vt.s.vram_planes : 0;
+	if ( planes && (mode & nes_vt_wide_bus) )
+		return tile + (addr & 0x0F) * 2 + others;
+	return tile + (addr & 0x0F) + others * nes_ppu_bytes_per_tile;
 }
 
 /* Four pixels of a line; those of two lines are in each word */

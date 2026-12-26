@@ -1,6 +1,8 @@
 /* Nes_Emu 0.7.0. http://www.slack.net/~ant/ */
 
 #include "Nes_Emu.h"
+#include <stdlib.h>
+#include <retro_endianness.h>
 
 /* Copyright (C) 2004-2006 Shay Green. This module is free software; you
 can redistribute it and/or modify it under the terms of the GNU Lesser
@@ -182,6 +184,35 @@ void nes_emu_init( nes_emu_t* e )
 	e->extra_fade_sound_in = 0;
 	e->extra_fade_sound_out = 0;
 	e->extra_sound_buf_changed_count = 0;
+	e->second = NULL;
+}
+
+static nes_err_t start_cart( nes_emu_t*, nes_cart_t const* );
+
+/* The second half has a linear mono buffer, whatever the first has */
+static nes_err_t open_second( nes_emu_t* e )
+{
+	nes_emu_t* second;
+	nes_err_t err;
+	if ( !(e->second = (nes_emu_second_t*) malloc( sizeof *e->second )) )
+		return "Out of memory";
+	e->second->pads [0] = 0;
+	e->second->pads [1] = 0;
+	second = &e->second->emu;
+	nes_emu_init( second );
+	nes_emu_set_pixels( second, e->second->pixels, nes_emu_image_width + 16 );
+	second->emu.ppu.sprite_limit = e->emu.ppu.sprite_limit;
+	second->equalizer            = e->equalizer;
+	if ( (err = nes_emu_set_sample_rate( second, e->sound_buf->sample_rate ? e->sound_buf->sample_rate : 44100, NULL )) != 0 )
+		return err;
+	nes_cart_split( &e->private_cart, &second->private_cart );
+	nes_core_join( &e->emu, &second->emu );
+	return start_cart( second, &second->private_cart );
+}
+
+nes_emu_frame_t const* nes_emu_second_frame( nes_emu_t const* e )
+{
+	return (e->second && e->emu.cart->vs.dual == nes_vs_two_screens) ? &e->second->emu.frame : NULL;
 }
 
 void nes_emu_destroy( nes_emu_t* e )
@@ -195,6 +226,13 @@ void nes_emu_destroy( nes_emu_t* e )
 
 void nes_emu_close( nes_emu_t* e )
 {
+	if ( e->second )
+	{
+		nes_emu_destroy( &e->second->emu );
+		free( e->second );
+		e->second = NULL;
+	}
+	e->emu.dual.other = NULL;
 	if ( nes_emu_cart( e ) )
 	{
 		nes_core_close( &e->emu );
@@ -230,6 +268,8 @@ static void enable_sound( nes_emu_t* e, int enabled )
 void nes_emu_set_equalizer( nes_emu_t* e, nes_emu_equalizer_t const* eq )
 {
 	e->equalizer = *eq;
+	if ( e->second )
+		nes_emu_set_equalizer( &e->second->emu, eq );
 	if ( nes_emu_cart( e ) )
 	{
 		blip_eq_t blip_eq;
@@ -249,14 +289,15 @@ void nes_emu_reset( nes_emu_t* e, int full_reset, int erase_battery_ram )
 	CLEAR_SOUND_BUF( e )
 	e->emu.nes.frame_count = 0;
 	nes_core_reset( &e->emu, full_reset, erase_battery_ram );
+	if ( e->second ) /* after the first, which says who has the RAM */
+		nes_emu_reset( &e->second->emu, full_reset, erase_battery_ram );
 }
 
-nes_err_t nes_emu_set_cart( nes_emu_t* e, nes_cart_t const* new_cart )
+static nes_err_t start_cart( nes_emu_t* e, nes_cart_t const* new_cart )
 {
 	nes_err_t err;
 	nes_emu_equalizer_t eq;
 	
-	nes_emu_close( e );
 	if ( (err = nes_core_open( &e->emu, new_cart )) != 0 )
 		return err;
 	
@@ -269,6 +310,12 @@ nes_err_t nes_emu_set_cart( nes_emu_t* e, nes_cart_t const* new_cart )
 	nes_emu_reset( e, 1, 0 );
 	
 	return 0;
+}
+
+nes_err_t nes_emu_set_cart( nes_emu_t* e, nes_cart_t const* new_cart )
+{
+	nes_emu_close( e );
+	return start_cart( e, new_cart );
 }
 
 void nes_emu_set_palette_range( nes_emu_t* e, int begin, int end )
@@ -330,12 +377,11 @@ void nes_emu_set_pen( nes_emu_t* e, int x, int y, int pressed )
 	pen [2] = (uint8_t) ((touches ? 0x80 : 0) | (pressed ? 0x40 : 0));
 }
 
-void nes_emu_emulate_frame( nes_emu_t* e, int joypad1, int joypad2 )
+static void begin_frame( nes_emu_t* e, int joypad1, int joypad2 )
 {
 	nes_emu_frame_t* const f = &e->frame;
 	nes_ppu_t* const ppu = &e->emu.ppu;
 	unsigned changed_count = e->sound_buf->channels_changed_count;
-	nes_time_t frame_len;
 	
 	if ( e->emu.cart->vs.reversed )
 	{
@@ -368,8 +414,13 @@ void nes_emu_emulate_frame( nes_emu_t* e, int joypad1, int joypad2 )
 	
 	if ( e->sound_buf->vt->samples_avail( e->sound_buf ) )
 		CLEAR_SOUND_BUF( e )
+}
+
+static void end_frame( nes_emu_t* e, nes_time_t frame_len )
+{
+	nes_emu_frame_t* const f = &e->frame;
+	nes_ppu_t* const ppu = &e->emu.ppu;
 	
-	frame_len = nes_core_emulate_frame( &e->emu );
 	e->sound_buf->vt->end_frame( e->sound_buf, frame_len, 0 );
 	
 	f->sample_count      = e->sound_buf->vt->samples_avail( e->sound_buf );
@@ -380,6 +431,37 @@ void nes_emu_emulate_frame( nes_emu_t* e, int joypad1, int joypad2 )
 	f->burst_phase       = ppu->burst_phase;
 	f->pitch             = ppu->host_row_bytes;
 	f->pixels            = ppu->host_pixels + nes_emu_frame_left;
+}
+
+void nes_emu_set_second_pads( nes_emu_t* e, int joypad1, int joypad2 )
+{
+	if ( e->second )
+	{
+		e->second->pads [0] = joypad1;
+		e->second->pads [1] = joypad2;
+	}
+}
+
+void nes_emu_emulate_frame( nes_emu_t* e, int joypad1, int joypad2 )
+{
+	nes_emu_second_t* const second = e->second;
+	begin_frame( e, joypad1, joypad2 );
+	if ( second )
+	{
+		nes_time_t frame_len;
+		char* const pixels = second->emu.host_pixels;
+		if ( !e->host_pixels )
+			second->emu.host_pixels = NULL;
+		begin_frame( &second->emu, second->pads [0], second->pads [1] );
+		second->emu.host_pixels = pixels;
+		frame_len = nes_core_emulate_two( &e->emu );
+		end_frame( e, frame_len );
+		end_frame( &second->emu, frame_len ); /* as many samples as the first */
+	}
+	else
+	{
+		end_frame( e, nes_core_emulate_frame( &e->emu ) );
+	}
 }
 
 void nes_emu_emulate_skip_frame( nes_emu_t* e, int joypad1, int joypad2 )
@@ -398,7 +480,28 @@ nes_err_t nes_emu_load_ines( nes_emu_t* e, const void* data, size_t size, int bo
 	nes_emu_close( e );
 	if ( (err = nes_cart_load_ines( &e->private_cart, data, size, borrow )) != 0 )
 		return err;
-	return nes_emu_set_cart( e, &e->private_cart );
+	if ( e->private_cart.vs.dual && (err = open_second( e )) != 0 )
+		return err;
+	return start_cart( e, &e->private_cart );
+}
+
+void nes_emu_set_vs( nes_emu_t* e, int switches, int pressed, int second_pressed )
+{
+	e->emu.port_lines [0] = (uint8_t) (NES_VS_SWITCHES_4016( switches ) | pressed);
+	e->emu.port_lines [1] = (uint8_t) NES_VS_SWITCHES_4017( switches );
+	if ( e->second )
+	{
+		e->second->emu.emu.port_lines [0] = (uint8_t) (NES_VS_SWITCHES_4016( switches ) |
+				second_pressed | nes_vs_is_second);
+		e->second->emu.emu.port_lines [1] = e->emu.port_lines [1];
+	}
+}
+
+void nes_emu_set_sprite_mode( nes_emu_t* e, int limit )
+{
+	e->emu.ppu.sprite_limit = limit;
+	if ( e->second )
+		e->second->emu.emu.ppu.sprite_limit = limit;
 }
 
 void nes_emu_save_battery_ram( const nes_emu_t* e, void* out )
@@ -412,9 +515,54 @@ void nes_emu_load_battery_ram( nes_emu_t* e, const void* in, size_t size )
 	memcpy( e->emu.sram, in, NES_MIN( size, (size_t) nes_core_sram_size ) );
 }
 
+/* A DualSystem has the size of the first half's state, then both */
+size_t nes_emu_save_state( nes_emu_t* e, void* out, size_t out_size )
+{
+	enum { size_size = 4 };
+	uint8_t* const p = (uint8_t*) out;
+	size_t first, second;
+	if ( !e->second )
+		return nes_core_save_state( &e->emu, out, out_size );
+	if ( !p )
+		return size_size + nes_core_save_state( &e->emu, NULL, 0 ) +
+				nes_core_save_state( &e->second->emu.emu, NULL, 0 );
+	if ( out_size < size_size )
+		return 0;
+	first = nes_core_save_state( &e->emu, p + size_size, out_size - size_size );
+	if ( !first )
+		return 0;
+	retro_set_unaligned_32le( p, (uint32_t) first );
+	second = nes_core_save_state( &e->second->emu.emu, p + size_size + first, out_size - size_size - first );
+	return second ? size_size + first + second : 0;
+}
+
+static nes_err_t load_both( nes_emu_t* e, uint8_t const* in, size_t size )
+{
+	enum { size_size = 4 };
+	size_t first;
+	nes_err_t err;
+	if ( size < size_size )
+		return "Truncated file";
+	first = retro_get_unaligned_32le( in );
+	in   += size_size;
+	size -= size_size;
+	if ( first > size )
+		return "Truncated file";
+	/* see that the second is fine before the first is changed */
+	if ( (err = nes_core_check_state( in + first, size - first )) != 0 ||
+			(err = nes_core_load_state( &e->emu, in, first )) != 0 ||
+			(err = nes_emu_load_state( &e->second->emu, in + first, size - first )) != 0 )
+		return err;
+	/* what each has at $6000 depended on the other */
+	e->emu.mapper.apply_mapping( &e->emu.mapper );
+	e->second->emu.emu.mapper.apply_mapping( &e->second->emu.emu.mapper );
+	return 0;
+}
+
 nes_err_t nes_emu_load_state( nes_emu_t* e, const void* in, size_t size )
 {
-	nes_err_t err = nes_core_load_state( &e->emu, in, size );
+	nes_err_t err = e->second ? load_both( e, (uint8_t const*) in, size ) :
+			nes_core_load_state( &e->emu, in, size );
 	/* an unusable snapshot leaves the emulator and its sound untouched */
 	if ( !err )
 		CLEAR_SOUND_BUF( e )
@@ -434,6 +582,8 @@ void nes_emu_write_chr( nes_emu_t* e, void const* p, int32_t count, int32_t offs
 
 void nes_emu_set_frame_rate( nes_emu_t* e, int rate )
 {
+	if ( e->second )
+		nes_emu_set_frame_rate( &e->second->emu, rate );
 	e->sound_buf->vt->clock_rate( e->sound_buf, (int32_t) ((int64_t) 1789773 * rate / 60) );
 }
 
@@ -451,6 +601,8 @@ nes_err_t nes_emu_set_sample_rate( nes_emu_t* e, int32_t rate, multi_buffer_t* n
 	if ( (err = new_buf->vt->set_sample_rate( new_buf, rate, 1200 / nes_emu_frame_rate )) != 0 )
 		return err;
 	e->sound_buf = new_buf;
+	if ( e->second && (err = nes_emu_set_sample_rate( &e->second->emu, rate, NULL )) != 0 )
+		return err;
 	e->sound_buf_changed_count = 0;
 	nes_emu_set_frame_rate( e, nes_emu_frame_rate );
 	return 0;
@@ -512,7 +664,22 @@ int32_t nes_emu_read_samples( nes_emu_t* e, short* out, int32_t out_size )
 {
 	int32_t count = e->sound_buf->vt->read_samples( e->sound_buf, out, out_size );
 	FADE_READ( e, out, (int) count, 0 )
+	if ( e->second && !out )
+		nes_emu_read_samples( &e->second->emu, NULL, out_size );
 	return count;
+}
+
+/* Both buffers have as many for a frame, as they were given the same length */
+static void mix_second( nes_emu_second_t* second, short* out, int32_t count )
+{
+	short const* const in = second->samples;
+	int32_t i;
+	count = nes_emu_read_frames( &second->emu, second->samples, count );
+	for ( i = 0; i < count * 2; i++ )
+	{
+		int const n = out [i] + in [i];
+		out [i] = (short) ((n > 0x7FFF) ? 0x7FFF : (n < -0x8000) ? -0x8000 : n);
+	}
 }
 
 int32_t nes_emu_read_frames( nes_emu_t* e, short* out, int32_t max_frames )
@@ -522,6 +689,8 @@ int32_t nes_emu_read_frames( nes_emu_t* e, short* out, int32_t max_frames )
 		FADE_READ( e, out, (int) count, 1 )
 	else
 		FADE_READ( e, out, (int) count * 2, 0 )
+	if ( e->second )
+		mix_second( e->second, out, count );
 	return count;
 }
 
@@ -531,6 +700,8 @@ void nes_emu_save_audio_buffer_state( nes_emu_t* e )
 	e->extra_fade_sound_out = e->fade_sound_out;
 	e->extra_sound_buf_changed_count = e->sound_buf_changed_count;
 	e->sound_buf->vt->save_audio_state( e->sound_buf );
+	if ( e->second )
+		nes_emu_save_audio_buffer_state( &e->second->emu );
 }
 
 void nes_emu_restore_audio_buffer_state( nes_emu_t* e )
@@ -539,4 +710,6 @@ void nes_emu_restore_audio_buffer_state( nes_emu_t* e )
 	e->fade_sound_out = e->extra_fade_sound_out;
 	e->sound_buf_changed_count = e->extra_sound_buf_changed_count;
 	e->sound_buf->vt->restore_audio_state( e->sound_buf );
+	if ( e->second )
+		nes_emu_restore_audio_buffer_state( &e->second->emu );
 }

@@ -306,6 +306,12 @@ static nes_err_t find_blocks( state_blocks_t* b, const uint8_t* in, size_t size 
 	}
 }
 
+nes_err_t nes_core_check_state( const void* in, size_t size )
+{
+	state_blocks_t b;
+	return find_blocks( &b, (const uint8_t*) in, size );
+}
+
 nes_err_t nes_core_load_state( nes_core_t* core, const void* in, size_t size )
 {
 	nes_ppu_t* const ppu = &core->ppu;

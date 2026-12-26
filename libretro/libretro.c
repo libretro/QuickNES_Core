@@ -87,6 +87,12 @@ static uint8_t video_buffer[nes_emu_image_width * (nes_emu_image_height + 16)];
 static uint8_t video_buffer[VIDEO_BUFFER_WIDTH * VIDEO_BUFFER_HEIGHT];
 #endif
 
+#if !defined(PSP) && !defined(RENDER_GSKIT_PS2)
+#define HAVE_SECOND_SCREEN
+/* Allocated for a Vs. DualSystem whose halves both have a screen */
+static uint16_t *dual_out = NULL;
+#endif
+
 static mono_buffer_t mono_buffer;
 static nes_buffer_t nes_buffer;
 static nes_effects_buffer_t effects_buffer;
@@ -568,7 +574,8 @@ static void palette_switch_set_index(int index)
  * Palette additions END
  * ======================================== */
 
-#define MAX_PLAYERS 2
+#define MAX_PLAYERS 4 /* the last two are those of the second half of a Vs. DualSystem */
+#define PORT_COUNT  2 /* of one console */
 #define NUM_TURBO_BUTTONS 2
 
 static unsigned char turbo_enabled[MAX_PLAYERS] = {0};
@@ -592,7 +599,7 @@ static unsigned char turbo_state[MAX_PLAYERS][NUM_TURBO_BUTTONS] = { {1} };
 #define DEVICE_GAMEPAD RETRO_DEVICE_SUBCLASS(RETRO_DEVICE_JOYPAD, 0)
 #define DEVICE_ZAPPER  RETRO_DEVICE_LIGHTGUN
 
-static unsigned port_devices[MAX_PLAYERS] = { DEVICE_AUTO, DEVICE_AUTO };
+static unsigned port_devices[PORT_COUNT] = { DEVICE_AUTO, DEVICE_AUTO };
 static unsigned gun_player;   /* whose light gun it is */
 static bool gun_is_pointer;
 static bool gun_has_crosshair = true;
@@ -607,7 +614,7 @@ static void plug_gun(void)
 {
    const int wanted = nes_emu_cart(emu)->gun_port;
    int port;
-   for (port = MAX_PLAYERS; port; port--)
+   for (port = PORT_COUNT; port; port--)
       if (port_devices[port - 1] == DEVICE_ZAPPER)
          break;
    if (!port && wanted && port_devices[wanted - 1] == DEVICE_AUTO)
@@ -898,6 +905,10 @@ static void close_game(void)
    if (emu)
       nes_emu_destroy(emu);
    emu        = NULL;
+#ifdef HAVE_SECOND_SCREEN
+   free(dual_out);
+   dual_out   = NULL;
+#endif
    state_size = 0;
    /* a later game gets a fresh emulator, which has to be handed its sound
     * buffer and equalizer again */
@@ -929,7 +940,7 @@ unsigned retro_api_version(void)
 
 void retro_set_controller_port_device(unsigned port, unsigned device)
 {
-   if (port >= MAX_PLAYERS)
+   if (port >= PORT_COUNT)
       return;
    port_devices[port] = device;
    if (emu && nes_emu_cart(emu))
@@ -987,6 +998,16 @@ void retro_get_system_av_info(struct retro_system_av_info *info)
    info->geometry.max_width    = nes_emu_image_width;
    info->geometry.max_height   = nes_emu_image_height;
    info->geometry.aspect_ratio = get_aspect_ratio(width, height);
+
+#ifdef HAVE_SECOND_SCREEN
+   if (dual_out)
+   {
+      /* side by side */
+      info->geometry.base_width   *= 2;
+      info->geometry.max_width    *= 2;
+      info->geometry.aspect_ratio *= 2;
+   }
+#endif
 
 #ifdef HAVE_HDPACK
    if (hdnes_active)
@@ -1061,7 +1082,7 @@ void retro_reset(void)
 }
 
 static int vs_switches;
-static int vs_coin_frames[2]; /* how long each button has been held */
+static int vs_coin_frames[4]; /* how long each button has been held */
 
 static const char *const vs_switch_keys[8] = {
    "quicknes_vs_switch_1", "quicknes_vs_switch_2", "quicknes_vs_switch_3", "quicknes_vs_switch_4",
@@ -1521,23 +1542,24 @@ static const keymap turbomap[] = {
 
 /* What is pressed besides the sticks of a Vs. System. A slot gives a pulse for
  * each coin, however long the button is held. */
-static int vs_buttons(void)
+static int vs_buttons(unsigned half)
 {
    enum { pulse = 3 }; /* frames */
    static const uint8_t slots[2] = { nes_vs_coin_1, nes_vs_coin_2 };
    int pressed = 0;
-   unsigned p;
+   unsigned slot;
 
-   for (p = 0; p < 2; p++)
+   for (slot = 0; slot < 2; slot++)
    {
+      const unsigned p = half * 2 + slot;
       if (!input_state_cb(p, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R2))
          vs_coin_frames[p] = 0;
       else if (vs_coin_frames[p] <= pulse)
          vs_coin_frames[p]++;
       if (vs_coin_frames[p] && vs_coin_frames[p] <= pulse)
-         pressed |= slots[p];
+         pressed |= slots[slot];
    }
-   if (input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L2))
+   if (input_state_cb(half * 2, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L2))
       pressed |= nes_vs_service;
    return pressed;
 }
@@ -1596,11 +1618,12 @@ static void update_input(int pads[MAX_PLAYERS])
    unsigned p;
    bool palette_prev = false;
    bool palette_next = false;
+   const unsigned players = emu->second ? MAX_PLAYERS : PORT_COUNT;
 
-   pads[0] = pads[1] = 0;
+   memset(pads, 0, MAX_PLAYERS * sizeof(*pads));
    input_poll_cb();
 
-   for (p = 0; p < MAX_PLAYERS; p++)
+   for (p = 0; p < players; p++)
    {
       unsigned bind;
       bool turbo_btn[2] = { false, false };
@@ -1681,7 +1704,9 @@ static void update_input(int pads[MAX_PLAYERS])
 
    if (nes_emu_vs_ppu(emu))
    {
-      nes_emu_set_vs(emu, vs_switches, vs_buttons());
+      const int pressed = vs_buttons(0);
+      nes_emu_set_vs(emu, vs_switches, pressed, emu->second ? vs_buttons(1) : 0);
+      nes_emu_set_second_pads(emu, pads[2], pads[3]);
       return; /* with its own palette */
    }
 
@@ -1719,36 +1744,40 @@ static void update_input(int pads[MAX_PLAYERS])
 }
 
 
-#if !defined(PSP) && !defined(RENDER_GSKIT_PS2)
 /* The image handed to the frontend. Only the part of it that is shown gets
  * filled in. */
+#ifdef HAVE_SECOND_SCREEN
 static uint16_t video_out[nes_emu_image_width * nes_emu_image_height];
-static uint16_t retro_palette[256];
 
 /* The 256-entry retro_palette only needs to be rebuilt when either
  * (a) the user picked a different palette (changes current_nes_colors,
  * which we track via palette_index), or (b) the game wrote to PPU
  * palette RAM (changes frame.palette[]). Most frames neither happens,
  * so cache and compare to skip ~256 RGB->RGB565 conversions per frame. */
-static short last_frame_palette[nes_emu_max_palette_size];
-static int last_retro_palette_index = -1;
-static bool retro_palette_initialized = false;
+typedef struct
+{
+   uint16_t colors[256];
+   short    from[nes_emu_max_palette_size];
+   int      index;
+   bool     initialized;
+} palette_cache_t;
+static palette_cache_t palette_caches[2]; /* of each screen */
 
-static void video_present(const nes_emu_frame_t *frame)
+/* Converts the part of a frame that is shown. 'pitch' is in pixels. */
+static INLINE void convert_frame(const nes_emu_frame_t *frame, palette_cache_t *cache,
+      uint16_t *out, unsigned pitch)
 {
    const unsigned left    = use_overscan_h ? 0 : 8;
    const unsigned top     = use_overscan_v ? 0 : 8;
    const unsigned width   = nes_emu_image_width  - left * 2;
    const unsigned height  = nes_emu_image_height - top  * 2;
    const uint8_t *in      = frame->pixels + frame->pitch * (ptrdiff_t)top + left;
-   uint16_t *const first  = video_out + nes_emu_image_width * top + left;
-   uint16_t *out          = first;
-   const uint16_t *const pal = retro_palette;
+   const uint16_t *const pal = cache->colors;
    unsigned y;
 
-   if ( !retro_palette_initialized
-        || palette_index != last_retro_palette_index
-        || memcmp(last_frame_palette, frame->palette, sizeof(last_frame_palette)) != 0 )
+   if ( !cache->initialized
+        || palette_index != cache->index
+        || memcmp(cache->from, frame->palette, sizeof(cache->from)) != 0 )
    {
       const nes_emu_rgb_t *const colors = current_nes_colors;
       unsigned i;
@@ -1756,14 +1785,14 @@ static void video_present(const nes_emu_frame_t *frame)
       {
          const nes_emu_rgb_t *rgb = &colors[frame->palette[i]];
 #if defined(ABGR1555)
-         retro_palette[i] = (uint16_t)(((rgb->blue & 0xf8) << 7) | ((rgb->green & 0xf8) << 2) | ((rgb->red & 0xf8) >> 3));
+         cache->colors[i] = (uint16_t)(((rgb->blue & 0xf8) << 7) | ((rgb->green & 0xf8) << 2) | ((rgb->red & 0xf8) >> 3));
 #else
-         retro_palette[i] = (uint16_t)(((rgb->red & 0xf8) << 8) | ((rgb->green & 0xfc) << 3) | ((rgb->blue & 0xf8) >> 3));
+         cache->colors[i] = (uint16_t)(((rgb->red & 0xf8) << 8) | ((rgb->green & 0xfc) << 3) | ((rgb->blue & 0xf8) >> 3));
 #endif
       }
-      memcpy(last_frame_palette, frame->palette, sizeof(last_frame_palette));
-      last_retro_palette_index = palette_index;
-      retro_palette_initialized = true;
+      memcpy(cache->from, frame->palette, sizeof(cache->from));
+      cache->index       = palette_index;
+      cache->initialized = true;
    }
 
    /* width is 256 or 240, so rows convert in whole groups of eight */
@@ -1790,8 +1819,27 @@ static void video_present(const nes_emu_frame_t *frame)
          out[x + 7] = p7;
       }
       in  += frame->pitch;
-      out += nes_emu_image_width;
+      out += pitch;
    }
+}
+
+static void video_present(const nes_emu_frame_t *frame)
+{
+   const unsigned left    = use_overscan_h ? 0 : 8;
+   const unsigned top     = use_overscan_v ? 0 : 8;
+   const unsigned width   = nes_emu_image_width  - left * 2;
+   const unsigned height  = nes_emu_image_height - top  * 2;
+   uint16_t *const first  = video_out + nes_emu_image_width * top + left;
+
+   if (dual_out)
+   {
+      convert_frame(frame, &palette_caches[0], dual_out, width * 2);
+      convert_frame(nes_emu_second_frame(emu), &palette_caches[1], dual_out + width, width * 2);
+      video_cb(dual_out, width * 2, height, width * 2 * sizeof(uint16_t));
+      return;
+   }
+
+   convert_frame(frame, &palette_caches[0], first, nes_emu_image_width);
 
    if (emu->emu.gun_port && gun_has_crosshair)
       draw_crosshair(first, nes_emu_image_width * sizeof(uint16_t), sizeof(uint16_t), 1);
@@ -2079,7 +2127,8 @@ static void set_input_descriptors(void)
       { 0, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_START,   "Start" }
    };
    enum { gun_count = sizeof(desc_gun) / sizeof(desc_gun[0]) };
-   static struct retro_input_descriptor all[sizeof(desc_vs) / sizeof(desc_vs[0]) + gun_count * MAX_PLAYERS];
+   enum { dual_count = sizeof(desc_vs) / sizeof(desc_vs[0]) - 1 };
+   static struct retro_input_descriptor all[sizeof(desc_vs) / sizeof(desc_vs[0]) + gun_count * PORT_COUNT + dual_count];
    const struct retro_input_descriptor *in =
          nes_emu_vs_ppu(emu) ? desc_vs : libretro_supports_set_variable ? desc_ps : desc;
    unsigned count = 0;
@@ -2088,12 +2137,18 @@ static void set_input_descriptors(void)
    for (; in->description; in++)
       all[count++] = *in;
    if (emu->emu.gun_port)
-      for (p = 0; p < MAX_PLAYERS; p++)
+      for (p = 0; p < PORT_COUNT; p++)
          for (i = 0; i < gun_count; i++)
          {
             all[count]        = desc_gun[i];
             all[count++].port = p;
          }
+   if (emu->second)
+      for (i = 0; i < dual_count; i++) /* the same for the other two players */
+      {
+         all[count]         = desc_vs[i];
+         all[count++].port += 2;
+      }
    memset(&all[count], 0, sizeof(all[count]));
    environ_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, all);
 }
@@ -2225,12 +2280,28 @@ bool retro_load_game(const struct retro_game_info *info)
       environ_cb(RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK, &keyboard);
    }
 
-   vs_coin_frames[0] = vs_coin_frames[1] = 0;
+   memset(vs_coin_frames, 0, sizeof(vs_coin_frames));
    show_vs_options(nes_emu_vs_ppu(emu) != nes_vs_none);
    show_contest_option(nes_emu_is_contest(emu));
    if (nes_emu_vs_ppu(emu) || nes_emu_is_contest(emu))
       check_variables();
    plug_gun(); /* or not */
+
+#ifdef HAVE_SECOND_SCREEN
+#ifdef HAVE_HDPACK
+   if (nes_emu_second_frame(emu) && !hd_pack) /* a pack draws the first alone */
+#else
+   if (nes_emu_second_frame(emu))
+#endif
+   {
+      dual_out = (uint16_t*)malloc(nes_emu_image_width * 2 * nes_emu_image_height * sizeof(*dual_out));
+      if (!dual_out)
+      {
+         close_game();
+         return false;
+      }
+   }
+#endif
 
    /* The serialized size is determined by the loaded cart (mapper state
     * size varies per mapper), so it is measured once here. */

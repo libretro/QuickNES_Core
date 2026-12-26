@@ -252,6 +252,7 @@ nes_err_t nes_cart_load_ines( nes_cart_t* cart, const void* data, size_t size, i
 	const uint8_t* in = (const uint8_t*) data;
 	size_t pos = ines_header_size;
 	size_t prg_size, chr_size;
+	size_t odd_size = 0;
 	size_t samples_size = 0;
 	unsigned flags, flags2;
 	int is_copier, is_twice;
@@ -273,10 +274,14 @@ nes_err_t nes_cart_load_ines( nes_cart_t* cart, const void* data, size_t size, i
 		/* NES 2.0: bytes 8 to 15 are part of the format, and byte 15 names
 		the default input device, so it says nothing about the mapper
 		number. Byte 8 holds the mapper number's bits above 7, and byte 9
-		the bits above 7 of the two bank counts; a count of 0xF00 and up is
-		a size no cartridge here comes in. */
-		if ( (in [9] & 0x0F) == 0x0F || (in [9] & 0xF0) == 0xF0 )
+		the bits above 7 of the two bank counts; a count of 0xF00 and up has
+		a size as an exponent and a multiplier, which only a PRG of 40K comes
+		in here. */
+		int const is_40k = (in [9] & 0x0F) == 0x0F && in [4] == (13 << 2 | 2);
+		if ( ((in [9] & 0x0F) == 0x0F && !is_40k) || (in [9] & 0xF0) == 0xF0 )
 			return "Unsupported mapper";
+		if ( is_40k )
+			odd_size = 0xA000;
 		prg_size |= (in [9] & 0x0F) << 8;
 		chr_size |= (in [9] & 0xF0) << 4;
 	}
@@ -289,6 +294,8 @@ nes_err_t nes_cart_load_ines( nes_cart_t* cart, const void* data, size_t size, i
 		pos += nes_trainer_size;
 	
 	prg_size *= 16 * 1024;
+	if ( odd_size )
+		prg_size = odd_size;
 	chr_size *= 8 * 1024;
 	if ( !prg_size )
 		return nes_cart_not_ines_file;
@@ -433,6 +440,24 @@ nes_err_t nes_cart_load_ines( nes_cart_t* cart, const void* data, size_t size, i
 	cart->chr_ram_size = chr_ram_size( cart, in );
 	
 	return open_flash( cart );
+}
+
+void nes_cart_split( nes_cart_t* cart, nes_cart_t* second )
+{
+	int32_t const first_size = (cart->vs.dual == nes_vs_helper) ? 0x8000 : cart->prg_size / 2;
+	*second = *cart;
+	second->owned    = NULL;
+	second->prg      = cart->prg + first_size;
+	second->prg_size = cart->prg_size - first_size;
+	if ( cart->vs.dual == nes_vs_helper )
+		second->prg_size = 0x2000;
+	cart->prg_size   = first_size;
+	if ( cart->chr_size > 0x4000 )
+	{
+		cart->chr_size  /= 2;
+		second->chr_size = cart->chr_size;
+		second->chr      = cart->chr + cart->chr_size;
+	}
 }
 
 void nes_cart_restore_flash( nes_cart_t const* cart )

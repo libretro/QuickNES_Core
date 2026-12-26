@@ -32,7 +32,22 @@ typedef struct nes_vs
 	uint8_t reversed; /* the first player has the stick at $4017 */
 	uint8_t switches; /* as they have to be for the game to work */
 	uint8_t gun;      /* it has a light gun in place of the stick at $4016 */
+	uint8_t dual;     /* one of those below */
 } nes_vs_t;
+
+/* A DualSystem is two of them in one cabinet, which share some RAM and can
+interrupt each other. PRG has the programs of both. */
+enum {
+	nes_vs_single,
+	nes_vs_two_screens,
+	nes_vs_helper /* the second has nothing to show; it is for protection */
+};
+
+/* The bit of $4016 that says which of the two a program runs on, and the one that
+is written: while it is 0 the other has an interrupt, and if the first writes it, it
+is also 1 to have the RAM */
+enum { nes_vs_is_second = 0x80, nes_vs_signal = 0x02 };
+enum { nes_vs_ram_size = 0x800 };
 
 /* What $4016 and $4017 have besides the sticks */
 enum {

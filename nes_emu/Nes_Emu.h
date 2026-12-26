@@ -109,7 +109,23 @@ typedef struct nes_emu
 	mono_buffer_t default_sound_buf; /* used when no buffer is supplied */
 	nes_cart_t private_cart;
 	nes_core_t emu; /* large; keep at end */
+	
+	/* The other half of a Vs. DualSystem, allocated for a game that needs it, else
+	NULL. The functions here take care of it along with the first. */
+	struct nes_emu_second* second;
 } nes_emu_t;
+
+typedef struct nes_emu_second
+{
+	nes_emu_t emu;
+	uint8_t pixels [(nes_emu_image_width + 16) * (nes_emu_image_height + 2)];
+	short samples [8192]; /* to be mixed with those of the first */
+	int pads [2];
+} nes_emu_second_t;
+
+/* What the second half shows, NULL if there is none or it shows nothing */
+nes_emu_frame_t const* nes_emu_second_frame( nes_emu_t const* );
+
 
 void nes_emu_init( nes_emu_t* );
 
@@ -138,6 +154,9 @@ negative). */
 /* Emulate one video frame using joypad1 and joypad2 as input. Afterwards,
 image and sound are available for output using the accessors below. */
 void nes_emu_emulate_frame( nes_emu_t*, int joypad1, int joypad2 );
+
+/* The two sticks of the second half, for the frames that follow */
+void nes_emu_set_second_pads( nes_emu_t*, int joypad1, int joypad2 );
 
 /* Same, but skips drawing. Afterwards, audio is available for output. */
 void nes_emu_emulate_skip_frame( nes_emu_t*, int joypad1, int joypad2 );
@@ -191,8 +210,7 @@ void nes_emu_restore_audio_buffer_state( nes_emu_t* );
 
 /* Write state to 'out' and return its size, or with a NULL 'out' only
 return the size. Returns 0 if out_size is too small. */
-#define nes_emu_save_state( e, out, out_size ) \
-	nes_core_save_state( &(e)->emu, out, out_size )
+size_t nes_emu_save_state( nes_emu_t*, void* out, size_t out_size );
 
 /* Load state into emulator, reading it in place */
 nes_err_t nes_emu_load_state( nes_emu_t*, const void* in, size_t size );
@@ -210,10 +228,9 @@ bytes), NULL if it doesn't. Call nes_emu_flash_loaded after changing it. */
 #define nes_emu_vs_ppu( e ) ((e)->emu.cart ? (e)->emu.cart->vs.ppu : nes_vs_none)
 
 /* Set the switches and what is pressed of nes_vs_coin_1, nes_vs_coin_2 and
-nes_vs_service, for the frames that follow. Only for a game for the Vs. System. */
-#define nes_emu_set_vs( e, switches, pressed ) ((void) (\
-	(e)->emu.port_lines [0] = (uint8_t) (NES_VS_SWITCHES_4016( switches ) | (pressed)),\
-	(e)->emu.port_lines [1] = (uint8_t) NES_VS_SWITCHES_4017( switches )))
+nes_vs_service, for the frames that follow. Only for a game for the Vs. System.
+The second half of a DualSystem has slots and a button of its own. */
+void nes_emu_set_vs( nes_emu_t*, int switches, int pressed, int second_pressed );
 
 /* Whether the game is that of a contest, whose rounds take a time that is set by four
 switches; they are used from the next round on */
@@ -255,7 +272,7 @@ void nes_emu_load_battery_ram( nes_emu_t*, const void* in, size_t size );
 
 /* Graphics */
 
-#define nes_emu_set_sprite_mode( e, n ) ((void) ((e)->emu.ppu.sprite_limit = (n)))
+void nes_emu_set_sprite_mode( nes_emu_t*, int limit );
 
 /* Set range of host palette entries to use in graphics buffer; default uses
 all of them. Begin will be rounded up to next multiple of palette_alignment.

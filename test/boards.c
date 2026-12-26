@@ -1635,6 +1635,8 @@ static const unsigned char spots[6][2] = {
    { 100, 40 }, { 108, 40 }, { 100, 200 }, { 108, 200 }, { 44, 64 }, { 44, 184 } };
 static unsigned long pixels[6];
 static size_t pixel_size = 2;
+static unsigned shown_width;
+static unsigned long right_pixel; /* halfway across from the first spot */
 static int quietest, loudest;
 static int rise_middle, rise_last;
 static unsigned rises; /* past the middle */
@@ -1642,7 +1644,10 @@ static unsigned rises; /* past the middle */
 static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
 {
    unsigned i;
-   (void)w;
+   shown_width = w;
+   if (data && h > 200 && pixel_size == 2)
+      right_pixel = *(const uint16_t *)((const unsigned char *)data + spots[0][1] * pitch
+            + (spots[0][0] + w / 2) * 2);
    for (i = 0; data && i < 6 && h > 200; i++)
    {
       const unsigned char *line = (const unsigned char *)data + spots[i][1] * pitch;
@@ -1676,7 +1681,7 @@ static size_t audio_batch_cb(const int16_t *d, size_t frames)
 
 static void input_poll_cb(void) { }
 
-static unsigned pressed[2]; /* by port, a bit for each button */
+static unsigned pressed[4]; /* by port, a bit for each button */
 
 static struct
 {
@@ -1698,7 +1703,7 @@ static int16_t input_state_cb(unsigned port, unsigned dev, unsigned idx, unsigne
    if (dev == RETRO_DEVICE_POINTER)
       return id == RETRO_DEVICE_ID_POINTER_PRESSED ? 1
             : id == RETRO_DEVICE_ID_POINTER_X ? 0 : 0x4000;
-   return port < 2 && dev == RETRO_DEVICE_JOYPAD && id < 16 && (pressed[port] >> id & 1);
+   return port < 4 && dev == RETRO_DEVICE_JOYPAD && id < 16 && (pressed[port] >> id & 1);
 }
 
 static void log_cb(enum retro_log_level level, const char *fmt, ...)
@@ -1997,6 +2002,7 @@ typedef struct
    void (*unload_game)(void);
    void (*run)(void);
    void (*reset)(void);
+   void (*get_system_av_info)(struct retro_system_av_info *info);
    void *(*get_memory_data)(unsigned);
    size_t (*get_memory_size)(unsigned);
    size_t (*serialize_size)(void);
@@ -2039,6 +2045,7 @@ static int load_core(void *lib)
          && load_sym(lib, "retro_unload_game", &c.unload_game)
          && load_sym(lib, "retro_run", &c.run)
          && load_sym(lib, "retro_reset", &c.reset)
+         && load_sym(lib, "retro_get_system_av_info", &c.get_system_av_info)
          && load_sym(lib, "retro_get_memory_data", &c.get_memory_data)
          && load_sym(lib, "retro_get_memory_size", &c.get_memory_size)
          && load_sym(lib, "retro_serialize_size", &c.serialize_size)
@@ -4275,6 +4282,145 @@ static void test_boards_that_watch(void)
    own_code     = NULL;
 }
 
+/* A DualSystem. The first half counts at $11. For each step it puts the number in
+ * the RAM that both share and gives that to the second, which has an interrupt then.
+ * The second adds the line that is only high there, leaves what is pressed as well,
+ * and gives the first an interrupt. That takes the RAM back and counts at $12 if the
+ * sum was wrong; $15 has what was pressed. Each has a background of its own. */
+static int write_dual(int type)
+{
+   static const unsigned char first[] = {
+      0x78, 0xD8, 0xA2, 0xFF, 0x9A, 0xA9, 0x40, 0x8D, 0x17, 0x40, 0xA9, 0x00, 0x8D, 0x00,
+      0x20, 0x8D, 0x01, 0x20, 0x85, 0x10, 0x85, 0x11, 0x85, 0x12, 0x85, 0x13, 0x2C, 0x02,
+      0x20, 0x10, 0xFB, 0x2C, 0x02, 0x20, 0x10, 0xFB, 0xAD, 0x16, 0x40, 0x29, 0x80, 0x85,
+      0x14, 0xA9, 0x3F, 0x8D, 0x06, 0x20, 0xA9, 0x00, 0x8D, 0x06, 0x20, 0xA9, 0x16, 0x8D,
+      0x07, 0x20, 0xA9, 0x00, 0x8D, 0x06, 0x20, 0x8D, 0x06, 0x20, 0xA9, 0x0A, 0x8D, 0x01,
+      0x20, 0xA9, 0x02, 0x8D, 0x16, 0x40, 0xA5, 0x11, 0x8D, 0x00, 0x60, 0xA9, 0x00, 0x85,
+      0x10, 0x8D, 0x16, 0x40, 0x58, 0xA5, 0x10, 0xF0, 0xFC, 0xA9, 0x02, 0x8D, 0x16, 0x40,
+      0xE6, 0x11, 0xAD, 0x02, 0x60, 0x85, 0x15, 0xAD, 0x01, 0x68, 0xC5, 0x11, 0xF0, 0x02,
+      0xE6, 0x12, 0xA2, 0x64, 0xCA, 0xD0, 0xFD, 0x4C, 0x47, 0xE0, 0x48, 0xA9, 0x01, 0x85,
+      0x10, 0x68, 0x68, 0x09, 0x04, 0x48, 0xA9, 0x00, 0x40 };
+   static const unsigned char second[] = {
+      0x78, 0xD8, 0xA2, 0xFF, 0x9A, 0xA9, 0x40, 0x8D, 0x17, 0x40, 0xA9, 0x00, 0x8D, 0x00,
+      0x20, 0x8D, 0x01, 0x20, 0x85, 0x10, 0x85, 0x11, 0x85, 0x12, 0x85, 0x13, 0x2C, 0x02,
+      0x20, 0x10, 0xFB, 0x2C, 0x02, 0x20, 0x10, 0xFB, 0xAD, 0x16, 0x40, 0x29, 0x80, 0x85,
+      0x14, 0xA9, 0x3F, 0x8D, 0x06, 0x20, 0xA9, 0x00, 0x8D, 0x06, 0x20, 0xA9, 0x2A, 0x8D,
+      0x07, 0x20, 0xA9, 0x00, 0x8D, 0x06, 0x20, 0x8D, 0x06, 0x20, 0xA9, 0x0A, 0x8D, 0x01,
+      0x20, 0xA9, 0x02, 0x8D, 0x16, 0x40, 0xA9, 0x0F, 0x8D, 0x15, 0x40, 0xA9, 0xBF, 0x8D,
+      0x00, 0x40, 0xA9, 0x80, 0x8D, 0x02, 0x40, 0xA9, 0x08, 0x8D, 0x01, 0x40, 0xA9, 0x01,
+      0x8D, 0x03, 0x40, 0xA9, 0x00, 0x85, 0x10, 0x58, 0xA5, 0x10, 0xF0, 0xFC, 0xA9, 0x03,
+      0x8D, 0x16, 0x40, 0xA9, 0x02, 0x8D, 0x16, 0x40, 0xAD, 0x16, 0x40, 0x29, 0x65, 0x8D,
+      0x02, 0x60, 0xAD, 0x16, 0x40, 0x0A, 0xAD, 0x00, 0x60, 0x69, 0x00, 0x8D, 0x01, 0x78,
+      0xA9, 0x00, 0x8D, 0x16, 0x40, 0xA2, 0x28, 0xCA, 0xD0, 0xFD, 0xA9, 0x02, 0x8D, 0x16,
+      0x40, 0x4C, 0x65, 0xE0, 0x48, 0xA9, 0x01, 0x85, 0x10, 0x68, 0x68, 0x09, 0x04, 0x48,
+      0xA9, 0x00, 0x40 };
+   enum { half = 0x8000, start = 0x6000, chr_size = 0x8000 };
+   unsigned char *rom = (unsigned char *)calloc(1, 16 + half * 2 + chr_size);
+   unsigned char *prg = rom + 16;
+   unsigned size      = half * 2;
+   unsigned i;
+   int ok;
+
+   if (!rom)
+      return 0;
+   memcpy(rom, "NES\x1A\4\4\x38\x61", 8);
+   memcpy(prg + start, first, sizeof(first));
+   memcpy(prg + half + start, second, sizeof(second));
+   for (i = 0; i < 2; i++)
+   {
+      unsigned char *vectors = prg + half * i + 0x7FFA;
+      vectors[1] = vectors[3] = vectors[5] = 0xE0;
+      vectors[4] = i ? 158 : 122;
+   }
+   if (type)
+   {
+      rom[7]  = 0x69;
+      rom[13] = (unsigned char)(type << 4);
+   }
+   if (type == 5)                               /* 24 KiB each */
+   {
+      size   = 0xC000;
+      rom[4] = 3;
+      memmove(prg, prg + 0x2000, 0x6000);
+      memmove(prg + 0x6000, prg + half + 0x2000, 0x6000);
+   }
+   else if (type == 6)                          /* 32 and 8 */
+   {
+      size   = 0xA000;
+      rom[4] = 13 << 2 | 2;
+      rom[5] = 2;
+      rom[9] = 0x0F;
+      memmove(prg + half, prg + half + start, 0x2000);
+   }
+   memset(prg + size, 0, chr_size);
+   ok = write_file(ROM_NAME, rom, 16 + size + (type == 6 ? 0x4000 : chr_size));
+   free(rom);
+   return ok;
+}
+
+static void run_frames(unsigned count)
+{
+   while (count--)
+      c.run();
+}
+
+static void test_dual(void)
+{
+   static const struct { int type; const char *name; } t[] = {
+      { 0, "99: a DualSystem" },
+      { 5, "99: one with 24 KiB for each half" },
+      { 6, "99: one with a helper that shows nothing" } };
+   unsigned i;
+
+   for (i = 0; i < sizeof(t) / sizeof(t[0]); i++)
+   {
+      unsigned const width = t[i].type == 6 ? 240 : 480;
+      struct retro_system_av_info info;
+      size_t size;
+      unsigned char *states;
+      int ok = write_dual(t[i].type) && load_game(ROM_NAME);
+
+      if (!ok)
+      {
+         check(0, t[i].name);
+         continue;
+      }
+      quietest = 0x7FFF;
+      loudest  = -0x7FFF;
+      run_frames(10);
+      c.get_system_av_info(&info);
+      ok = ram(0x11) > 50 && !ram(0x12) && !ram(0x15) && loudest - quietest > 4000
+            && shown_width == width && info.geometry.base_width == width
+            && (width == 240 || pixels[0] != right_pixel);
+
+      /* the third and the fourth player, and their slots for coins */
+      pressed[2] = 1 << RETRO_DEVICE_ID_JOYPAD_A | 1 << RETRO_DEVICE_ID_JOYPAD_R2;
+      pressed[3] = 1 << RETRO_DEVICE_ID_JOYPAD_R2;
+      run_frames(2);
+      ok         = ok && ram(0x15) == 0x61;
+      pressed[2] = pressed[3] = 0;
+      run_frames(2);
+      ok         = ok && !ram(0x15);
+
+      /* what follows a state is the same each time */
+      size   = c.serialize_size();
+      states = (unsigned char *)malloc(size * 3);
+      ok     = ok && states && c.serialize(states, size);
+      run_frames(3);
+      ok     = ok && c.serialize(states + size, size) && c.unserialize(states, size);
+      run_frames(3);
+      ok     = ok && c.serialize(states + size * 2, size) && !memcmp(states + size, states + size * 2, size);
+      ok     = ok && !c.unserialize(states, size / 2);
+      free(states);
+
+      c.reset();
+      run_frames(10);
+      ok = ok && ram(0x11) > 50 && !ram(0x12);
+      c.unload_game();
+      check(ok, t[i].name);
+   }
+}
+
 static void test_irq(void)
 {
    unsigned i;
@@ -4371,6 +4517,7 @@ int main(int argc, char **argv)
    test_console_chips();
    test_boards_that_watch();
    test_counted_writes();
+   test_dual();
    test_irq();
 
    c.deinit();

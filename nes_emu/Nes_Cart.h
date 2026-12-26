@@ -44,6 +44,10 @@ PRG and CHR in place whenever the image allows it; otherwise it takes a
 copy. */
 nes_err_t nes_cart_load_ines( nes_cart_t*, const void* data, size_t size, int borrow );
 
+/* Leave a cartridge for a DualSystem with what is the first half's, and have
+'second' be the rest, for as long as the first is loaded */
+void nes_cart_split( nes_cart_t*, nes_cart_t* second );
+
 /* Free data */
 void nes_cart_clear( nes_cart_t* );
 

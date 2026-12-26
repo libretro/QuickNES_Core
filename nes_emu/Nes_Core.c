@@ -363,10 +363,13 @@ void nes_core_event_changed( nes_core_t* core )
 	CPU_SET_END_TIME( core, t )
 }
 
-static nes_time_t emulate_frame_( nes_core_t* core )
+/* Runs until the end of the frame, or until 'pause' if that is given. 'run' keeps
+where it was, and says whether the frame is done. */
+static INLINE void emulate_until( nes_core_t* core, nes_frame_run_t* run, nes_time_t pause )
 {
-	int last_result = nes_cpu_result_cycles;
-	int extra_instructions = 0;
+	int last_result = run->last_result;
+	int extra_instructions = run->extra_instructions;
+	run->done = 1;
 	for ( ;; )
 	{
 		nes_time_t present, irq_time, end_time;
@@ -377,6 +380,13 @@ static nes_time_t emulate_frame_( nes_core_t* core )
 		core->clock_ = core->cpu_time_offset;
 		
 		present = CPU_TIME( core );
+		if ( pause && present >= pause )
+		{
+			run->last_result        = last_result;
+			run->extra_instructions = extra_instructions;
+			run->done               = 0;
+			return;
+		}
 		if ( present >= ppu_frame_length( core, present ) )
 		{
 			if ( core->ppu.nmi_time <= present )
@@ -391,15 +401,22 @@ static nes_time_t emulate_frame_( nes_core_t* core )
 					vector_interrupt( core, 0xFFFA );
 					present += 7;
 				}
-				return present;
+				run->end = present;
+				return;
 			}
 			
 			if ( extra_instructions > 2 )
-				return present;
+			{
+				run->end = present;
+				return;
+			}
 			
 			if ( last_result != nes_cpu_result_cli && last_result != nes_cpu_result_sei &&
 					(core->ppu.nmi_time >= 0x10000 || (core->ppu.st.w2000 & 0x80 & core->ppu.st.r2002)) )
-				return present;
+			{
+				run->end = present;
+				return;
+			}
 			
 			/* Executing extra instructions for frame */
 			extra_instructions++; /* execute one more instruction */
@@ -435,6 +452,8 @@ static nes_time_t emulate_frame_( nes_core_t* core )
 		
 		/* CPU */
 		end_time = earliest_event( core, present );
+		if ( pause )
+			end_time = NES_MIN( end_time, pause );
 		if ( extra_instructions )
 			end_time = present + 1;
 		cpu_error_count = core->cpu.error_count;
@@ -444,6 +463,15 @@ static nes_time_t emulate_frame_( nes_core_t* core )
 		core->clock_ = core->cpu_time_offset;
 		core->error_count += core->cpu.error_count - cpu_error_count;
 	}
+}
+
+static nes_time_t emulate_frame_( nes_core_t* core )
+{
+	nes_frame_run_t run;
+	run.last_result        = nes_cpu_result_cycles;
+	run.extra_instructions = 0;
+	emulate_until( core, &run, 0 );
+	return run.end;
 }
 
 /* Cheats */
@@ -561,10 +589,8 @@ static void write_ram_cheats( nes_core_t* core )
 	}
 }
 
-nes_time_t nes_core_emulate_frame( nes_core_t* core )
+static void begin_frame( nes_core_t* core )
 {
-	nes_time_t frame_len, length;
-	
 	core->joypad_read_count = 0;
 	if ( core->cheat_count )
 		write_ram_cheats( core );
@@ -572,8 +598,13 @@ nes_time_t nes_core_emulate_frame( nes_core_t* core )
 	core->cpu_time_offset = nes_ppu_begin_frame( &core->ppu, core->nes.timestamp ) - 1;
 	core->ppu_2002_time = 0;
 	core->clock_ = core->cpu_time_offset;
+}
+
+static nes_time_t end_frame( nes_core_t* core, nes_time_t present )
+{
+	nes_time_t frame_len, length;
 	
-	nes_apu_run_until_( &core->apu, emulate_frame_( core ) );
+	nes_apu_run_until_( &core->apu, present );
 	core->clock_ = core->cpu_time_offset;
 	nes_apu_run_until_( &core->apu, CPU_TIME( core ) );
 	
@@ -587,6 +618,64 @@ nes_time_t nes_core_emulate_frame( nes_core_t* core )
 	DISABLE_RENDERING( core );
 	core->nes.frame_count++;
 	
+	return frame_len;
+}
+
+nes_time_t nes_core_emulate_frame( nes_core_t* core )
+{
+	begin_frame( core );
+	return end_frame( core, emulate_frame_( core ) );
+}
+
+/* DualSystem. The halves take turns. What the first writes for the second to see
+happens at its time, as the second comes that far before; what the second writes
+is seen by the first up to one turn late. */
+
+enum { dual_turn = 100 };
+
+void nes_core_join( nes_core_t* first, nes_core_t* second )
+{
+	first->dual.other      = second;
+	first->dual.is_second  = 0;
+	second->dual.other     = first;
+	second->dual.is_second = 1;
+}
+
+static void dual_run( nes_core_t* core, nes_time_t time )
+{
+	if ( !core->dual.run.done )
+		emulate_until( core, &core->dual.run, time );
+}
+
+void nes_core_catch_up( nes_core_t* core )
+{
+	if ( !core->dual.is_second )
+		dual_run( core->dual.other, CPU_TIME( core ) );
+}
+
+nes_time_t nes_core_emulate_two( nes_core_t* first )
+{
+	nes_core_t* const second = first->dual.other;
+	nes_time_t frame_len;
+	nes_time_t time = 0;
+	int i;
+	for ( i = 0; i < 2; i++ )
+	{
+		nes_core_t* const core = i ? second : first;
+		core->dual.run.last_result        = nes_cpu_result_cycles;
+		core->dual.run.extra_instructions = 0;
+		core->dual.run.done               = 0;
+		begin_frame( core );
+	}
+	do
+	{
+		time += dual_turn;
+		dual_run( first, time );
+		dual_run( second, time );
+	}
+	while ( !(first->dual.run.done && second->dual.run.done) );
+	frame_len = end_frame( first, first->dual.run.end );
+	end_frame( second, second->dual.run.end );
 	return frame_len;
 }
 

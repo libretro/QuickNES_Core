@@ -11010,17 +11010,86 @@ static void mapper218_init( nes_mapper_t* m )
 }
 
 /* 99, the Vs. System without anything on the cartridge: a line of $4016 selects
-CHR, and PRG if there is more than 32K */
+CHR, and PRG if there is more than 32K. Two of them can share 2K of RAM, which
+the first gives to either with another line, and interrupt each other with that. */
+
+#define VS_HAS_RAM( core, first ) \
+	(((first)->mapper.u.bank & nes_vs_signal) ? !(core)->dual.is_second : (core)->dual.is_second)
+
+static void mapper099_map_shared( nes_mapper_t* m )
+{
+	nes_core_t* const core  = m->emu;
+	nes_core_t* const first = core->dual.is_second ? core->dual.other : core;
+	int const has_it = VS_HAS_RAM( core, first );
+	int i;
+	nes_core_enable_prg_6000( core );
+	for ( i = 0; i < 4; i++ )
+		nes_cpu_map_code( &core->cpu, 0x6000 + i * nes_vs_ram_size, nes_vs_ram_size,
+				has_it ? first->sram : core->open_bus + 0x2000 + i * nes_vs_ram_size );
+}
 
 static void mapper099_apply_mapping( nes_mapper_t* m )
 {
 	int const line = m->u.bank >> 2 & 1;
-	set_prg_bank( m, 0x8000, bank_32k, 0 );
+	if ( m->cart->prg_size == 0x6000 ) /* the first of four sockets is empty */
+	{
+		int i;
+		nes_cpu_map_code( &m->emu->cpu, 0x8000, 0x2000, m->emu->open_bus + 0x2000 );
+		for ( i = 0; i < 3; i++ )
+			set_prg_bank( m, 0xA000 + i * 0x2000, bank_8k, i );
+	}
+	else
+	{
+		set_prg_bank( m, 0x8000, bank_32k, 0 );
+	}
 	if ( line && m->cart->prg_size > 0x8000 )
 		set_prg_bank( m, 0x8000, bank_8k, 4 );
 	set_chr_bank( m, 0, bank_8k, line );
-	ENABLE_SRAM( m, 1, 0 );
+	if ( m->emu->dual.other )
+		mapper099_map_shared( m );
+	else
+		ENABLE_SRAM( m, 1, 0 );
 	mirror_full( m );
+}
+
+/* While the other half has the line low, there's an interrupt */
+static nes_time_t mapper099_next_irq( nes_mapper_t* m, nes_time_t present )
+{
+	(void) present;
+	return (m->emu->dual.other->mapper.u.bank & nes_vs_signal) ? NO_IRQ : 0;
+}
+
+static int mapper099_write_shared( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	nes_core_t* const core  = m->emu;
+	nes_core_t* const other = core->dual.other;
+	(void) time;
+	if ( (addr & 0xE000) == 0x6000 )
+	{
+		nes_core_t* const first = core->dual.is_second ? other : core;
+		if ( VS_HAS_RAM( core, first ) )
+			first->sram [addr & (nes_vs_ram_size - 1)] = (uint8_t) data;
+		return 1;
+	}
+	if ( addr == 0x4016 )
+	{
+		int const changed = m->u.bank ^ data;
+		if ( changed & nes_vs_signal )
+			nes_core_catch_up( core );
+		m->u.bank = (uint8_t) data;
+		if ( changed & 4 )
+			mapper099_apply_mapping( m );
+		if ( changed & nes_vs_signal )
+		{
+			nes_core_irq_changed( other );
+			if ( !core->dual.is_second )
+			{
+				mapper099_map_shared( m );
+				mapper099_map_shared( &other->mapper );
+			}
+		}
+	}
+	return 0; /* it strobes the sticks as well */
 }
 
 static int mapper099_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
@@ -11037,6 +11106,14 @@ static int mapper099_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_ad
 static void mapper099_reset_state( nes_mapper_t* m )
 {
 	INTERCEPT_WRITES( m, 0x4000, 0x0800 );
+	if ( m->emu->dual.other )
+	{
+		m->write_intercepted = mapper099_write_shared;
+		m->next_irq          = mapper099_next_irq;
+		INTERCEPT_WRITES( m, 0x6000, 0x2000 );
+		if ( m->emu->dual.is_second )
+			m->emu->sram_present = 0; /* nor is there any in its states */
+	}
 }
 
 static void mapper099_init( nes_mapper_t* m )

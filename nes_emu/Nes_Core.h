@@ -30,6 +30,15 @@ typedef struct nes_cheat
 	uint8_t value;
 } nes_cheat_t;
 
+/* Where the emulation of a frame is, if it is done in parts */
+typedef struct nes_frame_run
+{
+	int last_result;
+	int extra_instructions;
+	int done;
+	nes_time_t end; /* once it is done */
+} nes_frame_run_t;
+
 typedef struct nes_core
 {
 	nes_cpu_t cpu; /* must be first; the CPU reaches the rest through it */
@@ -147,6 +156,14 @@ typedef struct nes_core
 	
 	/* The four switches of the board of 105, from bit 0 */
 	int contest_switches;
+	
+	/* The other half of a DualSystem, NULL if this is no part of one */
+	struct
+	{
+		struct nes_core* other;
+		int is_second;
+		nes_frame_run_t run;
+	} dual;
 } nes_core_t;
 
 /* An EEPROM is there if a board also has the usual 8K */
@@ -162,6 +179,15 @@ void nes_core_init( nes_core_t* );
 nes_err_t nes_core_open( nes_core_t*, nes_cart_t const* );
 void nes_core_reset( nes_core_t*, int full_reset, int erase_battery_ram );
 nes_time_t nes_core_emulate_frame( nes_core_t* );
+
+/* Make two into a DualSystem, before they are reset */
+void nes_core_join( nes_core_t* first, nes_core_t* second );
+
+/* The same for both halves of a DualSystem; returns the length for the first */
+nes_time_t nes_core_emulate_two( nes_core_t* first );
+
+/* During a write by one half: have the other come as far, unless it is there */
+void nes_core_catch_up( nes_core_t* );
 void nes_core_close( nes_core_t* );
 
 void nes_core_irq_changed( nes_core_t* );
@@ -197,6 +223,9 @@ size_t nes_core_save_state( nes_core_t*, void* out, size_t out_size );
 
 /* Load a snapshot, read in place from 'in'. */
 nes_err_t nes_core_load_state( nes_core_t*, const void* in, size_t size );
+
+/* Whether that would find what it needs */
+nes_err_t nes_core_check_state( const void* in, size_t size );
 
 #define nes_core_clock( core ) ((core)->clock_)
 

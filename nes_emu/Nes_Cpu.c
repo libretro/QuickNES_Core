@@ -66,7 +66,7 @@ static int cpu_read( nes_core_t* core, nes_addr_t addr, nes_time_t time )
 		return result;
 	
 	result = *nes_cpu_get_code( &core->cpu, addr );
-	if ( addr > 0x7FFF )
+	if ( addr - 0x2000 >= core->cpu.io_size )
 		return result;
 	
 	core->cpu.loop_pc = nes_cpu_no_loop;
@@ -550,7 +550,7 @@ imm##op:                                \
 		temp = data;
 		data += msb * 0x100;
 		a = nz = READ_PROG( (uint16_t) ( data ) );
-		if ( (unsigned) (data - 0x2000) >= 0x6000 )
+		if ( (unsigned) (data - 0x2000) >= cpu->io_size )
 			goto loop;
 		if ( temp & 0x100 )
 			READ( data - 0x100 );
@@ -568,7 +568,7 @@ imm##op:                                \
 		temp = data;
 		data += msb * 0x100;
 		a = nz = READ_PROG( (uint16_t) ( data ) );
-		if ( (unsigned) (data - 0x2000) >= 0x6000 )
+		if ( (unsigned) (data - 0x2000) >= cpu->io_size )
 			goto loop;
 		if ( temp & 0x100 )
 			READ( data - 0x100 );
@@ -1025,11 +1025,6 @@ imm##op:                                \
 	
 	case 0x6C: CLK( 0x6C ) /* JMP (ind) */
 		data = GET_ADDR();
-		if ( data == 0xFFFC && core->mapper.restarted )
-		{
-			core->clock_ = clock_count + core->cpu_time_offset;
-			core->mapper.restarted( &core->mapper );
-		}
 		pc = READ( data );
 		pc |= READ( (data & 0xFF00) | ((data + 1) & 0xFF) ) << 8;
 		goto loop;

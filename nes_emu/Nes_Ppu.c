@@ -807,6 +807,12 @@ int nes_ppu_read_2002( nes_ppu_t* ppu, nes_time_t time )
 	ppu->st.r2002 = result & ~0x80;
 	POKE_OPEN_BUS( ppu, time, result, 0xE0 )
 	nes_ppu_update_open_bus( ppu, time )
+	if ( ppu->signature_mask )
+	{
+		/* the CPU has to come here every time */
+		nes_core_set_ppu_2002_time( ppu->emu, 0 );
+		return (result & ~ppu->signature_mask) | ppu->signature;
+	}
 	return ( result & 0xE0 ) | ( ppu->st.open_bus & 0x1F );
 }
 
@@ -890,6 +896,8 @@ int nes_ppu_read( nes_ppu_t* ppu, unsigned addr, nes_time_t time )
 
 void nes_ppu_write( nes_ppu_t* ppu, nes_time_t time, unsigned addr, int data )
 {
+	if ( ppu->registers_swapped && !(addr & 6) )
+		addr ^= 1;
 	switch ( addr & 7 )
 	{
 		case 0:{/* control */

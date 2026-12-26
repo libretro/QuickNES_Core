@@ -206,6 +206,15 @@ bytes), NULL if it doesn't. Call nes_emu_flash_loaded after changing it. */
 #define nes_emu_flash_size( e ) ((size_t) (e)->emu.cart->flash_counts_size + nes_flash_prg_size)
 #define nes_emu_flash_loaded( e ) nes_cart_restore_flash( (e)->emu.cart )
 
+/* The PPU of the Vs. System the game is for, nes_vs_none if it isn't */
+#define nes_emu_vs_ppu( e ) ((e)->emu.cart ? (e)->emu.cart->vs.ppu : nes_vs_none)
+
+/* Set the switches and what is pressed of nes_vs_coin_1, nes_vs_coin_2 and
+nes_vs_service, for the frames that follow. Only for a game for the Vs. System. */
+#define nes_emu_set_vs( e, switches, pressed ) ((void) (\
+	(e)->emu.vs_lines [0] = (uint8_t) (NES_VS_SWITCHES_4016( switches ) | (pressed)),\
+	(e)->emu.vs_lines [1] = (uint8_t) NES_VS_SWITCHES_4017( switches )))
+
 /* Size of the EEPROM that takes the place of battery RAM, or 0 */
 #define nes_emu_eeprom_size( e ) (nes_cart_eeprom_size( nes_emu_cart( e ) ))
 

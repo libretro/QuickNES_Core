@@ -900,9 +900,63 @@ void retro_reset(void)
       nes_emu_reset(emu, false, false);
 }
 
+static int vs_switches;
+static int vs_coin_frames[2]; /* how long each button has been held */
+
+static const char *const vs_switch_keys[8] = {
+   "quicknes_vs_switch_1", "quicknes_vs_switch_2", "quicknes_vs_switch_3", "quicknes_vs_switch_4",
+   "quicknes_vs_switch_5", "quicknes_vs_switch_6", "quicknes_vs_switch_7", "quicknes_vs_switch_8"
+};
+
+static void check_vs_switches(void)
+{
+   unsigned i;
+   if (!emu || !nes_emu_vs_ppu(emu))
+      return;
+   vs_switches = nes_emu_cart(emu)->vs.switches;
+   for (i = 0; i < 8; i++)
+   {
+      struct retro_variable var;
+      var.key   = vs_switch_keys[i];
+      var.value = NULL;
+      if (!environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) || !var.value)
+         continue;
+      if (!strcmp(var.value, "on"))
+         vs_switches |= 1 << i;
+      else if (!strcmp(var.value, "off"))
+         vs_switches &= ~(1 << i);
+   }
+}
+
+/* The options of a Vs. System are for its games only, and that of the palette
+ * for the others. */
+static void show_vs_options(bool show)
+{
+   struct retro_core_option_display display;
+   unsigned i;
+   display.visible = show;
+   for (i = 0; i < 8; i++)
+   {
+      display.key = vs_switch_keys[i];
+      environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &display);
+   }
+   display.key     = "quicknes_palette";
+   display.visible = !show;
+   environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &display);
+}
+
+/* A Vs. System has its own colors, whatever the option says. These numbers
+ * follow those of the palettes. */
+#define VS_PALETTE_INDEX(ppu) (NUM_PALETTES_TOTAL - 1 + (int)(ppu))
+
 static void set_current_palette(void)
 {
-   if (palette_index <= 0 || palette_index > NUM_EXTRA_PALETTES)
+   if (palette_index > NUM_EXTRA_PALETTES)
+   {
+      nes_vs_palette(palette_index - VS_PALETTE_INDEX(0), (uint8_t*)generated_nes_colors);
+      current_nes_colors = generated_nes_colors;
+   }
+   else if (palette_index <= 0)
    {
       /* The default internal palette is used where it lies */
       current_nes_colors = nes_emu_colors;
@@ -1198,8 +1252,11 @@ static void check_variables(void)
          }
       }
    }
+   if (emu && nes_emu_vs_ppu(emu))
+      palette_index = VS_PALETTE_INDEX(nes_emu_vs_ppu(emu));
    if (palette_index != last_palette_index)
       set_current_palette();
+   check_vs_switches();
 
    var.key = "quicknes_turbo_enable";
    for (i = 0; i < MAX_PLAYERS; i++)
@@ -1274,6 +1331,29 @@ static const keymap turbomap[] = {
    { RETRO_DEVICE_ID_JOYPAD_X, JOY_A },
    { RETRO_DEVICE_ID_JOYPAD_Y, JOY_B }
 };
+
+/* What is pressed besides the sticks of a Vs. System. A slot gives a pulse for
+ * each coin, however long the button is held. */
+static int vs_buttons(void)
+{
+   enum { pulse = 3 }; /* frames */
+   static const uint8_t slots[2] = { nes_vs_coin_1, nes_vs_coin_2 };
+   int pressed = 0;
+   unsigned p;
+
+   for (p = 0; p < 2; p++)
+   {
+      if (!input_state_cb(p, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R2))
+         vs_coin_frames[p] = 0;
+      else if (vs_coin_frames[p] <= pulse)
+         vs_coin_frames[p]++;
+      if (vs_coin_frames[p] && vs_coin_frames[p] <= pulse)
+         pressed |= slots[p];
+   }
+   if (input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L2))
+      pressed |= nes_vs_service;
+   return pressed;
+}
 
 static void update_input(int pads[MAX_PLAYERS])
 {
@@ -1356,6 +1436,12 @@ static void update_input(int pads[MAX_PLAYERS])
          if ((pads[p] & JOY_LEFT) && (pads[p] & JOY_RIGHT))
             pads[p] &= ~(JOY_LEFT | JOY_RIGHT);
       }
+   }
+
+   if (nes_emu_vs_ppu(emu))
+   {
+      nes_emu_set_vs(emu, vs_switches, vs_buttons());
+      return; /* with its own palette */
    }
 
    /* Handle internal palette switching */
@@ -1709,6 +1795,34 @@ bool retro_load_game(const struct retro_game_info *info)
 
       { 0, 0, 0, 0, NULL }
    };
+   static const struct retro_input_descriptor desc_vs[] = { /* Vs. System */
+      { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_LEFT,   "D-Pad Left" },
+      { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_UP,     "D-Pad Up" },
+      { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_DOWN,   "D-Pad Down" },
+      { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_RIGHT,  "D-Pad Right" },
+      { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_B,      "B" },
+      { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A,      "A" },
+      { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_Y,      "Turbo B" },
+      { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_X,      "Turbo A" },
+      { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_SELECT, "Select" },
+      { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_START,  "Start" },
+      { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R2,     "Insert Coin 1" },
+      { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L2,     "Service Button" },
+
+      { 1, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_LEFT,   "D-Pad Left" },
+      { 1, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_UP,     "D-Pad Up" },
+      { 1, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_DOWN,   "D-Pad Down" },
+      { 1, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_RIGHT,  "D-Pad Right" },
+      { 1, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_B,      "B" },
+      { 1, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A,      "A" },
+      { 1, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_Y,      "Turbo B" },
+      { 1, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_X,      "Turbo A" },
+      { 1, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_SELECT, "Select" },
+      { 1, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_START,  "Start" },
+      { 1, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R2,     "Insert Coin 2" },
+
+      { 0, 0, 0, 0, NULL }
+   };
    const struct retro_game_info_ext *info_ext = NULL;
    enum retro_pixel_format fmt = RETRO_PIXEL_FORMAT_RGB565;
    struct retro_memory_descriptor descs[2];
@@ -1829,6 +1943,14 @@ bool retro_load_game(const struct retro_game_info *info)
    {
       close_game();
       return false;
+   }
+
+   vs_coin_frames[0] = vs_coin_frames[1] = 0;
+   show_vs_options(nes_emu_vs_ppu(emu) != nes_vs_none);
+   if (nes_emu_vs_ppu(emu))
+   {
+      environ_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, (void*)desc_vs);
+      check_variables();
    }
 
    /* The serialized size is determined by the loaded cart (mapper state

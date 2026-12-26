@@ -53,7 +53,8 @@ typedef struct joypad_state
 {
 	uint32_t joypad_latches [2]; /* joypad 1 & 2 shift registers */
 	uint8_t w4016;             /* strobe */
-	uint8_t unused [3];
+	uint8_t vs_chip [2];       /* of nes_vs_read() */
+	uint8_t unused;
 } joypad_state_t;
 
 NES_STATIC_ASSERT( joypad_state_size_check, sizeof (joypad_state_t) == 12 );

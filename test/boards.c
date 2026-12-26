@@ -414,7 +414,14 @@ static const case_t cases[] = {
       { 0x04, 0x05, 0x06, 0x07 }, { 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37 }, 0x5000, 0x00 },
    { "218: tiles are in the RAM of the nametables", 218, -1, 2, 0,
       { { 0x0400, 0x12 }, { 0x0800, 0x34 } },
-      { 0x00, 0x01, 0x02, 0x03 }, { 0x12, 0x12, 0x34, 0x34, 0x12, 0x12, 0x34, 0x34 }, 0x0000, 0x00 }
+      { 0x00, 0x01, 0x02, 0x03 }, { 0x12, 0x12, 0x34, 0x34, 0x12, 0x12, 0x34, 0x34 }, 0x0000, 0x00 },
+   { "99: a line of $4016 selects CHR and PRG", 99, -1, 3, 2, { { 0x4016, 4 } },
+      { 4, 1, 2, 3 }, { 8, 9, 10, 11, 12, 13, 14, 15 }, 0x0000, 0x00 },
+   { "99: and the first ones", 99, -1, 3, 2, { { 0x4016, 4 }, { 0x4016, 0 } },
+      { 0, 1, 2, 3 }, { 0, 1, 2, 3, 4, 5, 6, 7 }, 0x0000, 0x00 },
+   { "151: banks as on a VRC1", 151, -1, 8, 8,
+      { { 0x8000, 3 }, { 0xA000, 5 }, { 0xC000, 7 }, { 0xE000, 2 }, { 0xF000, 9 } },
+      { 3, 5, 7, 15 }, { 0x08, 0x09, 0x0A, 0x0B, 0x24, 0x25, 0x26, 0x27 }, 0x0000, 0x00 }
 };
 
 /* The CHR register is not written by the game the state is loaded into. */
@@ -569,16 +576,20 @@ static size_t audio_batch_cb(const int16_t *d, size_t frames)
 
 static void input_poll_cb(void) { }
 
+static unsigned pressed[2]; /* by port, a bit for each button */
+
 static int16_t input_state_cb(unsigned port, unsigned dev, unsigned idx, unsigned id)
 {
-   (void)port; (void)dev; (void)idx; (void)id;
-   return 0;
+   (void)idx;
+   return port < 2 && dev == RETRO_DEVICE_JOYPAD && id < 16 && (pressed[port] >> id & 1);
 }
 
 static void log_cb(enum retro_log_level level, const char *fmt, ...)
 {
    (void)level; (void)fmt;
 }
+
+static int switches_on; /* two of the eight of a Vs. System */
 
 static bool env_cb(unsigned cmd, void *data)
 {
@@ -594,6 +605,13 @@ static bool env_cb(unsigned cmd, void *data)
       case RETRO_ENVIRONMENT_GET_LOG_INTERFACE:
          ((struct retro_log_callback *)data)->log = log_cb;
          return true;
+      case RETRO_ENVIRONMENT_GET_VARIABLE:
+      {
+         struct retro_variable *var = (struct retro_variable *)data;
+         var->value = switches_on && (!strcmp(var->key, "quicknes_vs_switch_1")
+               || !strcmp(var->key, "quicknes_vs_switch_8")) ? "on" : NULL;
+         return var->value != NULL;
+      }
       default:
          return false;
    }
@@ -617,6 +635,8 @@ static unsigned call; /* called after the writes, if not 0 */
 static void (*own_code)(void); /* if set, what the image does after the writes */
 static int battery;
 static unsigned chr_ram; /* NES 2.0 header byte 11 */
+static int vs;           /* if set, for the Vs. System, with these for 13 and 15 */
+static unsigned vs_type, vs_sticks;
 
 static void op(unsigned o, unsigned v)
 {
@@ -736,6 +756,12 @@ static int write_rom(const case_t *t)
       rom[8]  = (unsigned char)(t->submapper << 4);
       rom[10] = 0x07;                           /* 8 KiB of PRG RAM */
       rom[11] = (unsigned char)chr_ram;
+      if (vs)
+      {
+         rom[7] |= 0x01;
+         rom[13] = (unsigned char)vs_type;
+         rom[15] = (unsigned char)vs_sticks;
+      }
    }
    for (bank = 0; bank < prg / PRG_BANK; bank++)
    {
@@ -744,6 +770,10 @@ static int write_rom(const case_t *t)
       memcpy(p + 0x1F00, boot, sizeof(boot));
       memcpy(p + 0x1F80, irq, sizeof(irq));
       p[NUMBER] = (unsigned char)bank;
+      p[0x1F90] = 0x43;                         /* what 234 looks at */
+      p[0x1F91] = 0x05;
+      p[0x1FE8] = 0x31;
+      p[0x1FE9] = 0x20;
       p[0x1FFC] = 0x00;
       p[0x1FFE] = 0x80;
       p[0x1FFB] = p[0x1FFD] = p[0x1FFF] = 0xFF;
@@ -1412,6 +1442,150 @@ static void test_clock(void)
    check(ok, t.name);
 }
 
+/* A Vs. System: what the first reads of $4016 and $4017 have is stored every
+ * frame, at $0041 and $0042. $0043 counts frames in which a coin was seen. */
+static void vs_code(void)
+{
+   unsigned loop;
+   loop = CODE + pc;
+   op_abs(0x2C, 0x2002);
+   op(0x10, 0xFB);
+   store(0x4016, 0x01);
+   store(0x4016, 0x00);
+   op_abs(0xAD, 0x4016);
+   op(0x85, 0x41);
+   op_abs(0xAD, 0x4017);
+   op(0x85, 0x42);
+   op(0xA5, 0x41);
+   op(0x29, 0x20);
+   op(0xF0, 0x02);
+   op(0xE6, 0x43);
+   op_abs(0x4C, loop);
+}
+
+static void test_vs_inputs(void)
+{
+   static const case_t t = { "99: coins, switches and sticks", 99, 0, 2, 1, { { 0x0043, 0 } },
+      { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 };
+   int frames, coins;
+   int ok;
+
+   own_code    = vs_code;
+   vs          = 1;
+   vs_type     = 0;
+   switches_on = 1;
+   ok = play(&t) && ram(0x0041) == 0x08 && ram(0x0042) == 0x80;
+
+   /* one coin, however long it is pressed */
+   coins      = ok ? (int)ram(0x0043) : 0;
+   pressed[0] = 1 << RETRO_DEVICE_ID_JOYPAD_R2;
+   for (frames = 0; ok && frames < 20; frames++)
+      c.run();
+   coins      = ok ? (int)ram(0x0043) - coins : 0;
+   pressed[0] = 1 << RETRO_DEVICE_ID_JOYPAD_L2 | 1 << RETRO_DEVICE_ID_JOYPAD_A;
+   for (frames = 0; ok && frames < 3; frames++)
+      c.run();
+   ok = ok && coins == 3 && ram(0x0041) == 0x0D && ram(0x0042) == 0x80;
+   c.unload_game();
+
+   /* and with the sticks the other way round */
+   vs_sticks  = 5;
+   pressed[0] = 1 << RETRO_DEVICE_ID_JOYPAD_A;
+   ok         = ok && play(&t) && ram(0x0041) == 0x08 && ram(0x0042) == 0x81;
+   c.unload_game();
+
+   vs_sticks   = 0;
+   pressed[0]  = 0;
+   switches_on = 0;
+   vs          = 0;
+   own_code    = NULL;
+   check(ok, t.name);
+}
+
+/* $2001 has what is in $2000 elsewhere: a step of 32 for $2007 */
+static void swapped_code(void)
+{
+   unsigned i;
+   store(0x2001, 0x04);
+   ppu_addr(0x2000);
+   store(0x2007, 0x01);
+   store(0x2007, 0x02);
+   ppu_addr(0x2020);
+   op_abs(0xAD, 0x2007);
+   op_abs(0xAD, 0x2007);
+   op_abs(0x8D, 0x0041);
+   op_abs(0xAD, 0x2002);
+   op_abs(0xAD, 0x2002);
+   op_abs(0x8D, 0x0042);
+   ppu_addr(0x3F00);
+   store(0x2007, 0x00);
+   ppu_addr(0x0000);
+   op_abs(0xAD, 0x5E00);
+   for (i = 0; i < 5; i++)
+      op_abs(0xAD, 0x5E01);
+   op_abs(0x8D, 0x0043);
+   op_abs(0x4C, CODE + pc);
+}
+
+static void test_vs_ppu(void)
+{
+   static const case_t t = { "99: PPUs, and a chip that is checked for", 99, 0, 2, 1, { { 0x0041, 0 } },
+      { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 };
+   static const uint16_t first = 0xFDB6;        /* color 0 of the second kind */
+   const unsigned char *bytes = (const unsigned char *)&first;
+   int ok;
+
+   own_code = swapped_code;
+   vs       = 1;
+   vs_type  = 0x19;
+   ok = play(&t) && ram(0x0041) == 2 && (ram(0x0042) & 0x3F) == 0x3D && ram(0x0043) == 0xB4;
+   c.unload_game();
+   vs_type  = 0x02;
+   ok = ok && play(&t) && ram(0x0041) != 2 && ram(0x0043) != 0xB4
+         && pixels[0] == ((unsigned long)bytes[0] << 8 | bytes[1]);
+   c.unload_game();
+   vs       = 0;
+   vs_type  = 0;
+   own_code = NULL;
+   check(ok, t.name);
+}
+
+/* Banks are selected by reading certain bytes of PRG: here a game of four banks
+ * of PRG and of CHR, then another game, which is locked, and other banks. */
+static void read_code(void)
+{
+   unsigned i;
+   op_abs(0xAD, 0xFF90);
+   op(0xA2, 0xE8);
+   op_abs(0xBD, 0xFF00);                        /* $FFE8 */
+   for (i = 0; i < 2; i++)
+   {
+      op_abs(0xAD, 0x8000 + NUMBER);
+      op(0x85, 0x41 + i);
+      ppu_addr(0x0000);
+      op_abs(0xAD, 0x2007);
+      op_abs(0xAD, 0x2007);
+      op(0x85, 0x43 + i);
+      op_abs(0xAD, 0xFF91);
+      op_abs(0xAD, 0xFFE9);
+   }
+   op_abs(0x4C, CODE + pc);
+}
+
+static void test_reads(void)
+{
+   static const case_t t = { "234: reads of PRG select banks", 234, -1, 32, 64, { { 0x0041, 0 } },
+      { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 };
+   int ok;
+
+   own_code = read_code;
+   ok       = play(&t) && ram(0x0041) == 12 && ram(0x0043) == 88
+         && ram(0x0042) == 8 && ram(0x0044) == 80;
+   own_code = NULL;
+   c.unload_game();
+   check(ok, t.name);
+}
+
 /* A reset changes the pads that are read in place of two bits of PRG. */
 static void test_pads(void)
 {
@@ -1550,6 +1724,9 @@ int main(int argc, char **argv)
    test_eeprom();
    test_speech();
    test_pads();
+   test_vs_inputs();
+   test_vs_ppu();
+   test_reads();
    test_latch();
    test_restart();
    test_shared();

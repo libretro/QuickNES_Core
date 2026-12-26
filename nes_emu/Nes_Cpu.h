@@ -63,12 +63,18 @@ typedef struct nes_cpu
 	nes_time_t loop_time;
 	int32_t loop_polls; /* it reads $2002 */
 	
+	/* How much from $2000 on isn't just read from code_map. For most it's up to
+	$7FFF. Some mappers have to see reads of PRG as data, so for those it's all. */
+	uint32_t io_size;
+	
 	/* low_mem is a full page size so it can be mapped with code_map */
 	uint8_t low_mem [nes_cpu_page_size > 0x800 ? nes_cpu_page_size : 0x800];
 	
 	/* The operand of an instruction at its very end, as crashed games can have */
 	uint8_t low_mem_end [8];
 } nes_cpu_t;
+
+enum { nes_cpu_io_size = 0x6000 };
 
 /* Clear registers, unmap memory, and map code pages to unmapped_page. */
 void nes_cpu_reset( nes_cpu_t*, void const* unmapped_page );

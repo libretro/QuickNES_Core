@@ -62,6 +62,12 @@ to memory and cannot be intercepted. */
 #define INTERCEPT_READS( m, addr, size ) \
 	nes_core_add_mapper_intercept( (m)->emu, addr, size, 1, 0 )
 
+/* Have intercepted reads above $8000 come to read as well. Only data does:
+opcodes and operands are still taken from memory. */
+#define WATCH_PRG( m ) ((void) (\
+	(m)->emu->cpu.io_size   = 0x10000 - 0x2000,\
+	(m)->emu->lrom_readable = 0x10000))
+
 /* Must be called when next_irq's return value is earlier than previous, so
 the current CPU run can be stopped earlier. */
 #define IRQ_CHANGED( m ) nes_core_irq_changed( (m)->emu )
@@ -190,6 +196,7 @@ static void default_reset_state( nes_mapper_t* m )
 	INTERCEPT_WRITES( m, 0x8000, 0x8000 );
 	
 	m->emu->extra_ram_size      = 0;
+	m->emu->cpu.io_size         = nes_cpu_io_size;
 	m->emu->ppu.tiles_by_row    = 0;
 	m->emu->ppu.chr_rom_written = NULL;
 	m->emu->ppu.chr_write_start = m->emu->ppu.chr_ram_start;
@@ -2831,6 +2838,8 @@ static void mapper075_update_chr_banks( nes_mapper_t* m )
 
 static void mapper075_update_mirroring( nes_mapper_t* m )
 {
+	if ( nes_cart_mapper_code( m->cart ) == 151 )
+		return; /* the Vs. System has RAM for all of the nametables */
 	if ( m->u.vrc1.mirroring & 1 )
 		mirror_horiz( m );
 	else
@@ -9763,6 +9772,7 @@ static void mapper175_apply_mapping( nes_mapper_t* m )
 	set_prg_bank( m, 0xE000, bank_8k, regs [0] << 1 | 1 );
 	set_chr_bank( m, 0, bank_8k, regs [0] );
 	MIRROR_HV( m, regs [1] & 4 )
+	WATCH_PRG( m );
 }
 
 static void mapper175_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
@@ -9777,16 +9787,83 @@ static void mapper175_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, 
 	mapper175_apply_mapping( m );
 }
 
-static void mapper175_restarted( nes_mapper_t* m )
+static int mapper175_read( nes_mapper_t* m, nes_time_t time, nes_addr_t addr )
 {
-	m->u.regs [2] = m->u.regs [0];
-	mapper175_apply_mapping( m );
+	(void) time;
+	if ( addr == 0xFFFC )
+	{
+		m->u.regs [2] = m->u.regs [0];
+		mapper175_apply_mapping( m );
+	}
+	return -1;
+}
+
+static void mapper175_reset_state( nes_mapper_t* m )
+{
+	INTERCEPT_READS( m, 0xF800, 0x0800 );
 }
 
 static void mapper175_init( nes_mapper_t* m )
 {
 	regs_board_init( m, 3, mapper175_apply_mapping, mapper175_write );
-	m->restarted = mapper175_restarted;
+	m->read        = mapper175_read;
+	m->reset_state = mapper175_reset_state;
+}
+
+/* 234: what is read at the end of PRG selects banks. The first of the two
+registers locks once it has selected a game. */
+
+static void mapper234_apply_mapping( nes_mapper_t* m )
+{
+	int const outer = m->u.regs [0];
+	int const inner = m->u.regs [1];
+	int prg, chr;
+	if ( outer & 0x40 )
+	{
+		prg = (outer & 0x0E) | (inner & 1);
+		chr = (outer << 2 & 0x38) | (inner >> 4 & 7);
+	}
+	else
+	{
+		prg = outer & 0x0F;
+		chr = (outer << 2 & 0x3C) | (inner >> 4 & 3);
+	}
+	if ( (outer & 0x30) != 0x20 ) /* the second of two pairs of chips */
+	{
+		prg |= 0x10;
+		chr |= 0x40;
+	}
+	set_prg_bank( m, 0x8000, bank_32k, prg );
+	set_chr_bank( m, 0, bank_8k, chr );
+	MIRROR_HV( m, outer & 0x80 )
+	WATCH_PRG( m );
+}
+
+static int mapper234_read( nes_mapper_t* m, nes_time_t time, nes_addr_t addr )
+{
+	int const data = *nes_cpu_get_code( &m->emu->cpu, addr );
+	int const is_outer = addr >= 0xFF80 && addr < 0xFFA0 && !(m->u.regs [0] & 0x3F);
+	(void) time;
+	if ( is_outer || (addr >= 0xFFE8 && addr < 0xFFF8) )
+	{
+		m->u.regs [!is_outer] = (uint8_t) data;
+		mapper234_apply_mapping( m );
+	}
+	return data;
+}
+
+/* Writing has the same effect, as what is in PRG wins */
+static void mapper234_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	(void) data;
+	mapper234_read( m, time, addr );
+}
+
+static void mapper234_init( nes_mapper_t* m )
+{
+	regs_board_init( m, 2, mapper234_apply_mapping, mapper234_write );
+	m->read        = mapper234_read;
+	m->reset_state = mapper175_reset_state;
 }
 
 /* 216: the address selects both banks */
@@ -9854,6 +9931,44 @@ static void mapper218_init( nes_mapper_t* m )
 {
 	m->apply_mapping = mapper218_apply_mapping;
 	m->end_frame     = mapper218_end_frame;
+}
+
+/* 99, the Vs. System without anything on the cartridge: a line of $4016 selects
+CHR, and PRG if there is more than 32K */
+
+static void mapper099_apply_mapping( nes_mapper_t* m )
+{
+	int const line = m->u.bank >> 2 & 1;
+	set_prg_bank( m, 0x8000, bank_32k, 0 );
+	if ( line && m->cart->prg_size > 0x8000 )
+		set_prg_bank( m, 0x8000, bank_8k, 4 );
+	set_chr_bank( m, 0, bank_8k, line );
+	ENABLE_SRAM( m, 1, 0 );
+	mirror_full( m );
+}
+
+static int mapper099_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	(void) time;
+	if ( addr == 0x4016 && ((m->u.bank ^ data) & 4) )
+	{
+		m->u.bank = (uint8_t) data;
+		mapper099_apply_mapping( m );
+	}
+	return 0; /* it strobes the sticks as well */
+}
+
+static void mapper099_reset_state( nes_mapper_t* m )
+{
+	INTERCEPT_WRITES( m, 0x4000, 0x0800 );
+}
+
+static void mapper099_init( nes_mapper_t* m )
+{
+	REGISTER_STATE( m, &m->u.bank, 1 );
+	m->reset_state       = mapper099_reset_state;
+	m->apply_mapping     = mapper099_apply_mapping;
+	m->write_intercepted = mapper099_write_intercepted;
 }
 
 /* Irem H3001 (65) */
@@ -10986,6 +11101,7 @@ int nes_mapper_create( nes_mapper_t* m, nes_cart_t const* cart, struct nes_core*
 		case  94: init = mapper094_init; break;
 		case  95: init = mapper095_init; break;
 		case  97: init = mapper097_init; break;
+		case  99: init = mapper099_init; break;
 		case 101: init = mapper101_init; break;
 		case 103: init = mapper103_init; break;
 		case 104: init = mapper104_init; break;
@@ -11027,6 +11143,7 @@ int nes_mapper_create( nes_mapper_t* m, nes_cart_t const* cart, struct nes_core*
 		case 148: init = register_board_init; break;
 		case 149: init = register_board_init; break;
 		case 150: init = sachen_init; break;
+		case 151: init = mapper075_init; break;
 		case 152: init = mapper070_init; break;
 		case 153: init = bandai_init; break;
 		case 154: init = mapper154_init; break;
@@ -11102,6 +11219,7 @@ int nes_mapper_create( nes_mapper_t* m, nes_cart_t const* cart, struct nes_core*
 		case 231: init = mapper231_init; break;
 		case 232: init = mapper232_init; break;
 		case 233: init = reset_boards_init; break;
+		case 234: init = mapper234_init; break;
 		case 235: init = reset_boards_init; break;
 		case 236: init = mapper236_init; break;
 		case 237: init = mapper237_init; break;

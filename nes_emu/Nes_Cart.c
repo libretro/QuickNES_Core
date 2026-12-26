@@ -41,6 +41,7 @@ void nes_cart_init( nes_cart_t* cart )
 	cart->chr_ram_size = 0;
 	cart->mapper = 0;
 	cart->submapper = 0;
+	memset( &cart->vs, 0, sizeof cart->vs );
 }
 
 void nes_cart_clear( nes_cart_t* cart )
@@ -232,6 +233,9 @@ nes_err_t nes_cart_load_ines( nes_cart_t* cart, const void* data, size_t size, i
 	}
 	cart->prg_size = (int32_t) prg_size;
 	cart->chr_size = (int32_t) chr_size;
+	
+	if ( flags2 ) /* not if it was garbage */
+		nes_vs_identify( &cart->vs, in, &cart->mapper, cart->prg, cart->prg_size, cart->chr, cart->chr_size );
 	
 	/* 191 has a register if there is CHR ROM for it to select */
 	if ( (flags2 & 0x0C) != 0x08 && nes_cart_mapper_code( cart ) == 191 )

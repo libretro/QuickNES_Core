@@ -524,16 +524,14 @@ struct nes_mapper
 	/* Write to memory at 0x8000 and above. Default ignores the write. */
 	void (*write)( nes_mapper_t*, nes_time_t, nes_addr_t, int data );
 	
-	/* Read from intercepted memory; a negative result passes the read on.
+	/* Read from intercepted memory; a negative result passes the read on. PRG
+	takes WATCH_PRG as well, in apply_mapping.
 	Default passes every read on. */
 	int (*read)( nes_mapper_t*, nes_time_t, nes_addr_t );
 	
 	/* Write to intercepted memory below 0x8000 (returns false if mapper
 	didn't handle write). Default handles none. */
 	int (*write_intercepted)( nes_mapper_t*, nes_time_t, nes_addr_t, int data );
-	
-	/* Called before the CPU jumps through $FFFC. */
-	void (*restarted)( nes_mapper_t* );
 	
 	/* Time next IRQ will occur at. Default is NES_MAPPER_NO_IRQ. */
 	nes_time_t (*next_irq)( nes_mapper_t*, nes_time_t present );

@@ -80,6 +80,11 @@ nes_err_t nes_core_open( nes_core_t* core, nes_cart_t const* new_cart )
 	if ( !nes_mapper_create( &core->mapper, new_cart, core ) )
 		return nes_unsupported_mapper;
 	
+	core->ppu.registers_swapped = new_cart->vs.ppu >= nes_vs_2c05_1;
+	core->ppu.signature_mask = nes_vs_signature( new_cart->vs.ppu, &core->ppu.signature );
+	core->vs_lines [0] = 0;
+	core->vs_lines [1] = 0;
+	
 	if ( (err = nes_ppu_open_chr( &core->ppu, new_cart->chr, new_cart->chr_size, new_cart->chr_ram_size )) != 0 )
 		return err;
 	
@@ -172,11 +177,18 @@ int nes_core_read_io( nes_core_t* core, nes_addr_t addr )
 		uint32_t result = core->joypad.joypad_latches [addr & 1];
 		if ( !(core->joypad.w4016 & 1) )
 			core->joypad.joypad_latches [addr & 1] = (result >> 1) | 0x80000000u;
-		return result & 1;
+		return (result & 1) | core->vs_lines [addr & 1];
 	}
 	
 	if ( addr == NES_APU_STATUS_ADDR )
 		return nes_apu_read_status( &core->apu, core->clock_ );
+	
+	if ( core->cart->vs.protection )
+	{
+		int const result = nes_vs_read( core->cart->vs.protection, core->joypad.vs_chip, addr );
+		if ( result >= 0 )
+			return result;
+	}
 	
 	if ( core->unmapped_read )
 	{

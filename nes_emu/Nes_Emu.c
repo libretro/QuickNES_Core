@@ -285,6 +285,13 @@ void nes_emu_emulate_frame( nes_emu_t* e, int joypad1, int joypad2 )
 	unsigned changed_count = e->sound_buf->channels_changed_count;
 	nes_time_t frame_len;
 	
+	if ( e->emu.cart->vs.reversed )
+	{
+		/* all but the start buttons, which are next to the sticks */
+		int const others = (joypad1 ^ joypad2) & ~0x0C;
+		joypad1 ^= others;
+		joypad2 ^= others;
+	}
 	e->emu.current_joypad [0] = (uint32_t) (joypad1 | ~0xFF);
 	e->emu.current_joypad [1] = (uint32_t) (joypad2 | ~0xFF);
 	

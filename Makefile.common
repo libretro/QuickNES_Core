@@ -31,6 +31,7 @@ SOURCES_C := \
 	$(CORE_DIR)/nes_emu/Nes_State.c \
 	$(CORE_DIR)/nes_emu/Nes_Vrc6_Apu.c \
 	$(CORE_DIR)/nes_emu/Nes_Vrc7.c \
+	$(CORE_DIR)/nes_emu/Nes_Vs.c \
 	$(CORE_DIR)/nes_emu/emu2413.c \
 	$(CORE_DIR)/nes_emu/nes_ntsc.c \
 	$(CORE_DIR)/nes_emu/nes_util.c

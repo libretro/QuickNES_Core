@@ -70,6 +70,11 @@ typedef struct nes_ppu
 	rather than of $2000. See below. */
 	int tiles_by_row;
 	
+	/* On a 2C05, 1 and what $2002 has in its low bits; else 0 */
+	int registers_swapped;
+	int signature;
+	int signature_mask;
+	
 	int addr_inc; /* pre-calculated $2007 increment (based on w2000 & 0x04) */
 	
 	uint32_t palette_offset;

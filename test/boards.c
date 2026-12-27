@@ -4885,6 +4885,23 @@ static void mmc5_count_code(void)
    op_abs(0x4C, loop);
 }
 
+/* The first square, for a while if mode is set */
+static void mmc5_sound_code(void)
+{
+   store(0x5015, 0x01);
+   store(0x5000, mode ? 0x9C : 0xBC);
+   store(0x5002, 0xFD);
+   store(0x5003, 0x08);
+   keep(0x5015, 0x41);
+   store(0x5010, 0x00);
+   store(0x5011, 0x00);
+   keep(0x5010, 0x42);
+   keep(0x5010, 0x43);
+   op_abs(0xAD, 0x5015);
+   op(0x85, 0x44);
+   op_abs(0x4C, CODE + pc - 5);
+}
+
 static void test_mmc5(void)
 {
 #define MMC5(name, submapper) \
@@ -4892,6 +4909,8 @@ static void test_mmc5(void)
    static const case_t tiles   = MMC5("5: its RAM and one tile as nametables", -1);
    static const case_t sprites = MMC5("5: large sprites have banks of their own", -1);
    static const case_t going   = MMC5("5: its RAM is in a state", -1);
+   static const case_t sound   = MMC5("5: it has squares", -1);
+   static const case_t playing = MMC5("5: which go on in a state", -1);
    static const struct
    {
       case_t t;
@@ -4950,6 +4969,23 @@ static void test_mmc5(void)
 
    own_code = mmc5_count_code;
    check(goes_on(&going, 2), going.name);
+
+   own_code = mmc5_sound_code;
+   for (mode = 0; mode < 2; mode++)
+   {
+      ok = play(&sound) && (mode || ok) && ram(0x41) == 1 && (ram(0x42) & 0x80) && !(ram(0x43) & 0x80);
+      for (i = 0; i < 80; i++)                  /* lengths go by 240 Hz */
+      {
+         if (i == 60)
+            quietest = loudest = 0;
+         c.run();
+      }
+      ok = ok && (ram(0x44) == 0) == mode && (loudest - quietest > 0x800) == !mode;
+      c.unload_game();
+   }
+   check(ok, sound.name);
+   mode = 0;
+   check(goes_on(&playing, 2), playing.name);
    own_code = NULL;
 }
 

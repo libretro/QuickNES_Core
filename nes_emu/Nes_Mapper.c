@@ -660,7 +660,8 @@ Its own 1K of RAM and a page that is all one tile can be nametables. The PPU has
 room for four, of which this uses two, so they are the other two: then they are
 drawn as any, and are in states.
 
-Not done is the split across the screen, which one game has in its introduction. */
+Not done are the split across the screen, which one game has in its introduction,
+and samples that the chip takes from what the CPU reads. */
 
 enum { mmc5_regs_addr = 0x5100 };
 
@@ -712,6 +713,7 @@ static void mmc5_reset_state( nes_mapper_t* m )
 	}
 	
 	memset( MMC5_EXRAM( m ), 0, 0x400 );
+	nes_mmc5_apu_reset( &s->sound );
 	m->emu->extra_ram_size = MMC5_RAM_SIZE( m );
 	if ( MMC5_RAM_SIZE( m ) )
 		INTERCEPT_WRITES( m, 0x6000, 0x2000 );
@@ -723,11 +725,23 @@ static void mmc5_read_state( nes_mapper_t* m, const void* data, unsigned size )
 {
 	default_read_state( m, data, size );
 	m->u.mmc5.irq_time = MMC5_IRQ_COMPARE_TIME( m->u.mmc5.s.irq_scanline );
+	nes_mmc5_apu_reset( &m->u.mmc5.sound );
+}
+
+static void mmc5_set_channel_buf( nes_mapper_t* m, int i, blip_buffer_t* b )
+{
+	nes_mmc5_apu_osc_output( &m->u.mmc5.sound, i, b );
+}
+
+static void mmc5_set_treble( nes_mapper_t* m, blip_eq_t const* eq )
+{
+	nes_mmc5_apu_treble_eq( &m->u.mmc5.sound, eq );
 }
 
 static nes_time_t mmc5_next_irq( nes_mapper_t* m, nes_time_t present )
 {
-	(void) present;
+	if ( nes_mmc5_apu_irq( &m->u.mmc5.sound ) )
+		return present;
 	if ( m->u.mmc5.s.irq_enabled & 0x80 )
 		return m->u.mmc5.irq_time;
 	
@@ -740,7 +754,7 @@ frame and re-asserts at the compare scanline; a $5204 read acknowledges
 static void mmc5_end_frame( nes_mapper_t* m, nes_time_t length )
 {
 	mmc5_mapper_t* const s = &m->u.mmc5;
-	(void) length;
+	nes_mmc5_apu_end_frame( &s->sound, length );
 	s->irq_time = MMC5_IRQ_COMPARE_TIME( s->s.irq_scanline );
 	IRQ_CHANGED( m );
 }
@@ -968,6 +982,11 @@ static int mmc5_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_addr_t 
 	{
 		mmc5_write_ram( m, addr, data );
 	}
+	else if ( addr <= 0x5015 )
+	{
+		nes_mmc5_apu_write( &s->sound, time, addr, data );
+		IRQ_CHANGED( m );
+	}
 	else
 	{
 		return 0;
@@ -1009,6 +1028,17 @@ static int mmc5_read( nes_mapper_t* m, nes_time_t time, nes_addr_t addr )
 		return status;
 	}
 	
+	if ( addr == 0x5010 )
+	{
+		int const result = s->s.sound_state.pcm_tripped << 7;
+		s->s.sound_state.pcm_tripped = 0;
+		IRQ_CHANGED( m );
+		return result;
+	}
+	
+	if ( addr == 0x5015 )
+		return nes_mmc5_apu_read_status( &s->sound, time );
+	
 	if ( addr == 0x5205 )
 		return (s->s.mul_a * s->s.mul_b) & 0xff;
 	
@@ -1042,6 +1072,10 @@ static void mmc5_apply_mapping( nes_mapper_t* m )
 static void mapper005_init( nes_mapper_t* m )
 {
 	REGISTER_STATE( m, &m->u.mmc5.s, sizeof m->u.mmc5.s );
+	nes_mmc5_apu_init( &m->u.mmc5.sound, &m->u.mmc5.s.sound_state );
+	m->channel_count     = mmc5_osc_count;
+	m->set_channel_buf   = mmc5_set_channel_buf;
+	m->set_treble        = mmc5_set_treble;
 	m->reset_state       = mmc5_reset_state;
 	m->apply_mapping     = mmc5_apply_mapping;
 	m->read              = mmc5_read;

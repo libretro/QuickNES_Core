@@ -1423,7 +1423,10 @@ static void namco106_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, i
 	
 	if ( (unsigned) prg_bank < 3 )
 	{
-		if ( prg_bank == 0 && (data & 0x40) )
+		/* Here that turns the sound off. It is mirroring on the 340, whose games
+		are often said to have this chip, but they don't use its nametables. */
+		if ( prg_bank == 0 && (data & 0x40) &&
+				!(s->s.regs [8] | s->s.regs [9] | s->s.regs [10] | s->s.regs [11]) )
 			mirror_vert( m );
 		set_prg_bank( m, 0x8000 | (prg_bank << bank_8k), bank_8k, data & 0x3F );
 	}

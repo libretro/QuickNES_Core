@@ -104,6 +104,7 @@ static void hd_record_background(nes_ppu_t *ppu, int line, int addr)
    hd_line *l             = &hd_screen.lines[line];
    const uint8_t *nametable;
    uint32_t keys[4];
+   int split_first = 0, split_last = 0, split_row = 0; /* columns the MMC5 has tiles for */
    int slot, x;
 
    hd_screen.line_tmp_vram_addr[line] = (uint16_t)(ppu->st.vram_temp & 0x7FFF);
@@ -131,6 +132,14 @@ static void hd_record_background(nes_ppu_t *ppu, int line, int addr)
    for (x = 0; x < 4; x++)
       keys[x] = hd_palette_key(palette, (unsigned)x << 2, backdrop);
 
+   if (ppu->split_nametable)
+   {
+      const int column = ppu->split_mode & 0x1F;
+      split_row        = nes_ppu_split_row(ppu, line);
+      split_first      = (ppu->split_mode & 0x40) ? column : 0;
+      split_last       = (ppu->split_mode & 0x40) ? 33 : column;
+   }
+
    nametable = nes_ppu_get_nametable(ppu, addr);
    for (slot = 0; slot < 33; slot++)
    {
@@ -140,7 +149,14 @@ static void hd_record_background(nes_ppu_t *ppu, int line, int addr)
       ptrdiff_t offset;
       int attrib;
 
-      if (ppu->exgrafix_exram)
+      if (slot >= split_first && slot < split_last)
+      {
+         const int at = split_row << 5 | (slot & 31);
+         attrib = ppu->split_nametable[0x3C0 | (at >> 4 & 0x38) | (at >> 2 & 7)]
+               >> ((at >> 4 & 4) | (at & 2)) & 3;
+         offset = ppu->split_chr + ppu->split_nametable[at] * 16;
+      }
+      else if (ppu->exgrafix_exram)
       {
          const int exbyte = ppu->exgrafix_exram[name];
          attrib = exbyte >> 6 & 3;

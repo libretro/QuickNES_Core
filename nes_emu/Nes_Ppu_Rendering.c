@@ -142,6 +142,15 @@ void nes_ppu_swap_sets( nes_ppu_t* ppu )
 
 static void draw_background_( nes_ppu_t*, int );
 
+int nes_ppu_split_row( nes_ppu_t const* ppu, int line )
+{
+	/* it can begin in the attributes, but isn't scrolled into them */
+	int y = ppu->split_scroll + line;
+	if ( ppu->split_scroll < nes_ppu_image_height )
+		y %= nes_ppu_image_height;
+	return y >> 3 & 31;
+}
+
 /* Draws over the background what the MMC5 has for some columns of the screen. Those
 move with the fine horizontal scroll only. Which line of a tile is drawn is up to the
 PPU, as the boards that were made have it. */
@@ -160,16 +169,10 @@ static void draw_split( nes_ppu_t* ppu, int start, int count )
 	{
 		int const shift = (fine_y & 1) * 2;
 		int const line  = fine_y >> 1 & 3;
-		uint8_t const* names;
-		uint8_t const* attribs;
-		int i, y = ppu->split_scroll + start;
-		
-		/* it can begin in the attributes, but isn't scrolled into them */
-		if ( ppu->split_scroll < nes_ppu_image_height )
-			y %= nes_ppu_image_height;
-		y       = y >> 3 & 31;
-		names   = ppu->split_nametable + y * 32;
-		attribs = ppu->split_nametable + 0x3C0 + (y >> 2) * 8;
+		int const y     = nes_ppu_split_row( ppu, start );
+		uint8_t const* const names   = ppu->split_nametable + y * 32;
+		uint8_t const* const attribs = ppu->split_nametable + 0x3C0 + (y >> 2) * 8;
+		int i;
 		
 		for ( i = first; i < last; i++ )
 		{

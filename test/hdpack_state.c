@@ -1,5 +1,5 @@
 /* HD pack behaviour next to the console's own state, with generated NROM and
- * mapper 19 images and packs (no external ROMs). Each case is one image
+ * other images and packs (no external ROMs). Each case is one image
  * with a pack:
  *
  *   frames     a frameRange condition shows the same pictures when every
@@ -13,6 +13,7 @@
  *   reset      after a reset the pack shows what the PPU does
  *   column     a background tile is replaced in all of the picture, on
  *              every line of every frame
+ *   split      the tiles that an MMC5 has for some columns are replaced
  *   nobg       with CHR RAM, a background that is switched off is gone
  *   blend      translucent, added and subtracted images give the colours
  *              worked out here, on any byte order
@@ -263,6 +264,11 @@ static int write_rom(int mapper, unsigned y, unsigned count)
       store(1, 0x201 + i * 4);
       store(behind ? 0x20 : 0, 0x202 + i * 4);
       store(8 + i * 16, 0x203 + i * 4);
+   }
+   if (mapper == 5)                  /* tile 256 in the last 4 columns */
+   {
+      store(0xDC, 0x5200);
+      store(0x01, 0x5202);
    }
    if (mapper == 119)                /* tiles 0 and 1 in its CHR RAM */
    {
@@ -696,6 +702,20 @@ static int test_column(void)
       printf("FAIL: column: tiles missing in %d of %d frames\n", bad, FRAMES);
    stop_game();
    return bad != 0;
+}
+
+static int test_split(void)
+{
+   unsigned n;
+   if (!write_rom(5, 100, 1) || !write_pack("<img>a.dds\n"
+            "<tile>0,100,00000000,0,0,1,Y\n") || !start_game())
+      return 1;
+   run_frames(6);
+   n = count_image(-1);
+   stop_game();
+   if (n != 32 * 240)
+      printf("FAIL: split: %u pixels, not %u\n", n, 32 * 240);
+   return n != 32 * 240;
 }
 
 static int test_nobg(void)
@@ -1193,6 +1213,7 @@ int main(int argc, char **argv)
    fail += test_limit();
    fail += test_reset();
    fail += test_column();
+   fail += test_split();
    fail += test_nobg();
    fail += test_blend();
    fail += test_order();

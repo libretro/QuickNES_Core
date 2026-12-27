@@ -223,6 +223,8 @@ void nes_ppu_dma_sprites( nes_ppu_t*, nes_time_t, void const* in );
 
 /* Scanline drawing, implemented in Nes_Ppu_Rendering.c */
 void nes_ppu_draw_background( nes_ppu_t*, int start, int count );
+/* Of the nametable for part of a line that the MMC5 has */
+int nes_ppu_split_row( nes_ppu_t const*, int line );
 NES_ALIGN_HOT void nes_ppu_draw_scanlines( nes_ppu_t*, int start, int count, uint8_t* pixels, ptrdiff_t pitch, int mode );
 void nes_ppu_run_hblank( nes_ppu_t*, int count );
 void nes_ppu_capture_palette( nes_ppu_t* );

@@ -262,9 +262,12 @@ void HDNes_RecordLines(struct nes_ppu *ppu, int start, int count, int sprites)
    /* looking up tiles switches the banks of an MMC2 or MMC4 */
    const uint8_t latch0 = ppu->mmc24_latched[0];
    const uint8_t latch1 = ppu->mmc24_latched[1];
+   const int swap = NES_PPU_NEEDS_OTHER_SET(ppu, sprites);
    int addr = ppu->st.vram_addr & 0x7FFF;
    int line;
 
+   if (swap)
+      nes_ppu_swap_sets(ppu);
    for (line = start; line < start + count && line < HD_SCREEN_HEIGHT; line++)
    {
       if (sprites)
@@ -288,6 +291,8 @@ void HDNes_RecordLines(struct nes_ppu *ppu, int start, int count, int sprites)
       }
    }
 
+   if (swap)
+      nes_ppu_swap_sets(ppu);
    ppu->mmc24_latched[0] = latch0;
    ppu->mmc24_latched[1] = latch1;
 }
@@ -314,7 +319,7 @@ static uint8_t hd_debug_cpu_read(nes_core_t *core, unsigned addr)
          return *nes_cpu_get_code(&core->cpu, addr);
    }
    else if (addr >= 0x5C00 && nes_cart_mapper_code(core->cart) == 5)
-      return core->mapper.u.mmc5.exram[addr & 0x3FF];
+      return core->ppu.nt_ram[0x800 | (addr & 0x3FF)];
    return (uint8_t)(addr >> 8);
 }
 

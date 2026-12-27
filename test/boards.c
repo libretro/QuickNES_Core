@@ -4788,6 +4788,171 @@ static void test_going_on(void)
    own_code = NULL;
 }
 
+/* mode is where tiles come from: the nametables, the RAM of the MMC5 or all of one,
+ * and for sprites of 8x16, 3; that with ones of 8x8 is 4 */
+static void mmc5_code(void)
+{
+   static const unsigned char colors[] = { 0x0F, 0x11, 0x15, 0x19, 0x0F, 0x21, 0x25, 0x29 };
+   unsigned loop, i;
+   store(0x5104, 0x02);
+   store(0x5101, 0x00);
+   store(0x5127, 1);                            /* tiles there are of color 2, */
+   store(0x512B, 2);                            /* and here 1 */
+   store(0x5106, mode == 2 ? 3 : 0);
+   store(0x5107, mode == 2 ? 1 : 0);
+   store(0x5105, 0x00);
+   for (i = 0; i < 4; i++)
+      fill(0x2000 + i * 0x100, 0x100, mode ? 0 : 3);
+   fill(0x23C0, 0x40, mode ? 0 : 0x55);
+   op(0xA2, 0x00);
+   loop = pc;
+   op(0xA9, mode == 1 ? 3 : 0);
+   for (i = 0; i < 4; i++)
+      op_abs(0x9D, 0x5C00 + i * 0x100);
+   op(0xE8, 0xD0);
+   code[pc] = (unsigned char)(loop - pc - 1);
+   pc++;
+   op(0xA2, 0x40);
+   op(0xA9, mode == 1 ? 0x55 : 0);
+   loop = pc;
+   op_abs(0x9D, 0x5FBF);
+   op(0xCA, 0xD0);                              /* dex, bne */
+   code[pc] = (unsigned char)(loop - pc - 1);
+   pc++;
+   ppu_addr(0x3F00);
+   for (i = 0; i < 0x20; i++)
+      store(0x2007, i % 4 ? colors[(i >> 4) * 4 + i % 4] + (i >> 2 & 1) : 0x0F);
+   store(0x5105, mode == 1 ? 0xAA : mode == 2 ? 0xFF : 0x00);
+   op(0xA2, 0x00);
+   op(0xA9, 0xF0);
+   loop = pc;
+   op_abs(0x9D, 0x0600);
+   op(0xE8, 0xD0);
+   code[pc] = (unsigned char)(loop - pc - 1);
+   pc++;
+   store(0x0600, 188);
+   store(0x0601, 0);
+   store(0x0602, 0);
+   store(0x0603, 48);
+   store(0x2003, 0x00);
+   store(0x4014, 0x06);
+   loop = CODE + pc;
+   op_abs(0x2C, 0x2002);
+   op(0x10, 0xFB);
+   store(0x2000, mode == 3 ? 0x20 : 0x00);
+   store(0x2005, 0x00);
+   store(0x2005, 0x00);
+   store(0x2001, 0x1E);
+   op_abs(0x4C, loop);
+}
+
+/* Writes to all banks of RAM, then reads each at $6000 and at $8000 */
+static void mmc5_ram_code(void)
+{
+   unsigned i;
+   store(0x5100, 3);
+   store(0x5102, 2);
+   store(0x5103, 1);
+   for (i = 8; i--; )
+   {
+      store(0x5113, i);
+      store(0x6123, 0x50 + i);
+   }
+   store(0x5115, 0x03);
+   store(0xA456, 0x77);
+   store(0x5102, 0);
+   store(0xA456, 0x66);
+   for (i = 0; i < 8; i++)
+   {
+      store(0x5113, i);
+      keep(0x6123, 0x41 + i);
+      store(0x5114, i);
+      keep(0x8123, 0x49 + i);
+   }
+   store(0x5113, 3);
+   keep(0x7FFF, 0x51);
+   keep(0x6456, 0x52);
+   stay();
+}
+
+static void mmc5_count_code(void)
+{
+   unsigned loop;
+   store(0x5104, 0x02);
+   loop = CODE + pc;
+   op_abs(0xEE, 0x5C10);
+   keep(0x5C10, 0x41);
+   op_abs(0x4C, loop);
+}
+
+static void test_mmc5(void)
+{
+#define MMC5(name, submapper) \
+   { name, 5, submapper, 8, 8, { { 0x0040, 0 } }, { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 }
+   static const case_t tiles   = MMC5("5: its RAM and one tile as nametables", -1);
+   static const case_t sprites = MMC5("5: large sprites have banks of their own", -1);
+   static const case_t going   = MMC5("5: its RAM is in a state", -1);
+   static const struct
+   {
+      case_t t;
+      int battery;
+      unsigned char banks[8];   /* that has what each number is for */
+   } rams[] = {
+      { MMC5("5: 16K of RAM", 0), 8, { 0, 0, 0, 0, 4, 4, 4, 4 } },
+      { MMC5("5: 32K of RAM", 0), 9, { 0, 1, 2, 3, 0xFF, 0xFF, 0xFF, 0xFF } },
+      { MMC5("5: 64K of RAM", 0), 10, { 0, 1, 2, 3, 4, 5, 6, 7 } },
+      { MMC5("5: RAM if it isn't said how much", -1), 9, { 0, 1, 2, 3, 1, 1, 1, 1 } } };
+#undef MMC5
+   unsigned long first[6];
+   unsigned i, k;
+   int ok = 1;
+
+   own_code    = mmc5_code;
+   solid_tiles = 1;
+   for (mode = 0; mode < 3; mode++)
+   {
+      ok = play(&tiles) && ok;
+      c.unload_game();
+      if (!mode)
+         memcpy(first, pixels, sizeof(first));
+      ok = ok && !memcmp(first, pixels, sizeof(first));
+   }
+   check(ok && first[0] != first[5], tiles.name);
+   mode = 4;
+   ok = play(&sprites);
+   memcpy(first, pixels, sizeof(first));
+   c.unload_game();
+   mode = 3;
+   ok   = play(&sprites) && ok && pixels[0] != first[0] && pixels[5] == first[5];
+   c.unload_game();
+   check(ok, sprites.name);
+   solid_tiles = 0;
+
+   own_code = mmc5_ram_code;
+   for (i = 0; i < sizeof(rams) / sizeof(rams[0]); i++)
+   {
+      battery = rams[i].battery;
+      ok      = play(&rams[i].t) && ram(0x52) == 0x77;
+      for (k = 0; k < 8 && ok; k++)
+      {
+         unsigned const bank = rams[i].banks[k];
+         unsigned const want = 0x50 + bank;
+         if (bank != 0xFF && (ram(0x41 + k) != want || ram(0x49 + k) != want))
+         {
+            printf("  bank %u has $%02X and $%02X, not $%02X\n", k, ram(0x41 + k), ram(0x49 + k), want);
+            ok = 0;
+         }
+      }
+      c.unload_game();
+      check(ok, rams[i].t.name);
+   }
+   battery = 0;
+
+   own_code = mmc5_count_code;
+   check(goes_on(&going, 2), going.name);
+   own_code = NULL;
+}
+
 /* Counts as fast as it can */
 static void count369_code(void)
 {
@@ -5521,6 +5686,7 @@ int main(int argc, char **argv)
    test_more_colors();
    test_planes();
    test_going_on();
+   test_mmc5();
    test_vt369();
    test_boards_that_watch();
    test_counted_writes();

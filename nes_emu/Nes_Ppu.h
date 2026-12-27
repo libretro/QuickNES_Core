@@ -49,6 +49,10 @@ enum { nes_ppu_quarters_select_chr = 9 }; /* only for the first pattern table, w
 enum { nes_ppu_nametable_selects_chr = 4 }; /* only for the first pattern table, whose
 	4K are those with the number of the page of RAM that is shown; for sprites it's what
 	is mapped */
+enum { nes_ppu_two_sets = 17 }; /* tiles of 8x16 sprites are in the first of two sets of banks,
+	and all others in the second; of 8x8 sprites, all tiles are in the first. The set that isn't
+	in chr_pages is in chr_pages_ex: the second, or with this it's the first: */
+enum { nes_ppu_second_is_mapped = 32 };
 
 typedef struct nes_ppu
 {
@@ -283,6 +287,14 @@ Updates the MMC2/MMC4 latches, so it must be evaluated once per fetch. */
 		result = nes_ppu_map_chr_addr_mmc24( ppu, a ); }
 
 ptrdiff_t nes_ppu_map_chr_addr_mmc24( nes_ppu_t*, unsigned a );
+
+/* Whether the other of two sets of banks is for sprites, or for the background. While
+those are looked at, the sets have to be swapped. */
+#define NES_PPU_NEEDS_OTHER_SET( ppu, sprites ) \
+	((ppu)->tiles_by_row >= nes_ppu_two_sets &&\
+	!((ppu)->tiles_by_row & nes_ppu_second_is_mapped) != ((sprites) || !((ppu)->st.w2000 & 0x20)))
+
+void nes_ppu_swap_sets( nes_ppu_t* );
 
 /* Whether a light gun that points at x, y sees light at a time: whether the beam
 has drawn a color near there, no more than the scanlines ago that are in

@@ -166,9 +166,7 @@ typedef struct pic_mapper
 
 NES_STATIC_ASSERT( mmc3_outer_check, offsetof (mmc3_mapper_t, outer) == sizeof (mmc3_state_t) );
 
-/* Registered (savestated) MMC5 state. All bytes, so no padding. ExRAM is
-deliberately NOT part of this struct: at 1 KiB it would blow the state
-budget. */
+/* Registered (savestated) MMC5 state. All bytes, so no padding. */
 typedef struct mmc5_state
 {
 	uint8_t prg_mode;         /* $5100 & 3 */
@@ -187,15 +185,15 @@ typedef struct mmc5_state
 	uint8_t irq_enabled;      /* $5204 */
 	uint8_t irq_scanline;     /* $5203 */
 	uint8_t chr_banks_hi [12]; /* $5130 & 3 as it was when each bank was written */
+	uint8_t second_set;       /* 1 if $5128-$512B were written last */
 } mmc5_state_t;
 
-NES_STATIC_ASSERT( mmc5_state_size_check, sizeof (mmc5_state_t) == 42 );
+NES_STATIC_ASSERT( mmc5_state_size_check, sizeof (mmc5_state_t) == 43 );
 
 typedef struct mmc5_mapper
 {
 	mmc5_state_t s;
 	nes_time_t irq_time;
-	uint8_t exram [0x400]; /* 1 KiB extended RAM (not savestated; see above) */
 } mmc5_mapper_t;
 
 typedef struct mapper015_state

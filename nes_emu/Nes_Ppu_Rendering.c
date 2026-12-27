@@ -129,6 +129,33 @@ static void draw_first_quarter( nes_ppu_t* ppu, int begin, int end, void (*draw)
 		ppu->chr_pages [i] = saved;
 }
 
+void nes_ppu_swap_sets( nes_ppu_t* ppu )
+{
+	int i;
+	for ( i = 0; i < nes_ppu_chr_addr_size / nes_ppu_chr_page_size; i++ )
+	{
+		ptrdiff_t const page  = ppu->chr_pages [i];
+		ppu->chr_pages    [i] = ppu->chr_pages_ex [i];
+		ppu->chr_pages_ex [i] = page;
+	}
+}
+
+static void draw_background_( nes_ppu_t*, int );
+
+/* With the banks that are for it, of two sets */
+static void draw_background_of_set( nes_ppu_t* ppu, int count )
+{
+	int const mode = ppu->tiles_by_row;
+	int const swap = NES_PPU_NEEDS_OTHER_SET( ppu, 0 );
+	if ( swap )
+		nes_ppu_swap_sets( ppu );
+	ppu->tiles_by_row = 0;
+	draw_background_( ppu, count );
+	ppu->tiles_by_row = mode;
+	if ( swap )
+		nes_ppu_swap_sets( ppu );
+}
+
 /* Background */
 
 /* A row of tiles, or some lines of one, in the ways that few boards have. Apart
@@ -498,6 +525,16 @@ static void draw_halves( nes_ppu_t* ppu, int begin, int end, void (*draw)( nes_p
 		draw_first_quarter( ppu, begin, end, draw );
 		return;
 	}
+	if ( ppu->tiles_by_row >= nes_ppu_two_sets )
+	{
+		int const swap = NES_PPU_NEEDS_OTHER_SET( ppu, 1 );
+		if ( swap )
+			nes_ppu_swap_sets( ppu );
+		draw( ppu, begin, end );
+		if ( swap )
+			nes_ppu_swap_sets( ppu );
+		return;
+	}
 	memcpy( saved, ppu->chr_pages, sizeof saved );
 	for ( half = 0; half < 2; half++ )
 	{
@@ -563,7 +600,11 @@ void nes_ppu_draw_scanlines( nes_ppu_t* ppu, int start, int count,
 		
 		if ( draw_mode & bg_mask )
 		{
-			if ( ppu->tiles_by_row >= nes_ppu_nametable_selects_chr ) /* or quarters do */
+			if ( ppu->tiles_by_row >= nes_ppu_two_sets )
+			{
+				draw_background_of_set( ppu, count );
+			}
+			else if ( ppu->tiles_by_row >= nes_ppu_nametable_selects_chr ) /* or quarters do */
 			{
 				enum { half = nes_ppu_chr_addr_size / nes_ppu_chr_page_size / 2 };
 				ptrdiff_t const saved = ppu->chr_pages [0];

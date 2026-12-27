@@ -86,9 +86,10 @@ size_t nes_core_save_state( nes_core_t* core, void* out, size_t out_size )
 	nes_mapper_t* const mapper = &core->mapper;
 	
 	/* a fourth nametable page in use means all 4K of nametable RAM is; 512 can turn
-	that off for a while */
+	that off for a while, and the MMC5 has its own RAM there */
+	int const mapper_code = nes_cart_mapper_code( core->cart );
 	size_t const nametable_size = (ppu->nt_banks [3] == &ppu->nt_ram [0xC00] ||
-			nes_cart_mapper_code( core->cart ) == 512) ? nametable_half * 2 : nametable_half;
+			mapper_code == 512 || mapper_code == 5) ? nametable_half * 2 : nametable_half;
 	size_t const chr_size = (size_t) (ppu->chr_size - ppu->chr_ram_start);
 	size_t const sram_size = core->sram_present ? nes_core_sram_size : 0;
 	
@@ -422,6 +423,8 @@ nes_err_t nes_core_load_state( nes_core_t* core, const void* in, size_t size )
 	
 	if ( b.extra )
 		memcpy( nes_core_extra_ram( core ), b.extra, NES_MIN( b.extra_size, (size_t) core->extra_ram_size ) );
+	else if ( nes_cart_mapper_code( core->cart ) == 5 && core->extra_ram_size )
+		memcpy( core->extra_ram, core->sram, nes_core_sram_size ); /* older ones only had this */
 	
 	if ( core->disk_sound.present )
 	{

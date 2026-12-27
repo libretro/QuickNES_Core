@@ -35,6 +35,9 @@ typedef struct nes_cart
 	int console; /* what a NES 2.0 header says of a console on a chip, 0 if nothing */
 } nes_cart_t;
 
+/* submapper of 5: the RAM of its board */
+enum { nes_mmc5_ram_8k, nes_mmc5_ram_16k, nes_mmc5_ram_32k, nes_mmc5_ram_64k, nes_mmc5_ram_unknown };
+
 extern const char nes_cart_not_ines_file [];
 
 void nes_cart_init( nes_cart_t* );

@@ -419,6 +419,19 @@ nes_err_t nes_cart_load_ines( nes_cart_t* cart, const void* data, size_t size, i
 	if ( (flags2 & 0x0C) == 0x08 && nes_cart_mapper_code( cart ) == 157 )
 		cart->submapper = (in [10] & 0xF0) ? 0 : nes_datach_one_eeprom;
 	
+	/* 5 has up to 64K of RAM. Games with more than 8K have a battery, but an iNES header
+	doesn't say how much. */
+	if ( nes_cart_mapper_code( cart ) == 5 )
+	{
+		int32_t const banks = (((in [10] & 0x0F) ? 64L << (in [10] & 0x0F) : 0) +
+				((in [10] >> 4) ? 64L << (in [10] >> 4) : 0)) >> 13;
+		if ( (flags2 & 0x0C) != 0x08 )
+			cart->submapper = nes_cart_has_battery_ram( cart ) ? nes_mmc5_ram_unknown : nes_mmc5_ram_8k;
+		else
+			cart->submapper = (banks < 2) ? nes_mmc5_ram_8k : (banks < 4) ? nes_mmc5_ram_16k :
+					(banks < 8) ? nes_mmc5_ram_32k : nes_mmc5_ram_64k;
+	}
+	
 	/* 523 is one of 176's */
 	if ( nes_cart_mapper_code( cart ) == 523 )
 		cart->submapper = 1;

@@ -656,17 +656,11 @@ static void mapper004_init( nes_mapper_t* m )
 
 /* MMC5
 
-Covers the four PRG banking modes, the four CHR banking modes with the
-upper-bit register, PRG-RAM (work/save RAM) at $6000 with the write-protect
-handshake, the hardware multiplier, nametable-mode selection, the scanline
-IRQ and extended-attribute (ExGrafix) backgrounds.
+Its own 1K of RAM and a page that is all one tile can be nametables. The PPU has
+room for four, of which this uses two, so they are the other two: then they are
+drawn as any, and are in states.
 
-The vertical split window and a separate 8x16-sprite CHR bank set are not
-reproduced; games that lean on those for cosmetic effects still run, but
-those specific effects are approximated or absent. The MMC5's two extra pulse
-channels and PCM are not emulated. PRG-RAM windowed into $8000-$DFFF (bit 7
-clear in $5114-$5116) is not used by any known game and falls back to
-leaving ROM mapped there. */
+Not done is the split across the screen, which one game has in its introduction. */
 
 enum { mmc5_regs_addr = 0x5100 };
 
@@ -678,6 +672,12 @@ enum { mmc5_regs_addr = 0x5100 };
 NO_IRQ for compares that never occur within visible rendering. */
 #define MMC5_IRQ_COMPARE_TIME( sl ) \
 	(((sl) && (sl) < 240) ? (341 * 21 + 128 + ((sl) * 341)) / 3 : NO_IRQ)
+
+#define MMC5_EXRAM( m )     ((m)->emu->ppu.nt_ram + 0x800)
+#define MMC5_FILL_PAGE( m ) ((m)->emu->ppu.nt_ram + 0xC00)
+#define MMC5_RAM_SIZE( m ) \
+	((m)->cart->submapper == nes_mmc5_ram_8k ? 0 :\
+	(m)->cart->submapper == nes_mmc5_ram_64k ? 0x10000 : nes_core_large_ram_size)
 
 static void mmc5_reset_state( nes_mapper_t* m )
 {
@@ -697,6 +697,7 @@ static void mmc5_reset_state( nes_mapper_t* m )
 	s->s.mul_a = s->s.mul_b = 0xff;
 	s->s.irq_enabled = 0;
 	s->s.irq_scanline = 0;
+	s->s.second_set   = 0;
 	
 	s->s.prg_banks [0] = 0;      /* $5113 */
 	s->s.prg_banks [1] = 0x80;   /* $5114 (ROM) */
@@ -710,7 +711,10 @@ static void mmc5_reset_state( nes_mapper_t* m )
 		s->s.chr_banks_hi [i] = 0;
 	}
 	
-	memset( s->exram, 0, sizeof s->exram );
+	memset( MMC5_EXRAM( m ), 0, 0x400 );
+	m->emu->extra_ram_size = MMC5_RAM_SIZE( m );
+	if ( MMC5_RAM_SIZE( m ) )
+		INTERCEPT_WRITES( m, 0x6000, 0x2000 );
 }
 
 static void default_read_state( nes_mapper_t*, const void*, unsigned );
@@ -718,7 +722,7 @@ static void default_read_state( nes_mapper_t*, const void*, unsigned );
 static void mmc5_read_state( nes_mapper_t* m, const void* data, unsigned size )
 {
 	default_read_state( m, data, size );
-	m->u.mmc5.irq_time = NO_IRQ;
+	m->u.mmc5.irq_time = MMC5_IRQ_COMPARE_TIME( m->u.mmc5.s.irq_scanline );
 }
 
 static nes_time_t mmc5_next_irq( nes_mapper_t* m, nes_time_t present )
@@ -741,96 +745,122 @@ static void mmc5_end_frame( nes_mapper_t* m, nes_time_t length )
 	IRQ_CHANGED( m );
 }
 
-/* A $5114-$5117 value: bit 7 set selects ROM, clear selects PRG-RAM. $5117
-is always ROM. Only ROM windows above $6000 are honored; a RAM selection
-there leaves the previous ROM mapping in place. */
-#define MMC5_SET_PRG_REG( m, slot_addr, size, value ) {\
-	if ( (value) & 0x80 )\
-		set_prg_bank( m, slot_addr, size, ((value) & 0x7f) >> ((size) - bank_8k) ); }
+/* The bank of RAM that a number is for, or NULL. There are two chips, that bit 2
+selects one of; the smaller ones ignore more bits. If it isn't known, the usual
+numbers of both kinds are for different ones. */
+static uint8_t* mmc5_ram_bank( nes_mapper_t* m, int bank )
+{
+	uint8_t* const ram = m->emu->extra_ram;
+	int const chip = bank >> 2 & 1;
+	switch ( m->cart->submapper )
+	{
+	case nes_mmc5_ram_16k:     return ram + chip * 0x2000;
+	case nes_mmc5_ram_32k:     return chip ? NULL : ram + (bank & 3) * 0x2000L;
+	case nes_mmc5_ram_64k:     return ram + (bank & 7) * 0x2000L;
+	case nes_mmc5_ram_unknown: return ram + (chip ? 1 : bank & 3) * 0x2000L;
+	}
+	return m->emu->sram;
+}
+
+static void mmc5_map_ram( nes_mapper_t* m, nes_addr_t addr, int bank )
+{
+	uint8_t const* const ram = mmc5_ram_bank( m, bank );
+	nes_cpu_map_code( &m->emu->cpu, addr, 0x2000, ram ? ram : m->emu->open_bus + 0x2000 );
+}
+
+/* What $5113 to $5117 say of the 8K at $6000 + slot * $2000: bit 7 is set if it's ROM */
+static int mmc5_prg_bank( mmc5_state_t const* s, int slot )
+{
+	int const n    = slot - 1;
+	int const last = s->prg_banks [4] | 0x80;
+	if ( !slot )
+		return s->prg_banks [0] & 7;
+	switch ( s->prg_mode )
+	{
+	case 0: return (last & ~3) | n;
+	case 1: return (n < 2) ? (s->prg_banks [2] & ~1) | n : (last & ~1) | (n & 1);
+	case 2:
+		if ( n < 2 )
+			return (s->prg_banks [2] & ~1) | n;
+		break;
+	}
+	return (n < 3) ? s->prg_banks [slot] : last;
+}
 
 static void mmc5_sync_prg( nes_mapper_t* m )
 {
 	mmc5_mapper_t* const s = &m->u.mmc5;
-	
-	/* $6000 window is always PRG-RAM (this core's single 8K SRAM chip). */
-	ENABLE_SRAM( m, 1, MMC5_RAM_WRITE_PROTECTED( s ) );
-	
-	switch ( s->s.prg_mode )
+	int i;
+	if ( MMC5_RAM_SIZE( m ) )
 	{
-	case 0: /* one 32K ROM bank from $5117 */
-		set_prg_bank( m, 0x8000, bank_32k, (s->s.prg_banks [4] & 0x7f) >> 2 );
-		break;
-	
-	case 1: /* two 16K: $5115 at $8000, $5117 at $C000 */
-		MMC5_SET_PRG_REG( m, 0x8000, bank_16k, s->s.prg_banks [2] )
-		set_prg_bank( m, 0xC000, bank_16k, (s->s.prg_banks [4] & 0x7f) >> 1 );
-		break;
-	
-	case 2: /* 16K $5115 @ $8000, 8K $5116 @ $C000, 8K $5117 @ $E000 */
-		MMC5_SET_PRG_REG( m, 0x8000, bank_16k, s->s.prg_banks [2] )
-		MMC5_SET_PRG_REG( m, 0xC000, bank_8k,  s->s.prg_banks [3] )
-		set_prg_bank( m, 0xE000, bank_8k, s->s.prg_banks [4] & 0x7f );
-		break;
-	
-	case 3: /* four 8K: $5114 $5115 $5116 $5117 */
-		MMC5_SET_PRG_REG( m, 0x8000, bank_8k, s->s.prg_banks [1] )
-		MMC5_SET_PRG_REG( m, 0xA000, bank_8k, s->s.prg_banks [2] )
-		MMC5_SET_PRG_REG( m, 0xC000, bank_8k, s->s.prg_banks [3] )
-		set_prg_bank( m, 0xE000, bank_8k, s->s.prg_banks [4] & 0x7f );
-		break;
+		/* written by way of the mapper */
+		nes_core_enable_prg_6000( m->emu );
+		mmc5_map_ram( m, 0x6000, s->s.prg_banks [0] );
+	}
+	else
+	{
+		ENABLE_SRAM( m, 1, MMC5_RAM_WRITE_PROTECTED( s ) );
+	}
+	for ( i = 1; i < 5; i++ )
+	{
+		int const bank = mmc5_prg_bank( &s->s, i );
+		if ( bank & 0x80 )
+			set_prg_bank( m, 0x6000 + i * 0x2000, bank_8k, bank & 0x7F );
+		else
+			mmc5_map_ram( m, 0x6000 + i * 0x2000, bank );
 	}
 }
 
-/* CHR banking (background set). A bank number is ten bits wide: the eight
-written to $5120-$512B, with $5130 bits 0-1 above them as they were at the
-time of that write. Changing $5130 afterwards moves no bank. The registers
-are already expressed in units of their bank size, so the number is passed
-directly. */
-#define MMC5_CHR_BANK( s, i ) ((s)->chr_banks [i] | (s)->chr_banks_hi [i] << 8)
+static void mmc5_write_ram( nes_mapper_t* m, nes_addr_t addr, int data )
+{
+	mmc5_mapper_t const* const s = &m->u.mmc5;
+	int const bank = mmc5_prg_bank( &s->s, (addr - 0x6000) >> 13 );
+	uint8_t* const ram = (bank & 0x80) ? NULL : mmc5_ram_bank( m, bank );
+	if ( ram && !MMC5_RAM_WRITE_PROTECTED( s ) )
+		ram [addr & 0x1FFF] = (uint8_t) data;
+}
+
+static void mmc5_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
+{
+	(void) time;
+	mmc5_write_ram( m, addr, data );
+}
+
+/* CHR banking. A bank number is ten bits wide: the eight written to $5120-$512B,
+with $5130 bits 0-1 above them as they were at the time of that write. Changing
+$5130 afterwards moves no bank. The numbers are in units of the bank size. Of the
+second set there are only 4K, which are in both pattern tables. */
+
+static void mmc5_map_set( nes_mapper_t* m, int set, ptrdiff_t* pages )
+{
+	mmc5_state_t const* const s = &m->u.mmc5.s;
+	int const shift = 3 - s->chr_mode; /* log2 of 1K pages in a bank */
+	int const in_bank = (1 << shift) - 1;
+	int i;
+	for ( i = 0; i < 8; i++ )
+	{
+		int const reg  = set ? 8 + ((i | in_bank) & 3) : i | in_bank;
+		int const bank = s->chr_banks [reg] | s->chr_banks_hi [reg] << 8;
+		int32_t const page = ((int32_t) bank << shift) | (i & in_bank);
+		pages [i] = page * 0x400 % m->emu->ppu.chr_size - i * 0x400;
+	}
+}
 
 static void mmc5_sync_chr( nes_mapper_t* m )
 {
-	mmc5_state_t const* const s = &m->u.mmc5.s;
-	
-	switch ( s->chr_mode )
-	{
-	case 0: /* 8K */
-		set_chr_bank( m, 0x0000, bank_8k, MMC5_CHR_BANK( s, 7 ) );
-		break;
-	
-	case 1: /* 4K */
-		set_chr_bank( m, 0x0000, bank_4k, MMC5_CHR_BANK( s, 3 ) );
-		set_chr_bank( m, 0x1000, bank_4k, MMC5_CHR_BANK( s, 7 ) );
-		break;
-	
-	case 2: /* 2K */
-		set_chr_bank( m, 0x0000, bank_2k, MMC5_CHR_BANK( s, 1 ) );
-		set_chr_bank( m, 0x0800, bank_2k, MMC5_CHR_BANK( s, 3 ) );
-		set_chr_bank( m, 0x1000, bank_2k, MMC5_CHR_BANK( s, 5 ) );
-		set_chr_bank( m, 0x1800, bank_2k, MMC5_CHR_BANK( s, 7 ) );
-		break;
-	
-	case 3: /* 1K */
-		/* Background pattern space is filled from both CHR sets:
-		$5120-$5123 -> the low four 1 KiB slots, $5128-$512B -> the high
-		four. (A per-fetch sprite/bg split is not possible in this PPU.) */
-		set_chr_bank( m, 0x0000, bank_1k, MMC5_CHR_BANK( s, 0 ) );
-		set_chr_bank( m, 0x0400, bank_1k, MMC5_CHR_BANK( s, 1 ) );
-		set_chr_bank( m, 0x0800, bank_1k, MMC5_CHR_BANK( s, 2 ) );
-		set_chr_bank( m, 0x0c00, bank_1k, MMC5_CHR_BANK( s, 3 ) );
-		set_chr_bank( m, 0x1000, bank_1k, MMC5_CHR_BANK( s, 8 ) );
-		set_chr_bank( m, 0x1400, bank_1k, MMC5_CHR_BANK( s, 9 ) );
-		set_chr_bank( m, 0x1800, bank_1k, MMC5_CHR_BANK( s, 10 ) );
-		set_chr_bank( m, 0x1c00, bank_1k, MMC5_CHR_BANK( s, 11 ) );
-		break;
-	}
+	nes_ppu_t* const ppu = &m->emu->ppu;
+	int const second = m->u.mmc5.s.second_set;
+	nes_ppu_render_until( ppu, nes_core_clock( m->emu ) )
+	mmc5_map_set( m, second,  ppu->chr_pages );
+	mmc5_map_set( m, !second, ppu->chr_pages_ex );
+	ppu->tiles_by_row = nes_ppu_two_sets | (second ? nes_ppu_second_is_mapped : 0);
 }
 
 /* Enable ExGrafix (extended-attribute) background rendering in the PPU
 when the MMC5 is in ExRAM mode 1; otherwise leave normal rendering in force. */
 #define MMC5_APPLY_EXGRAFIX( m, s ) {\
 	if ( (s)->s.exram_mode == 1 )\
-		nes_ppu_set_exgrafix( &(m)->emu->ppu, (s)->exram, (s)->s.chr_upper )\
+		nes_ppu_set_exgrafix( &(m)->emu->ppu, MMC5_EXRAM( m ), (s)->s.chr_upper )\
 	else\
 		nes_ppu_set_exgrafix( &(m)->emu->ppu, NULL, 0 ) }
 
@@ -842,17 +872,19 @@ static void mmc5_sync_exgrafix( nes_mapper_t* m )
 	MMC5_APPLY_EXGRAFIX( m, s )
 }
 
+/* $5105 has two bits for each: the two of the PPU, that RAM, and all one tile */
 static void mmc5_sync_mirror( nes_mapper_t* m )
 {
-	/* $5105: two bits per slot. 0/1 select CIRAM pages; 2 (ExRAM) and 3
-	(fill) can't be pointed at real sources here, so approximate with
-	CIRAM page 0. */
-	int const mode = m->u.mmc5.s.nametable_mode;
-	mirror_manual( m,
-			(mode      & 3) == 1,
-			(mode >> 2 & 3) == 1,
-			(mode >> 4 & 3) == 1,
-			(mode >> 6 & 3) == 1 );
+	mmc5_state_t const* const s = &m->u.mmc5.s;
+	nes_ppu_t* const ppu = &m->emu->ppu;
+	int const mode = s->nametable_mode;
+	int i;
+	mirror_manual( m, mode, mode >> 2, mode >> 4, mode >> 6 ); /* this draws what is before */
+	for ( i = 0; i < 8; i++ )
+		if ( (mode >> (i & 3) * 2 & 3) == 3 )
+			ppu->nt_writes [i] = ppu->nt_unused;
+	memset( MMC5_FILL_PAGE( m ), s->fill_tile, 0x3C0 );
+	memset( MMC5_FILL_PAGE( m ) + 0x3C0, s->fill_attr * 0x55, 0x40 );
 }
 
 static int mmc5_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
@@ -869,8 +901,8 @@ static int mmc5_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_addr_t 
 		case 0x03: s->s.ram_protect2 = data & 3; mmc5_sync_prg( m );      break; /* $5103 */
 		case 0x04: s->s.exram_mode   = data & 3; mmc5_sync_exgrafix( m ); break; /* $5104 */
 		case 0x05: s->s.nametable_mode = (uint8_t) data; mmc5_sync_mirror( m ); break; /* $5105 */
-		case 0x06: s->s.fill_tile    = (uint8_t) data;                    break; /* $5106 */
-		case 0x07: s->s.fill_attr    = data & 3;                          break; /* $5107 */
+		case 0x06: s->s.fill_tile    = (uint8_t) data; mmc5_sync_mirror( m ); break; /* $5106 */
+		case 0x07: s->s.fill_attr    = data & 3; mmc5_sync_mirror( m );   break; /* $5107 */
 		
 		case 0x13: case 0x14: case 0x15: case 0x16: case 0x17: /* $5113-$5117 */
 			s->s.prg_banks [reg - 0x13] = (uint8_t) data;
@@ -881,12 +913,14 @@ static int mmc5_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_addr_t 
 		case 0x24: case 0x25: case 0x26: case 0x27:
 			s->s.chr_banks [reg - 0x20] = (uint8_t) data;
 			s->s.chr_banks_hi [reg - 0x20] = s->s.chr_upper;
+			s->s.second_set = 0;
 			mmc5_sync_chr( m );
 			break;
 		
 		case 0x28: case 0x29: case 0x2a: case 0x2b:
 			s->s.chr_banks [8 + (reg - 0x28)] = (uint8_t) data;
 			s->s.chr_banks_hi [8 + (reg - 0x28)] = s->s.chr_upper;
+			s->s.second_set = 1;
 			mmc5_sync_chr( m );
 			break;
 		
@@ -924,7 +958,15 @@ static int mmc5_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_addr_t 
 	}
 	else if ( (unsigned) (addr - 0x5c00) < 0x400 ) /* ExRAM */
 	{
-		s->exram [addr - 0x5c00] = (uint8_t) data;
+		if ( s->s.exram_mode != 3 )
+		{
+			nes_ppu_render_bg_until( &m->emu->ppu, time )
+			MMC5_EXRAM( m ) [addr - 0x5c00] = (uint8_t) data;
+		}
+	}
+	else if ( addr >= 0x6000 )
+	{
+		mmc5_write_ram( m, addr, data );
 	}
 	else
 	{
@@ -974,7 +1016,7 @@ static int mmc5_read( nes_mapper_t* m, nes_time_t time, nes_addr_t addr )
 		return (s->s.mul_a * s->s.mul_b) >> 8;
 	
 	if ( (unsigned) (addr - 0x5c00) < 0x400 )
-		return s->exram [addr - 0x5c00];
+		return MMC5_EXRAM( m ) [addr - 0x5c00];
 	
 	return -1; /* not handled / open bus */
 }
@@ -988,6 +1030,7 @@ static void mmc5_apply_mapping( nes_mapper_t* m )
 	multiplier and ExRAM). */
 	INTERCEPT_WRITES( m, 0x5000, 0x1000 );
 	INTERCEPT_READS( m, 0x5000, 0x1000 );
+	nes_cpu_map_code( &m->emu->cpu, 0x5800, 0x0800, MMC5_EXRAM( m ) - 0x400 ); /* for code at $5C00 */
 	
 	mmc5_sync_prg( m );
 	mmc5_sync_chr( m );
@@ -1002,6 +1045,7 @@ static void mapper005_init( nes_mapper_t* m )
 	m->reset_state       = mmc5_reset_state;
 	m->apply_mapping     = mmc5_apply_mapping;
 	m->read              = mmc5_read;
+	m->write             = mmc5_write;
 	m->write_intercepted = mmc5_write_intercepted;
 	m->next_irq          = mmc5_next_irq;
 	m->end_frame         = mmc5_end_frame;

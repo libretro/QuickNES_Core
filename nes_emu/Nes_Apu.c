@@ -409,7 +409,11 @@ static void dmc_write_register( nes_dmc_t* dmc, int addr, int data )
 	{
 		dmc->period = dmc_period_table [dmc->pal_mode] [data & 15];
 		dmc->irq_enabled = (data & 0xc0) == 0x80; /* enabled only if loop disabled */
-		dmc->irq_flag &= dmc->irq_enabled;
+		if ( dmc->irq_flag && !dmc->irq_enabled )
+		{
+			dmc->irq_flag = 0;
+			apu_irq_changed( dmc->apu );
+		}
 		dmc_recalc_irq( dmc );
 	}
 	else if ( addr == 1 )

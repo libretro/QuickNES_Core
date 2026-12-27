@@ -6020,6 +6020,20 @@ static void branch_irq_code(void)
    op_abs(0x4C, CODE + pc);
 }
 
+/* Turning the interrupts of samples off takes one that waits as well */
+static void sample_irq_code(void)
+{
+   store(0x4010, 0x8F);
+   store(0x4013, 0x00);
+   store(0x4015, 0x10);
+   wait_cycles(2000);
+   op_abs(0xAD, 0x4015);
+   op(0x85, 0x50);
+   store(0x4010, 0x0F);
+   op(0x58, 0xEA);
+   op_abs(0x4C, CODE + pc);
+}
+
 static void test_timing(void)
 {
 #define TIMING(name) \
@@ -6030,6 +6044,7 @@ static void test_timing(void)
    static const case_t both  = TIMING("0: samples are read during sprite DMA");
    static const case_t brk   = TIMING("0: an NMI during BRK");
    static const case_t page  = TIMING("0: an IRQ during a branch to another page");
+   static const case_t taken = TIMING("0: the IRQ of a sample is taken back");
 #undef TIMING
    unsigned i, first = 0, second = 0, hit = 0, early = 0, later = 0;
    int ok;
@@ -6092,6 +6107,11 @@ static void test_timing(void)
    nmi_vector = irq_vector = 0;
    c.unload_game();
    check(ok, page.name);
+
+   own_code = sample_irq_code;
+   ok       = play(&taken) && (ram(0x50) & 0x80) && !ram(IRQ_SEEN);
+   c.unload_game();
+   check(ok, taken.name);
    own_code = NULL;
 }
 

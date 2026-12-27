@@ -4931,13 +4931,55 @@ static void mmc5_sound_code(void)
    store(0x5002, 0xFD);
    store(0x5003, 0x08);
    keep(0x5015, 0x41);
-   store(0x5010, 0x00);
+   store(0x5010, 0x80);
    store(0x5011, 0x00);
    keep(0x5010, 0x42);
    keep(0x5010, 0x43);
    op_abs(0xAD, 0x5015);
    op(0x85, 0x44);
    op_abs(0x4C, CODE + pc - 5);
+}
+
+/* Samples are what is read from $8000-$BFFF, with $5010 at 'mode'. With $100 it only
+ * waits for the interrupt that a 0 gives. */
+static void mmc5_sample_code(void)
+{
+   unsigned loop, i;
+   store(0x5102, 0x02);
+   store(0x5103, 0x01);
+   store(0x5100, 0x03);
+   store(0x5113, 0x00);                         /* the same RAM at $6000 and at $8000 */
+   store(0x5114, 0x00);
+   store(0x6000, 0x10);
+   store(0x6001, 0xF0);
+   store(0x6002, 0x00);
+   store(0x5010, mode & 0xFF);
+   if (mode & 0x100)                            /* the handler doesn't stop it */
+   {
+      op(0x58, 0xEA);
+      op_abs(0xAD, 0x8002);
+      stay();
+      return;
+   }
+   op_abs(0xAD, 0x8001);
+   keep(0x5010, 0x41);
+   op_abs(0xAD, 0x8002);                        /* 0 is for an interrupt */
+   keep(0x5010, 0x42);
+   keep(0x5010, 0x43);
+   op_abs(0xAD, 0x8002);
+   op_abs(0xAD, 0x8001);
+   keep(0x5010, 0x44);
+   loop = CODE + pc;
+   for (i = 0; i < 2; i++)
+   {
+      op(0xA2, i);
+      op_abs(0xBD, 0x8000);
+      op(0x85, 0x45 + i);
+      op(0xA2, 0xFF);
+      op(0xCA, 0xD0);
+      code[pc++] = 0xFD;
+   }
+   op_abs(0x4C, loop);
 }
 
 static void test_mmc5(void)
@@ -4951,6 +4993,8 @@ static void test_mmc5(void)
    static const case_t going   = MMC5("5: its RAM is in a state", -1);
    static const case_t sound   = MMC5("5: it has squares", -1);
    static const case_t playing = MMC5("5: which go on in a state", -1);
+   static const case_t samples = MMC5("5: samples from what is read", -1);
+   static const case_t sampling = MMC5("5: which go on in a state too", -1);
    static const struct
    {
       case_t t;
@@ -5041,6 +5085,32 @@ static void test_mmc5(void)
    check(ok, sound.name);
    mode = 0;
    check(goes_on(&playing, 2), playing.name);
+
+   own_code = mmc5_sample_code;
+   for (i = 0; i < 2; i++)
+   {
+      unsigned const tripped = i ? 0x80 : 0;
+      mode     = 0x80 | i;
+      ok       = play(&samples) && (!i || ok);
+      for (k = 0; k < 30; k++)
+      {
+         if (k == 20)
+            quietest = loudest = 0;
+         c.run();
+      }
+      ok = ok && ram(0x41) == 0 && ram(0x42) == tripped && ram(0x43) == 0 && ram(0x44) == 0
+            && ram(0x45) == 0x10 && ram(0x46) == 0xF0 && (loudest - quietest > 0x800) == (i != 0);
+      c.unload_game();
+   }
+   for (i = 0; i < 2; i++)
+   {
+      mode = 0x101 | i << 7;
+      ok   = play(&samples) && ok && !ram(IRQ_SEEN) == !i;
+      c.unload_game();
+   }
+   mode = 0x81;
+   check(ok, samples.name);
+   check(goes_on(&sampling, 2), sampling.name);
    own_code = NULL;
 }
 

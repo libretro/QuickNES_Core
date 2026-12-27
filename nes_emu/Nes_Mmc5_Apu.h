@@ -28,7 +28,7 @@ typedef struct mmc5_apu_state
 	uint8_t enables;         /* $5015 */
 	uint8_t pcm_mode;        /* $5010 */
 	uint8_t pcm;             /* $5011 */
-	uint8_t pcm_tripped;     /* 1 if 0 was written since $5010 was read */
+	uint8_t pcm_tripped;     /* 1 if the last sample was 0 and $5010 wasn't read since */
 	uint8_t step_delay [2];  /* cycles until envelopes and lengths step, 0 at first */
 } mmc5_apu_state_t;
 
@@ -54,6 +54,12 @@ void nes_mmc5_apu_end_frame( nes_mmc5_apu_t*, nes_time_t );
 /* addr is $5000 to $5015 */
 void nes_mmc5_apu_write( nes_mmc5_apu_t*, nes_time_t, unsigned addr, int data );
 int nes_mmc5_apu_read_status( nes_mmc5_apu_t*, nes_time_t );
+
+/* Sets the level of the samples. 0 is for an interrupt, and leaves it as it is. */
+void nes_mmc5_apu_sample( nes_mmc5_apu_t*, nes_time_t, int data );
+
+/* Samples are what the CPU reads from $8000-$BFFF, rather than writes to $5011 */
+#define nes_mmc5_apu_reads( apu ) ((apu)->s->pcm_mode & 1)
 
 #define nes_mmc5_apu_irq( apu ) ((apu)->s->pcm_tripped && ((apu)->s->pcm_mode & 0x80))
 

@@ -660,7 +660,8 @@ Its own 1K of RAM and a page that is all one tile can be nametables. The PPU has
 room for four, of which this uses two, so they are the other two: then they are
 drawn as any, and are in states.
 
-Not done are samples that the chip takes from what the CPU reads. */
+Of samples that the chip takes from what the CPU reads, not done are those from
+instructions in $8000-$BFFF. A game that means it to has its code elsewhere. */
 
 enum { mmc5_regs_addr = 0x5100 };
 
@@ -739,6 +740,10 @@ static void mmc5_set_treble( nes_mapper_t* m, blip_eq_t const* eq )
 {
 	nes_mmc5_apu_treble_eq( &m->u.mmc5.sound, eq );
 }
+
+/* Reads of PRG only get to the mapper while the chip takes samples from them */
+#define mmc5_sync_reads( m ) \
+	((void) ((m)->emu->cpu.io_size = nes_mmc5_apu_reads( &(m)->u.mmc5.sound ) ? 0xC000 - 0x2000 : nes_cpu_io_size))
 
 static nes_time_t mmc5_next_irq( nes_mapper_t* m, nes_time_t present )
 {
@@ -1019,6 +1024,7 @@ static int mmc5_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_addr_t 
 	else if ( addr <= 0x5015 )
 	{
 		nes_mmc5_apu_write( &s->sound, time, addr, data );
+		mmc5_sync_reads( m );
 		IRQ_CHANGED( m );
 	}
 	else
@@ -1032,6 +1038,16 @@ static int mmc5_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_addr_t 
 static int mmc5_read( nes_mapper_t* m, nes_time_t time, nes_addr_t addr )
 {
 	mmc5_mapper_t* const s = &m->u.mmc5;
+	
+	if ( addr >= 0x8000 )
+	{
+		int const data    = *nes_cpu_get_code( &m->emu->cpu, addr );
+		int const tripped = s->s.sound_state.pcm_tripped;
+		nes_mmc5_apu_sample( &s->sound, time, data );
+		if ( s->s.sound_state.pcm_tripped != tripped )
+			IRQ_CHANGED( m );
+		return data;
+	}
 	
 	if ( addr == 0x5204 )
 	{
@@ -1064,7 +1080,7 @@ static int mmc5_read( nes_mapper_t* m, nes_time_t time, nes_addr_t addr )
 	
 	if ( addr == 0x5010 )
 	{
-		int const result = s->s.sound_state.pcm_tripped << 7;
+		int const result = nes_mmc5_apu_irq( &s->sound ) ? 0x80 : 0;
 		s->s.sound_state.pcm_tripped = 0;
 		IRQ_CHANGED( m );
 		return result;
@@ -1094,6 +1110,8 @@ static void mmc5_apply_mapping( nes_mapper_t* m )
 	multiplier and ExRAM). */
 	INTERCEPT_WRITES( m, 0x5000, 0x1000 );
 	INTERCEPT_READS( m, 0x5000, 0x1000 );
+	INTERCEPT_READS( m, 0x8000, 0x4000 );
+	mmc5_sync_reads( m );
 	nes_cpu_map_code( &m->emu->cpu, 0x5800, 0x0800, MMC5_EXRAM( m ) - 0x400 ); /* for code at $5C00 */
 	
 	mmc5_sync_prg( m );

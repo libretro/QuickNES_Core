@@ -17,8 +17,7 @@ Public License along with this module; if not, write to the Free Software
 Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA */
 
 /* The squares have no sweep, and what the frame counter does for those of the APU
-is done at 240 Hz, for lengths too. All is the other way up than what the APU has.
-Not done are samples that are read from $8000-$BFFF. */
+is done at 240 Hz, for lengths too. All is the other way up than what the APU has. */
 
 enum { step_period     = 7457 };
 enum { phase_range     = 8 };
@@ -162,6 +161,16 @@ static void update_pcm( nes_mmc5_apu_t* apu, nes_time_t time )
 	}
 }
 
+void nes_mmc5_apu_sample( nes_mmc5_apu_t* apu, nes_time_t time, int data )
+{
+	apu->s->pcm_tripped = !data;
+	if ( data )
+	{
+		apu->s->pcm = (uint8_t) data;
+		update_pcm( apu, time );
+	}
+}
+
 void nes_mmc5_apu_reset( nes_mmc5_apu_t* apu )
 {
 	apu->last_time = 0;
@@ -196,17 +205,9 @@ void nes_mmc5_apu_write( nes_mmc5_apu_t* apu, nes_time_t time, unsigned addr, in
 	{
 		s->pcm_mode = data & 0x81;
 	}
-	else if ( reg == 0x11 && !(s->pcm_mode & 1) )
+	else if ( reg == 0x11 && !nes_mmc5_apu_reads( apu ) )
 	{
-		if ( data )
-		{
-			s->pcm = (uint8_t) data;
-			update_pcm( apu, time );
-		}
-		else
-		{
-			s->pcm_tripped = 1;
-		}
+		nes_mmc5_apu_sample( apu, time, data );
 	}
 	else if ( reg == 0x15 )
 	{

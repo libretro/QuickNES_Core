@@ -33,7 +33,7 @@ enum { indefinite_time = NES_TIME_NEVER };
 enum { sprite_max_cpu_offset = 2420 + 3 };
 
 enum { t_to_v_time = 20 * scanline_len + 302 };
-enum { even_odd_time = 20 * scanline_len + 328 };
+enum { even_odd_time = 20 * scanline_len + 339 };
 
 enum { first_scanline_time = 21 * scanline_len + 60 }; /* this can be varied */
 enum { first_hblank_time = 21 * scanline_len + 252 };
@@ -780,11 +780,10 @@ static void update_sprite_hit( nes_ppu_t* ppu, nes_time_t cpu_time )
 int nes_ppu_read_2002( nes_ppu_t* ppu, nes_time_t time )
 {
 	nes_time_t next = ppu->next_status_event;
-	int extra_clock = ppu->extra_clocks ? (ppu->extra_clocks - 1) >> 2 & 1 : 0;
 	int result;
 	
 	ppu->next_status_event = vbl_end_time;
-	if ( time > next && time > vbl_end_time + extra_clock )
+	if ( time > next && time > vbl_end_time + !ppu->extra_clocks )
 	{
 		QUERY_UNTIL( ppu, time )
 		
@@ -952,7 +951,7 @@ void nes_ppu_write( nes_ppu_t* ppu, nes_time_t time, unsigned addr, int data )
 			
 			if ( changed & 0x80 )
 			{
-				if ( time > vbl_end_time + ((ppu->extra_clocks - 1) >> 2 & 1) )
+				if ( time > vbl_end_time )
 					END_VBLANK( ppu ) /* to do: clean this up */
 				
 				if ( data & 0x80 & ppu->st.r2002 )

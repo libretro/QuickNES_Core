@@ -5662,6 +5662,151 @@ static void test_irq(void)
    check(ok, "4: interrupts, after a game without");
 }
 
+/* Does nothing for exactly n cycles, of which there have to be 50 or more */
+static void wait_cycles(unsigned n)
+{
+   unsigned turns, last;
+   while ((CODE + pc) % 0x100 > 0xE0)
+   {
+      code[pc++] = 0xEA;                        /* branches are not to cross a page */
+      n -= 2;
+   }
+   turns = (n - 30) / 1281;
+   n    -= turns * 1281;
+   if (turns)
+   {
+      op(0xA0, turns);                          /* ldy; ldx #255; dex; bne; dey; bne */
+      op(0xA2, 0xFF);
+      op(0xCA, 0xD0);
+      op(0xFD, 0x88);
+      op(0xD0, 0xF8);
+      n -= 1;
+   }
+   if (n & 1)
+   {
+      op(0xA5, 0x00);
+      n -= 3;
+   }
+   last = n > 1286 ? 255 : (n - 11) / 5;
+   last -= !(last & 1);                         /* an even number of cycles */
+   op(0xA2, last);
+   op(0xCA, 0xD0);
+   code[pc++] = 0xFD;
+   for (n -= last * 5 + 1; n; n -= 2)
+      code[pc++] = 0xEA;
+}
+
+/* Reads the flag of the frame counter twice, a cycle later each time. The sprite DMA
+ * before makes the counter start on the same half of the divider by two. */
+static void frame_flag_code(void)
+{
+   unsigned i;
+   for (i = 0; i < 8; i++)
+   {
+      store(0x4014, 0x02);
+      store(0x4017, 0x40);
+      store(0x4017, 0x00);
+      wait_cycles(29823 + i);
+      op_abs(0xAD, 0x4015);
+      op_abs(0xAE, 0x4015);
+      op(0x85, 0x50 + i);
+      op(0x86, 0x58 + i);
+   }
+   stay();
+}
+
+/* Waits until a read sees the flag of the blanking just as it is set, then reads it
+ * near its end, a pixel later each frame */
+static void blank_end_code(void)
+{
+   unsigned loop, i;
+   store(0x2000, 0x00);
+   store(0x2001, 0x00);
+   loop = pc;
+   op_abs(0x2C, 0x2002);
+   op(0x10, 0xFB);
+   wait_cycles(29771);
+   op_abs(0x2C, 0x2002);
+   op(0x30, 0x02);
+   op(0xEA, 0xEA);
+   while ((CODE + pc) % 0x100 > 0xD0)
+      code[pc++] = 0xEA;
+   for (i = 0; i < 12; i++)
+      code[pc++] = 0xEA;
+   loop = pc;
+   for (i = 0; i < 8; i++)
+      code[pc++] = 0xEA;
+   op_abs(0x2C, 0x2002);
+   op_abs(0x2C, 0x2002);
+   op(0x10, 0x00);
+   code[pc - 1] = (unsigned char)(loop - pc);
+   wait_cycles(29781 + 2266);
+   for (i = 0; i < 9; i++)
+   {
+      op_abs(0xAD, 0x2002);
+      op(0x85, 0x50 + i);
+      if (i < 8)
+         wait_cycles(29781 - 7);
+   }
+   stay();
+}
+
+/* Sprite DMA from the registers of the PPU, which reads $2007 every eight bytes */
+static void register_dma_code(void)
+{
+   unsigned i;
+   ppu_addr(0x2400);
+   for (i = 0; i < 48; i += 16)
+      store(0x2007, i);
+   ppu_addr(0x2400);
+   store(0x4014, 0x20);
+   store(0x2003, 0x17);
+   keep(0x2004, 0x41);
+   store(0x2003, 0x1F);
+   keep(0x2004, 0x42);
+   stay();
+}
+
+static void test_timing(void)
+{
+#define TIMING(name) \
+   { name, 0, -1, 2, 1, { { 0x0040, 0 } }, { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 }
+   static const case_t flag  = TIMING("0: the frame counter sets its flag for three cycles");
+   static const case_t blank = TIMING("0: when the flag of the blanking is cleared");
+   static const case_t dma   = TIMING("0: sprite DMA from the registers of the PPU");
+#undef TIMING
+   unsigned i, first = 0, second = 0;
+   int ok;
+
+   own_code = frame_flag_code;
+   ok       = play(&flag);
+   for (i = 0; i < 20; i++)
+      c.run();
+   for (i = 0; i < 8; i++)
+   {
+      first  = first  << 1 | (ram(0x50 + i) >> 6 & 1);
+      second = second << 1 | (ram(0x58 + i) >> 6 & 1);
+   }
+   c.unload_game();
+   check(ok && first == 0x0F && second == 0xFC && goes_on(&flag, 8), flag.name);
+
+   own_code = blank_end_code;
+   ok       = play(&blank);
+   for (i = 0; i < 1200; i++)
+      c.run();
+   for (first = i = 0; i < 9; i++)
+      first = first << 1 | ram(0x50 + i) >> 7;
+   c.unload_game();
+   check(ok && first == 0x1C0, blank.name);
+
+   own_code = register_dma_code;
+   ok       = play(&dma);
+   ok       = ok && ram(0x41) == 0x10 && ram(0x42) == 0x20;
+   c.unload_game();
+   check(ok, dma.name);
+   own_code = NULL;
+}
+
 int main(int argc, char **argv)
 {
    void *lib = LIB_OPEN(argc > 1 ? argv[1] : "./quicknes_libretro.so");
@@ -5737,6 +5882,7 @@ int main(int argc, char **argv)
    test_counted_writes();
    test_dual();
    test_irq();
+   test_timing();
 
    c.deinit();
    remove(ROM_NAME);

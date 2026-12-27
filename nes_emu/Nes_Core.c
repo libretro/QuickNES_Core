@@ -167,6 +167,33 @@ void nes_core_take_cycles( nes_core_t* core, int count )
 	CPU_ADJUST_TIME( core, count )
 }
 
+/* Sprites from the registers of the PPU, which have to be read one by one */
+static void dma_ppu_registers( nes_core_t* core, nes_addr_t addr )
+{
+	uint8_t page [0x100];
+	int i;
+	for ( i = 0; i < (int) sizeof page; i++ )
+		page [i] = (uint8_t) nes_ppu_read( &core->ppu, addr + i, core->clock_ );
+	nes_ppu_dma_sprites( &core->ppu, core->clock_, page );
+}
+
+static void sprite_dma_time( nes_core_t* core )
+{
+	nes_time_t const present = core->clock_ - core->cpu_time_offset;
+	nes_time_t const irq_time = core->cpu.irq_time;
+	
+	/* It starts on an even cycle of the divider that the APU has as well */
+	int const wait = ~(core->clock_ ^ core->apu.last_time ^ core->apu.frame_delay) & 1;
+	int const cycles = 513 + wait;
+	
+	CPU_ADJUST_TIME( core, cycles )
+	
+	/* The CPU has already looked for interrupts when it starts, so one that
+	comes during it waits for the instruction after it as well */
+	if ( irq_time > present && irq_time <= present + cycles )
+		nes_cpu_set_irq_time( &core->cpu, present + 1 )
+}
+
 #define GUN_TRIGGER( core ) (((core)->joypad.gun_trigger & 0x7F) != 0)
 #define GUN_SEES_LIGHT( core ) \
 	nes_ppu_light_seen( &(core)->ppu, (core)->clock_, (core)->gun_x, (core)->gun_y, (core)->gun_light )
@@ -176,8 +203,11 @@ void nes_core_write_io( nes_core_t* core, nes_addr_t addr, int data )
 	/* sprite dma */
 	if ( addr == 0x4014 )
 	{
-		nes_ppu_dma_sprites( &core->ppu, core->clock_, nes_cpu_get_code( &core->cpu, data * 0x100 ) );
-		CPU_ADJUST_TIME( core, 513 )
+		if ( data >> 5 == 0x20 >> 5 && !core->vt.present )
+			dma_ppu_registers( core, data * 0x100 );
+		else
+			nes_ppu_dma_sprites( &core->ppu, core->clock_, nes_cpu_get_code( &core->cpu, data * 0x100 ) );
+		sprite_dma_time( core );
 		return;
 	}
 	

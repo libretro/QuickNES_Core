@@ -695,6 +695,23 @@ void nes_apu_output( nes_apu_t* apu, blip_buffer_t* buffer )
 		nes_apu_osc_output( apu, i, buffer );
 }
 
+/* The frame counter starts some cycles before the CPU does */
+static void start_frame_counter( nes_apu_t* apu, int mode )
+{
+	enum { head_start = 10 };
+	nes_apu_write_register( apu, 0, 0x4017, mode );
+	if ( !apu->frame )
+	{
+		/* mode 1 is already past its first step, which has no lengths to clock */
+		apu->frame = 1;
+		apu->frame_delay += apu->frame_period;
+	}
+	apu->frame_delay -= head_start;
+	if ( apu->next_irq != NES_APU_NO_IRQ )
+		apu->next_irq -= head_start;
+	apu_irq_changed( apu );
+}
+
 void nes_apu_reset( nes_apu_t* apu, int pal_mode, int initial_dmc_dac )
 {
 	nes_addr_t addr;
@@ -734,7 +751,7 @@ void nes_apu_reset( nes_apu_t* apu, int pal_mode, int initial_dmc_dac )
 	apu->irq_flag = 0;
 	apu->earliest_irq = NES_APU_NO_IRQ;
 	apu->frame_delay = 1;
-	nes_apu_write_register( apu, 0, 0x4017, 0x00 );
+	start_frame_counter( apu, 0x00 );
 	nes_apu_write_register( apu, 0, 0x4015, 0x00 );
 	
 	for ( addr = NES_APU_START_ADDR; addr <= 0x4013; addr++ )
@@ -753,7 +770,7 @@ void nes_apu_soft_reset( nes_apu_t* apu )
 	apu->last_dmc_time = 0;
 	apu->frame_delay = 1;
 	nes_apu_write_register( apu, 0, 0x4015, 0x00 );
-	nes_apu_write_register( apu, 0, 0x4017, apu->frame_mode );
+	start_frame_counter( apu, apu->frame_mode );
 	apu->irq_flag = 0;
 	apu_irq_changed( apu );
 	
@@ -992,7 +1009,7 @@ void nes_apu_write_register( nes_apu_t* apu, nes_time_t time, nes_addr_t addr, i
 			apu->frame = 1;
 			apu->frame_delay += apu->frame_period;
 			if ( irq_enabled )
-				apu->next_irq = time + apu->frame_delay + apu->frame_period * 3;
+				apu->next_irq = time + apu->frame_delay + apu->frame_period * 3 + 1;
 		}
 		
 		apu_irq_changed( apu );
@@ -1007,13 +1024,18 @@ int nes_apu_read_status( nes_apu_t* apu, nes_time_t time )
 	
 	result = (apu->dmc.irq_flag << 7) | (apu->irq_flag << 6);
 	
+	/* The flag is set three cycles in a row, the first just before the lengths */
+	if ( !apu->frame_delay && !apu->frame && !(apu->frame_mode & 0xc0) )
+		result |= 0x40;
+	
 	for ( i = 0; i < nes_apu_osc_count; i++ )
 		if ( apu->oscs [i]->length_counter )
 			result |= 1 << i;
 	
 	nes_apu_run_until_( apu, time );
 	
-	if ( apu->irq_flag )
+	/* next_irq is a cycle after the next time it's set, so this is until the last of the three */
+	if ( apu->irq_flag && (apu->next_irq == NES_APU_NO_IRQ || time > apu->next_irq - apu->frame_period * 4 + 1) )
 	{
 		apu->irq_flag = 0;
 		apu_irq_changed( apu );

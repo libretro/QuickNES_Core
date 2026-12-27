@@ -943,6 +943,57 @@ static int read_2007( nes_ppu_t* ppu, int addr )
 	return result;
 }
 
+/* What $2004 reads while a line is drawn: where the PPU is looking for the sprites of
+the next one, which it copies out of OAM eight at a time and then fetches the tiles of.
+Starts over for each read, as next to nothing reads it then. */
+static int sprites_bus( uint8_t const* oam, int line, int height, int dot )
+{
+	uint8_t copy [32 + 4];
+	int addr  = 0;
+	int count = 0; /* of bytes copied */
+	int done  = 0;
+	int value = 0xFF;
+	int i;
+	
+	if ( dot <= 64 )
+		return dot ? 0xFF : oam [0]; /* the copies are cleared */
+	
+	memset( copy, 0xFF, sizeof copy );
+	for ( i = 65; i <= NES_MIN( dot, 256 ); i += 2 )
+	{
+		int const byte = addr & 3;
+		value = oam [addr];
+		if ( byte == 2 )
+			value &= 0xE3;
+		if ( done )
+		{
+			addr = (addr + 4) & 0xFC;
+			continue;
+		}
+		if ( count < 32 )
+			copy [count] = (uint8_t) value;
+		
+		if ( (count < 32 && byte) || (unsigned) (line - value) < (unsigned) height )
+		{
+			count += (count < 32);
+			addr++;
+		}
+		else
+		{
+			/* once there are eight, it goes to the next byte as well by mistake */
+			addr += (count < 32) ? 4 : (byte == 3) ? 1 : 5;
+		}
+		done = addr >> 8;
+		addr &= 0xFF;
+	}
+	
+	if ( dot > 320 )
+		return copy [0];
+	if ( dot > 256 )
+		return copy [((dot - 257) >> 3) * 4 + NES_MIN( (dot - 257) & 7, 3 )];
+	return value;
+}
+
 int nes_ppu_read( nes_ppu_t* ppu, unsigned addr, nes_time_t time )
 {
 	switch ( addr & 7 )
@@ -953,7 +1004,10 @@ int nes_ppu_read( nes_ppu_t* ppu, unsigned addr, nes_time_t time )
 		
 		/* sprite ram */
 		case 4: {
+			int const dot = time * ppu_overclock + 1 - 21 * scanline_len;
 			int result = ppu->spr_ram [ppu->st.w2003];
+			if ( dot >= 0 && dot < 240 * scanline_len && (ppu->st.w2001 & 0x18) )
+				return sprites_bus( ppu->spr_ram, dot / scanline_len, nes_ppu_sprite_height( ppu ), dot % scanline_len );
 			if ( (ppu->st.w2003 & 3) == 2 )
 				result &= 0xe3;
 			POKE_OPEN_BUS( ppu, time, result, ~0 )

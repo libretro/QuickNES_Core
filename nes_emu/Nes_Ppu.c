@@ -332,7 +332,7 @@ void nes_ppu_capture_palette( nes_ppu_t* ppu, int line )
 void nes_ppu_run_hblank( nes_ppu_t* ppu, int count )
 {
 	int32_t addr = (ppu->st.vram_addr & 0x7be0) + (ppu->st.vram_temp & 0x41f) + (count * 0x1000);
-	if ( ppu->st.w2001 & 0x08 )
+	if ( ppu->st.w2001 & 0x18 )
 	{
 		while ( addr >= 0x8000 )
 		{
@@ -582,7 +582,7 @@ void nes_ppu_render_bg_until_( nes_ppu_t* ppu, nes_time_t cpu_time )
 		{
 			/* vtemp->vaddr */
 			ppu->frame_phase = 1;
-			if ( ppu->st.w2001 & 0x08 )
+			if ( ppu->st.w2001 & 0x18 )
 				ppu->st.vram_addr = ppu->st.vram_temp;
 		}
 		
@@ -593,7 +593,7 @@ void nes_ppu_render_bg_until_( nes_ppu_t* ppu, nes_time_t cpu_time )
 			return;
 		}
 		ppu->frame_phase = 2;
-		if ( !(ppu->st.w2001 & 0x08) || ppu->emu->nes.frame_count & 1 )
+		if ( !(ppu->st.w2001 & 0x18) || ppu->emu->nes.frame_count & 1 )
 		{
 			if ( --ppu->frame_length_extra < 0 )
 			{
@@ -1056,15 +1056,17 @@ void nes_ppu_write( nes_ppu_t* ppu, nes_time_t time, unsigned addr, int data )
 				nes_ppu_render_bg_until( ppu, time + 1 ) /* bg enable/clipping changed */
 			}
 			
-			if ( (changed & 0x08) && ppu->emu->mapper.run_until ) /* bg enabled changed */
-				ppu->emu->mapper.run_until( &ppu->emu->mapper, time );
-			
-			if ( !(ppu->st.w2001 & 0x18) != !(data & 0x18) )
-				INVALIDATE_SPRITE_MAX( ppu, time ) /* all rendering just turned on or off */
+			changed = !(ppu->st.w2001 & 0x18) != !(data & 0x18); /* all rendering just turned on or off */
+			if ( changed )
+			{
+				if ( ppu->emu->mapper.run_until )
+					ppu->emu->mapper.run_until( &ppu->emu->mapper, time );
+				INVALIDATE_SPRITE_MAX( ppu, time )
+			}
 			
 			ppu->st.w2001 = (uint8_t) data;
 			
-			if ( changed & 0x08 )
+			if ( changed )
 				nes_core_irq_changed( ppu->emu );
 			
 			break;
@@ -1238,7 +1240,7 @@ ppu_time_t nes_ppu_end_frame( nes_ppu_t* ppu, nes_time_t end_time )
 	ppu->st.decay_high -= end_time;
 	
 	/* to do: do more PPU RE to get exact behavior */
-	if ( ppu->st.w2001 & 0x08 )
+	if ( ppu->st.w2001 & 0x18 )
 	{
 		unsigned a = ppu->st.vram_addr + 2;
 		if ( (ppu->st.vram_addr & 0xff) >= 0xfe )

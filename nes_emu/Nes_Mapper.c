@@ -75,7 +75,7 @@ the current CPU run can be stopped earlier. */
 /* True if PPU rendering is enabled. Some mappers watch PPU memory accesses
 to determine when scanlines occur, and can only do this when rendering is
 enabled. */
-#define PPU_ENABLED( m ) (((m)->emu->ppu.st.w2001 & 0x08) != 0)
+#define PPU_ENABLED( m ) (((m)->emu->ppu.st.w2001 & 0x18) != 0)
 
 /* Handle data written to mapper that doesn't handle bus conflict arising
 due to PRG also reading data. */

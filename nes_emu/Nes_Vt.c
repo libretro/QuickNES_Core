@@ -396,7 +396,7 @@ void nes_vt_draw_scanlines( nes_ppu_t* ppu, int start, int count, int mode )
 	{
 		/* a palette address is shown as its color */
 		int color = 0;
-		if ( (ppu->st.vram_addr & 0x3f00) == 0x3f00 )
+		if ( (ppu->st.vram_addr & 0x3f00) == 0x3f00 && !(ppu->st.w2001 & 0x18) )
 			color = ppu->st.vram_addr & (colors_used - 1);
 		fill( ppu, count, nes_ppu_image_width, color );
 	}

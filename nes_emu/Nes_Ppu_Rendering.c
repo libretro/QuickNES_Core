@@ -475,12 +475,15 @@ static void check_sprite_hit( nes_ppu_t* ppu, int begin, int end )
 	if ( visible <= 0 )
 		return; /* not visible */
 	
-	height = nes_ppu_sprite_height( ppu );
+	height = nes_ppu_sprite_height( ppu ) - skip;
 	if ( visible >= height )
 	{
-		visible = height;
 		ppu->sprite_hit_found = -1; /* signal that no more hit checking will take place */
+		if ( height <= 0 )
+			return; /* lines above these had the last of it */
+		visible = height;
 	}
+	height += skip;
 	
 	/* pixels */
 	next_row = ppu->scanline_row_bytes;
@@ -507,7 +510,7 @@ static void check_sprite_hit( nes_ppu_t* ppu, int begin, int end )
 	final = skip + visible;
 	if ( spr_ram [2] & 0x80 )
 	{
-		skip += height - 1;
+		skip = height - 1 - skip;
 		final = skip - visible;
 	}
 	

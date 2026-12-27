@@ -1124,8 +1124,9 @@ nes_time_t nes_ppu_begin_frame( nes_ppu_t* ppu, ppu_time_t timestamp )
 	
 	/* nmi */
 	ppu->nmi_time = indefinite_time;
-	if ( ppu->st.w2000 & 0x80 & ppu->st.r2002 )
+	if ( (ppu->st.w2000 & 0x80 & ppu->st.r2002) && !(ppu->st.r2002 & nes_ppu_nmi_done) )
 		ppu->nmi_time = 2 - (ppu->extra_clocks >> 1);
+	ppu->st.r2002 &= ~nes_ppu_nmi_done;
 	
 	/* bg rendering */
 	ppu->frame_phase = 0;

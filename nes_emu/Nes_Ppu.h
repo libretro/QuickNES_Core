@@ -252,6 +252,9 @@ void nes_ppu_chr_ram_changed( nes_ppu_t*, int32_t offset, int32_t size );
 	nes_ppu_draw_scanlines( ppu, start, count, \
 			(ppu)->host_pixels + (ppu)->host_row_bytes * (start), (ppu)->host_row_bytes, 2 )
 
+/* In r2002 between frames: the NMI of the blanking was taken in the one before */
+enum { nes_ppu_nmi_done = 0x01 };
+
 #define nes_ppu_acknowledge_nmi( ppu ) ((void) ((ppu)->nmi_time = NES_TIME_NEVER))
 
 #define nes_ppu_sprite_height( ppu ) (((ppu)->st.w2000 >> 2 & 8) + 8)

@@ -1099,7 +1099,6 @@ imm##op:                                \
 		}
 		if ( !((data ^ status) & st_i) )
 			goto loop; /* I flag didn't change */
-	i_flag_changed:
 		cpu->r.status = status; /* update externally-visible I flag */
 		/* update cpu->clock_limit based on modified I flag */
 		cpu->clock_limit = cpu->end_time;
@@ -1145,7 +1144,12 @@ imm##op:                                \
 		WRITE_LOW( sp, temp | st_b | st_r );
 		pc = GET_LE16( &cpu->code_map [0xFFFE >> nes_cpu_page_bits] [0xFFFE] );
 		status |= st_i;
-		goto i_flag_changed;
+		cpu->r.status = status;
+		cpu->clock_limit = cpu->end_time;
+		if ( TO_TIME( clock_count ) < cpu->end_time )
+			goto loop;
+		result = nes_cpu_result_brk; /* an NMI that came during it has the caller look */
+		goto end;
 	}
 	
 /* Flags */

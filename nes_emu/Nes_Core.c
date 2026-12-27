@@ -454,6 +454,35 @@ void nes_core_event_changed( nes_core_t* core )
 	CPU_SET_END_TIME( core, t )
 }
 
+/* After BRK or an IRQ has taken the CPU seven cycles up to now. An NMI that came in
+the first five has its vector read in place of the other. Returns 1 if one came later:
+it waits for an instruction, as these cycles don't end with a look for interrupts. */
+static int nmi_during_interrupt( nes_core_t* core )
+{
+	nes_ppu_t* const ppu = &core->ppu;
+	nes_time_t const present = CPU_TIME( core );
+	nes_time_t nmi_time = ppu->nmi_time;
+	int const blanking = present >= ppu_frame_length( core, present );
+	if ( blanking )
+	{
+		/* the PPU has yet to say so, unless it was asked */
+		if ( !(ppu->st.w2000 & 0x80) || (ppu->frame_ended && !(ppu->st.r2002 & 0x80)) )
+			return 0;
+		nmi_time = ppu->frame_length + 2 - (ppu->frame_length_extra >> 1);
+	}
+	
+	if ( nmi_time > present || nmi_time <= present - 7 )
+		return 0;
+	if ( nmi_time > present - 2 )
+		return 1;
+	
+	core->cpu.r.pc = read_vector( core, 0xFFFA );
+	nes_ppu_acknowledge_nmi( ppu );
+	if ( blanking )
+		ppu->st.r2002 |= nes_ppu_nmi_done;
+	return 0;
+}
+
 /* Runs until the end of the frame, or until 'pause' if that is given. 'run' keeps
 where it was, and says whether the frame is done. */
 static INLINE void emulate_until( nes_core_t* core, nes_frame_run_t* run, nes_time_t pause )
@@ -465,20 +494,27 @@ static INLINE void emulate_until( nes_core_t* core, nes_frame_run_t* run, nes_ti
 	{
 		nes_time_t present, irq_time, end_time;
 		uint32_t cpu_error_count;
+		int nmi_waits = 0;
+		
+		if ( last_result == nes_cpu_result_brk )
+		{
+			last_result = nes_cpu_result_cycles;
+			nmi_waits = nmi_during_interrupt( core );
+		}
 		
 		/* Add DMC wait-states to CPU time */
 		nes_apu_run_until( &core->apu, CPU_TIME( core ) );
 		core->clock_ = core->cpu_time_offset;
 		
 		present = CPU_TIME( core );
-		if ( pause && present >= pause )
+		if ( pause && present >= pause && !nmi_waits )
 		{
 			run->last_result        = last_result;
 			run->extra_instructions = extra_instructions;
 			run->done               = 0;
 			return;
 		}
-		if ( present >= ppu_frame_length( core, present ) )
+		if ( present >= ppu_frame_length( core, present ) && !nmi_waits )
 		{
 			if ( core->ppu.nmi_time <= present )
 			{
@@ -514,7 +550,7 @@ static INLINE void emulate_until( nes_core_t* core, nes_frame_run_t* run, nes_ti
 		}
 		
 		/* NMI */
-		if ( present >= core->ppu.nmi_time )
+		if ( present >= core->ppu.nmi_time && !nmi_waits )
 		{
 			nes_ppu_acknowledge_nmi( &core->ppu );
 			vector_interrupt( core, 0xFFFA );
@@ -533,6 +569,9 @@ static INLINE void emulate_until( nes_core_t* core, nes_frame_run_t* run, nes_ti
 				if ( core->mapper.run_until )
 					core->mapper.run_until( &core->mapper, present );
 				vector_interrupt( core, 0xFFFE );
+				core->clock_ = core->cpu_time_offset;
+				last_result = nes_cpu_result_brk;
+				continue;
 			}
 			else
 			{
@@ -545,7 +584,7 @@ static INLINE void emulate_until( nes_core_t* core, nes_frame_run_t* run, nes_ti
 		end_time = earliest_event( core, present );
 		if ( pause )
 			end_time = NES_MIN( end_time, pause );
-		if ( extra_instructions )
+		if ( extra_instructions || nmi_waits )
 			end_time = present + 1;
 		cpu_error_count = core->cpu.error_count;
 		last_result = (core->vt.present ? nes_cpu_run_vt : nes_cpu_run)(

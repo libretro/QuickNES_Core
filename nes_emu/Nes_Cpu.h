@@ -29,6 +29,7 @@ enum
 	nes_cpu_result_cycles,  /* Requested number of cycles (or more) were executed */
 	nes_cpu_result_sei,     /* I flag just set and IRQ time would generate IRQ now */
 	nes_cpu_result_cli,     /* I flag just cleared but IRQ should occur *after* next instr */
+	nes_cpu_result_brk,     /* that ended with BRK */
 	nes_cpu_result_badop    /* unimplemented/illegal instruction */
 };
 

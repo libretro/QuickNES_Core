@@ -5390,24 +5390,33 @@ static void writes_code(void)
 /* Clocked by 128 writes */
 static void test_counted_writes(void)
 {
-   static const case_t t = { "90: a counter of writes", 90, 0, 16, 16,
+   static const case_t t[] = {
+      { "90: a counter of writes", 90, 0, 16, 16,
       { { 0xC002, 0 }, { 0xC001, 0x47 }, { 0xC006, 0 }, { 0xC004, 0 }, { 0xC005, 0xF0 } },
-      { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 };
-   int ok = 1;
+      { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 },
+      { "394: a counter of writes", 394, 0, 32, 32,
+      { { 0x5001, 0x1F }, { 0xC002, 0 }, { 0xC001, 0x47 }, { 0xC006, 0 }, { 0xC004, 0 }, { 0xC005, 0xF0 } },
+      { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 } };
+   unsigned i;
+   int ok;
 
    own_code = writes_code;
-   for (write_kind = 0; write_kind < 5; write_kind++)
+   for (i = 0; i < 2; i++)
    {
-      ok = play(&t) && ok;
-      ok = ok && !ram(IRQ_SEEN) == !write_kind;
-      if (write_kind == 1)
-         ok = ok && ram(0x0351) == 64;
-      if (write_kind == 2)
-         ok = ok && ram(0x51) == 127;
-      c.unload_game();
+      ok = 1;
+      for (write_kind = 0; write_kind < 5; write_kind++)
+      {
+         ok = play(&t[i]) && ok;
+         ok = ok && !ram(IRQ_SEEN) == !write_kind;
+         if (write_kind == 1)
+            ok = ok && ram(0x0351) == 64;
+         if (write_kind == 2)
+            ok = ok && ram(0x51) == 127;
+         c.unload_game();
+      }
+      check(ok, t[i].name);
    }
    own_code = NULL;
-   check(ok, t.name);
 }
 
 /* The CPU reads $41xx, then a program follows whose bytes are what is taken */

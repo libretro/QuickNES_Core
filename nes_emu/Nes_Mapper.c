@@ -9596,8 +9596,11 @@ static void jy_run_until( nes_mapper_t* m, nes_time_t time )
 
 static void jy_fetch( nes_mapper_t* m, nes_addr_t addr )
 {
-	jy_state_t const* const s = &m->u.jy.s;
+	jy_state_t const* s;
 	(void) addr;
+	if ( nes_cart_mapper_code( m->cart ) == 394 )
+		m = &m->emu->chips [1]; /* this is called with the board that has it */
+	s = &m->u.jy.s;
 	if ( (s->irq_control & 3) != 3 )
 		return;
 	jy_run_until( m, nes_core_clock( m->emu ) );
@@ -19332,10 +19335,15 @@ static void two_chips_map( nes_mapper_t* m )
 	outer_map_t map;
 	outer_map_init( &map );
 	
-	if ( mapper == 394 && second )
+	if ( mapper == 394 )
 	{
-		chip->apply_mapping( chip );
-		return;
+		if ( second )
+		{
+			chip->apply_mapping( chip );
+			jy_pick_cpu( chip );
+			return;
+		}
+		nes_core_use_other_cpu( m->emu, 0 ); /* only the other can count what the CPU does */
 	}
 	if ( (mapper == 613 && second) || second == 2 )
 	{

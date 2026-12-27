@@ -493,10 +493,26 @@ static void mmc3_apply_mapping( nes_mapper_t* m )
 	if ( (s)->s.irq_ctr == 0 )\
 		(s)->s.irq_flag = (s)->s.irq_enabled; }
 
+/* The MMC6 and NEC's MMC3 don't interrupt again when a counter that got to 0 is
+reloaded with 0, unless that was asked for with $C001. Then irq_enabled has this bit. */
+enum { mmc3_reload = 2 };
+
+static void mmc3_clock_old( mmc3_mapper_t* s )
+{
+	int const had = s->s.irq_ctr | (s->s.irq_enabled & mmc3_reload);
+	s->s.irq_ctr = s->s.irq_ctr ? s->s.irq_ctr - 1 : s->s.irq_latch;
+	s->s.irq_enabled &= 1;
+	if ( had && !s->s.irq_ctr )
+		s->s.irq_flag = s->s.irq_enabled;
+}
+
 static void mmc3_a12_clocked( nes_mapper_t* m )
 {
 	mmc3_mapper_t* const s = &m->u.mmc3;
-	MMC3_CLOCK_COUNTER( s )
+	if ( s->old_irq )
+		mmc3_clock_old( s );
+	else
+		MMC3_CLOCK_COUNTER( s )
 	if ( s->s.irq_enabled )
 		IRQ_CHANGED( m );
 }
@@ -523,6 +539,14 @@ static void mmc3_run_until( nes_mapper_t* m, nes_time_t end_time )
 		s->next_time = 0;
 	
 	end_time *= ppu_overclock;
+	if ( s->old_irq )
+	{
+		for ( ; s->next_time < end_time && s->next_time <= mmc3_last_scanline; s->next_time += nes_ppu_scanline_len )
+			if ( clock_per_scanline )
+				mmc3_clock_old( s );
+		return;
+	}
+	
 	while ( s->next_time < end_time && s->next_time <= mmc3_last_scanline )
 	{
 		if ( clock_per_scanline )
@@ -545,7 +569,7 @@ static nes_time_t mmc3_next_irq( nes_mapper_t* m, nes_time_t present )
 	
 	mmc3_run_until( m, present );
 	
-	if ( !s->s.irq_enabled )
+	if ( !(s->s.irq_enabled & 1) )
 		return NO_IRQ;
 	
 	if ( s->s.irq_flag )
@@ -556,7 +580,11 @@ static nes_time_t mmc3_next_irq( nes_mapper_t* m, nes_time_t present )
 	
 	remain = s->s.irq_ctr - 1;
 	if ( remain < 0 )
+	{
 		remain = s->s.irq_latch;
+		if ( !remain && s->old_irq && !(s->s.irq_enabled & mmc3_reload) )
+			return NO_IRQ;
+	}
 	
 	time = remain * 341 + s->next_time;
 	if ( time > mmc3_last_scanline )
@@ -625,15 +653,17 @@ static void mmc3_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int d
 			counter_just_clocked is 1 */
 			s->counter_just_clocked = 2;
 			s->s.irq_ctr = 0;
+			if ( s->old_irq )
+				s->s.irq_enabled |= mmc3_reload;
 			break;
 		
 		case 0xE000:
 			s->s.irq_flag = 0;
-			s->s.irq_enabled = 0;
+			s->s.irq_enabled &= mmc3_reload;
 			break;
 		
 		case 0xE001:
-			s->s.irq_enabled = 1;
+			s->s.irq_enabled |= 1;
 			break;
 		}
 		if ( s->s.irq_enabled )
@@ -645,6 +675,7 @@ static void mmc3_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int d
 static void mapper004_init( nes_mapper_t* m )
 {
 	REGISTER_STATE( m, &m->u.mmc3.s, sizeof m->u.mmc3.s );
+	m->u.mmc3.old_irq = nes_cart_mapper_code( m->cart ) == 4 && (m->cart->submapper == 1 || m->cart->submapper == 4);
 	m->reset_state   = mmc3_reset_state;
 	m->apply_mapping = mmc3_apply_mapping;
 	m->write         = mmc3_write;

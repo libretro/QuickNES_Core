@@ -35,6 +35,7 @@ typedef struct mmc3_mapper
 	int counter_just_clocked; /* used only for debugging */
 	uint8_t resets; /* how many there were; kept over them */
 	nes_time_t last_time; /* of a counter that isn't the MMC3's */
+	uint8_t old_irq; /* set for the chips that don't interrupt on every reload with 0 */
 } mmc3_mapper_t;
 
 /* Boards with several chips, which are in the core */

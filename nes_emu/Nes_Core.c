@@ -281,7 +281,7 @@ void nes_core_reset( nes_core_t* core, int full_reset, int erase_battery_ram )
 		/* SRAM */
 		core->lrom_readable = 0;
 		core->sram_present = 1;
-		nes_core_enable_sram( core, 0, 0 );
+		nes_core_enable_sram( core, nes_cart_has_battery_ram( core->cart ), 0 ); /* the mapper can change it */
 		if ( !nes_cart_has_battery_ram( core->cart ) || erase_battery_ram )
 			memset( core->sram, 0xFF, nes_core_sram_size );
 		if ( !nes_core_saves_extra_ram( core ) || !nes_cart_has_battery_ram( core->cart ) || erase_battery_ram )

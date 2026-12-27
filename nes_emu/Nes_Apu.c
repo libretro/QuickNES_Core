@@ -1024,6 +1024,17 @@ int nes_apu_read_status( nes_apu_t* apu, nes_time_t time )
 
 /* State */
 
+/* When the frame counter gets to the step that has the interrupt */
+static nes_time_t frame_irq_step( nes_apu_t const* apu )
+{
+	nes_time_t time = apu->last_time + apu->frame_delay;
+	if ( apu->frame )
+		time += apu->frame_period * (4 - apu->frame);
+	if ( apu->frame == 1 )
+		time -= 2;
+	return time;
+}
+
 void nes_apu_save_state( const nes_apu_t* apu, apu_state_t* state )
 {
 	const nes_square_t* sq;
@@ -1055,6 +1066,15 @@ void nes_apu_save_state( const nes_apu_t* apu, apu_state_t* state )
 		sq = &apu->square2;
 		ss = &state->square2;
 	}
+	
+	state->square1.frame_irq = 0;
+	if ( apu->next_irq != NES_APU_NO_IRQ )
+	{
+		nes_time_t const after = apu->next_irq - frame_irq_step( apu );
+		if ( (unsigned) after < 0xFF )
+			state->square1.frame_irq = (uint8_t) (after + 1);
+	}
+	state->square2.frame_irq = (uint8_t) NES_MIN( apu->earliest_irq, 0xFF );
 	
 	state->triangle.delay          = apu->triangle.osc.delay;
 	state->triangle.length_counter = apu->triangle.osc.length_counter;
@@ -1145,7 +1165,13 @@ void nes_apu_load_state( nes_apu_t* apu, apu_state_t const* state )
 	apu->dmc.silence            = state->dmc.silence != 0;
 	apu->dmc.irq_flag           = state->dmc.irq_flag != 0;
 	apu->dmc.address            = state->dmc.addr & 0x7fff;
+	
+	if ( !(apu->frame_mode & 0xc0) )
+		apu->next_irq = frame_irq_step( apu ) + (state->square1.frame_irq ? state->square1.frame_irq - 1 : 2);
 	dmc_recalc_irq( &apu->dmc );
+	apu_irq_changed( apu );
+	if ( apu->irq_flag && state->square2.frame_irq < 4 )
+		apu->earliest_irq = state->square2.frame_irq;
 	
 	/* force channels to have correct last_amp levels after load state */
 	square_run( &apu->square1, &apu->square_synth, apu->last_time, apu->last_time );

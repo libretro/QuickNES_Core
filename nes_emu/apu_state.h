@@ -17,7 +17,8 @@ typedef struct apu_square_state
 	uint8_t phase;
 	uint8_t swp_delay;
 	uint8_t swp_reset;
-	uint8_t unused2 [1];
+	uint8_t frame_irq; /* of square1: 1 + cycles from the frame counter to its interrupt, 0 if unknown;
+			of square2: cycles until one that waits is seen */
 } apu_square_state_t;
 
 typedef struct apu_state

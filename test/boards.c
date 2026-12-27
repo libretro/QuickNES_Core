@@ -4675,6 +4675,119 @@ static void split369_code(void)
    op_abs(0x4C, loop);
 }
 
+/* Whether what is run from a state, saved after each of so many frames, is what it
+ * would have been without */
+static int goes_on(const case_t *t, unsigned frames)
+{
+   unsigned k, i;
+   int ok = 1;
+   for (k = 0; k < frames && ok; k++)
+   {
+      unsigned char *states;
+      size_t size;
+      ok     = play(t);
+      size   = c.serialize_size();
+      states = (unsigned char *)calloc(size, 3);
+      for (i = 0; i < k; i++)
+         c.run();
+      ok = ok && states && c.serialize(states, size);
+      for (i = 0; i < 20; i++)
+         c.run();
+      ok = ok && c.serialize(states + size, size);
+      c.unload_game();
+      ok = ok && play(t) && c.unserialize(states, size);
+      for (i = 0; i < 20; i++)
+         c.run();
+      ok = ok && c.serialize(states + size * 2, size) && !memcmp(states + size, states + size * 2, size);
+      c.unload_game();
+      free(states);
+   }
+   return ok;
+}
+
+/* Counts until an interrupt of the frame counter, some frames after others that
+ * were only read */
+static void frame_irq_code(void)
+{
+   unsigned loop;
+   store(0x4017, 0x00);
+   op(0xA9, 0x00);
+   op(0x85, 0x50);
+   op(0x85, 0x51);
+   op(0x85, 0x52);
+   op(0x85, 0x53);
+   loop = pc;
+   op_abs(0xAD, 0x4015);
+   op(0xE6, 0x50);
+   op(0xD0, 0x00);
+   code[pc - 1] = (unsigned char)(loop - pc);
+   op(0xE6, 0x51);
+   op(0xA5, 0x51);
+   op(0xC9, 0x34);
+   op(0xD0, 0x00);
+   code[pc - 1] = (unsigned char)(loop - pc);
+   op(0x58, 0xEA);                              /* cli */
+   loop = CODE + pc;
+   op(0xE6, 0x52);
+   op(0xD0, 0xFC);
+   op(0xE6, 0x53);
+   op_abs(0x4C, loop);
+}
+
+static void high_ram_code(void)
+{
+   unsigned loop;
+   store(0x6000, 0x5A);
+   loop = CODE + pc;
+   keep(0x6000, 0x41);
+   op_abs(0x4C, loop);
+}
+
+static void read_chr_code(void)
+{
+   unsigned const loop = CODE + pc;
+   ppu_addr(0x0400);
+   op_abs(0xAD, 0x2007);
+   keep(0x2007, 0x41);
+   op_abs(0x4C, loop);
+}
+
+static void test_going_on(void)
+{
+#define GOING(name, mapper, prg, chr) \
+   { name, mapper, -1, prg, chr, { { 0x0040, 0 } }, { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 }
+   static const case_t irq     = GOING("0: interrupts of the APU, from a state", 0, 2, 1);
+   static const case_t kept    = GOING("0: a battery has RAM at $6000", 0, 2, 1);
+   static const case_t nothing = GOING("0: without one there's none, from a state", 0, 2, 1);
+   static const case_t clone   = GOING("253: banks of CHR, from a state", 253, 16, 64);
+#undef GOING
+   unsigned frames;
+   int ok;
+
+   own_code = frame_irq_code;
+   ok       = play(&irq);
+   for (frames = 0; frames < 20; frames++)
+      c.run();
+   ok = ok && ram(IRQ_SEEN);
+   c.unload_game();
+   ok = ok && goes_on(&irq, 8);
+   check(ok, irq.name);
+
+   own_code = high_ram_code;
+   battery  = 7;
+   ok       = play(&kept) && ram(0x41) == 0x5A;
+   battery  = 0;
+   c.unload_game();
+   check(ok, kept.name);
+   ok       = play(&nothing) && ram(0x41) != 0x5A;
+   c.unload_game();
+   check(ok && goes_on(&nothing, 1), nothing.name);
+
+   own_code = read_chr_code;
+   check(goes_on(&clone, 1), clone.name);
+   own_code = NULL;
+}
+
 /* Counts as fast as it can */
 static void count369_code(void)
 {
@@ -4888,27 +5001,7 @@ static void test_vt369(void)
    check(ok, split.name);
 
    own_code = count369_code;
-   ok       = 1;
-   for (k = 0; k < 3 && ok; k++)
-   {
-      unsigned char *states;
-      ok     = play(&going);
-      size   = c.serialize_size();
-      states = (unsigned char *)malloc(size * 3);
-      for (i = 0; i < k; i++)
-         c.run();
-      ok = ok && states && c.serialize(states, size);
-      for (i = 0; i < 20; i++)
-         c.run();
-      ok = ok && c.serialize(states + size, size);
-      c.unload_game();
-      ok = ok && play(&going) && c.unserialize(states, size);
-      for (i = 0; i < 20; i++)
-         c.run();
-      ok = ok && c.serialize(states + size * 2, size) && !memcmp(states + size, states + size * 2, size);
-      c.unload_game();
-      free(states);
-   }
+   ok       = goes_on(&going, 3);
    check(ok, going.name);
    console     = 0;
    solid_tiles = 0;
@@ -5313,7 +5406,7 @@ static void test_dual(void)
 
       /* what follows a state is the same each time */
       size   = c.serialize_size();
-      states = (unsigned char *)malloc(size * 3);
+      states = (unsigned char *)calloc(size, 3);
       ok     = ok && states && c.serialize(states, size);
       run_frames(3);
       ok     = ok && c.serialize(states + size, size) && c.unserialize(states, size);
@@ -5427,6 +5520,7 @@ int main(int argc, char **argv)
    test_console_chips();
    test_more_colors();
    test_planes();
+   test_going_on();
    test_vt369();
    test_boards_that_watch();
    test_counted_writes();

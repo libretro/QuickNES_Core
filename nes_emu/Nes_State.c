@@ -85,9 +85,10 @@ size_t nes_core_save_state( nes_core_t* core, void* out, size_t out_size )
 	nes_ppu_t* const ppu = &core->ppu;
 	nes_mapper_t* const mapper = &core->mapper;
 	
-	/* a fourth nametable page in use means all 4K of nametable RAM is */
-	size_t const nametable_size =
-			(ppu->nt_banks [3] == &ppu->nt_ram [0xC00]) ? nametable_half * 2 : nametable_half;
+	/* a fourth nametable page in use means all 4K of nametable RAM is; 512 can turn
+	that off for a while */
+	size_t const nametable_size = (ppu->nt_banks [3] == &ppu->nt_ram [0xC00] ||
+			nes_cart_mapper_code( core->cart ) == 512) ? nametable_half * 2 : nametable_half;
 	size_t const chr_size = (size_t) (ppu->chr_size - ppu->chr_ram_start);
 	size_t const sram_size = core->sram_present ? nes_core_sram_size : 0;
 	
@@ -414,7 +415,6 @@ nes_err_t nes_core_load_state( nes_core_t* core, const void* in, size_t size )
 	{
 		core->sram_present = 1;
 		memcpy( core->sram, b.sram, NES_MIN( b.sram_size, sizeof core->sram ) );
-		nes_core_enable_sram( core, 1, 0 ); /* mapper can override (read-only, unmapped, etc.) */
 	}
 	
 	if ( b.flash_size && b.flash_size == FLASH_SIZE( core ) )

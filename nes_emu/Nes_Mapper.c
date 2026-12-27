@@ -1662,7 +1662,7 @@ static void vrc24_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int 
 
 static void vrc24_save_state( nes_mapper_t* m, uint8_t* out )
 {
-	memcpy( out, &m->u.vrc2.s, sizeof m->u.vrc2.s );
+	memcpy( out, m->state, m->state_size ); /* some have more after it */
 	STATE_OUT_LE16( out, vrc2_state_t, next_time );
 }
 
@@ -1806,10 +1806,23 @@ static void mapper252_reset_state( nes_mapper_t* m )
 	m->emu->ppu.chr_rom_written = mapper252_chr_rom_written;
 }
 
+static void mapper252_state_loaded( nes_mapper_t* m )
+{
+	vrc24_state_loaded( m );
+	if ( !m->u.vrc2.extra [0] )
+	{
+		/* an older state, that didn't have it */
+		m->u.vrc2.extra [0] = 0xFE;
+		m->u.vrc2.extra [1] = (nes_cart_mapper_code( m->cart ) == 252) ? 6 : 4;
+		vrc24_update_chr( m );
+	}
+}
+
 static void mapper252_init( nes_mapper_t* m )
 {
 	vrc4_clone_init( m );
-	m->reset_state = mapper252_reset_state;
+	m->reset_state  = mapper252_reset_state;
+	m->state_loaded = mapper252_state_loaded;
 }
 
 /* Konami VRC6 */
@@ -18021,12 +18034,6 @@ static void vrc_board_state_loaded( nes_mapper_t* m )
 	m->u.vrc2.last_time = 0;
 }
 
-static void vrc_board_save_state( nes_mapper_t* m, uint8_t* out )
-{
-	vrc24_save_state( m, out );
-	memcpy( out + sizeof m->u.vrc2.s, m->u.vrc2.extra, sizeof m->u.vrc2.extra );
-}
-
 /* As one of two chips */
 static void vrc_chip_reset_state( nes_mapper_t* m )
 {
@@ -18056,7 +18063,7 @@ static void vrc_board_init( nes_mapper_t* m )
 	m->run_until         = vrc_board_run_until;
 	m->next_irq          = vrc_board_next_irq;
 	m->end_frame         = vrc_board_end_frame;
-	m->save_state        = vrc_board_save_state;
+	m->save_state        = vrc24_save_state;
 	m->state_loaded      = vrc_board_state_loaded;
 }
 

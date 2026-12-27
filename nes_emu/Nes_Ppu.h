@@ -185,6 +185,12 @@ typedef struct nes_ppu
 	int32_t chr_write_start; /* chr_ram_start, or above everything if a mapper protects the RAM */
 	
 	int vram_fill; /* what CHR and nametable RAM hold after power-on */
+	
+	/* Part of each line that the MMC5 has tiles of its own for, or NULL: its nametable */
+	uint8_t const* split_nametable;
+	int32_t split_chr; /* 4K that the tiles are in */
+	int split_mode;    /* $5200: which column it ends at, or with $40 begins at */
+	int split_scroll;  /* line of the nametable that is at the top of the screen */
 } nes_ppu_t;
 
 void nes_ppu_init( nes_ppu_t*, struct nes_core* );

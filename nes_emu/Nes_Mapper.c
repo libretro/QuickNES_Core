@@ -660,8 +660,7 @@ Its own 1K of RAM and a page that is all one tile can be nametables. The PPU has
 room for four, of which this uses two, so they are the other two: then they are
 drawn as any, and are in states.
 
-Not done are the split across the screen, which one game has in its introduction,
-and samples that the chip takes from what the CPU reads. */
+Not done are samples that the chip takes from what the CPU reads. */
 
 enum { mmc5_regs_addr = 0x5100 };
 
@@ -699,6 +698,9 @@ static void mmc5_reset_state( nes_mapper_t* m )
 	s->s.irq_enabled = 0;
 	s->s.irq_scanline = 0;
 	s->s.second_set   = 0;
+	s->s.split_mode   = 0;
+	s->s.split_scroll = 0;
+	s->s.split_bank   = 0;
 	
 	s->s.prg_banks [0] = 0;      /* $5113 */
 	s->s.prg_banks [1] = 0x80;   /* $5114 (ROM) */
@@ -756,6 +758,7 @@ static void mmc5_end_frame( nes_mapper_t* m, nes_time_t length )
 	mmc5_mapper_t* const s = &m->u.mmc5;
 	nes_mmc5_apu_end_frame( &s->sound, length );
 	s->irq_time = MMC5_IRQ_COMPARE_TIME( s->s.irq_scanline );
+	m->emu->ppu.split_scroll = s->s.split_scroll;
 	IRQ_CHANGED( m );
 }
 
@@ -878,6 +881,18 @@ when the MMC5 is in ExRAM mode 1; otherwise leave normal rendering in force. */
 	else\
 		nes_ppu_set_exgrafix( &(m)->emu->ppu, NULL, 0 ) }
 
+/* $5200 and $5202. The nametable for the split is that RAM, in the modes in which the
+CPU doesn't have it. */
+static void mmc5_sync_split( nes_mapper_t* m )
+{
+	mmc5_state_t const* const s = &m->u.mmc5.s;
+	nes_ppu_t* const ppu = &m->emu->ppu;
+	nes_ppu_render_bg_until( ppu, nes_core_clock( m->emu ) )
+	ppu->split_nametable = ((s->split_mode & 0x80) && s->exram_mode < 2) ? MMC5_EXRAM( m ) : NULL;
+	ppu->split_mode      = s->split_mode;
+	ppu->split_chr       = s->split_bank * 0x1000L % ppu->chr_size;
+}
+
 static void mmc5_sync_exgrafix( nes_mapper_t* m )
 {
 	mmc5_mapper_t* const s = &m->u.mmc5;
@@ -913,7 +928,10 @@ static int mmc5_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_addr_t 
 		case 0x01: s->s.chr_mode     = data & 3; mmc5_sync_chr( m );      break; /* $5101 */
 		case 0x02: s->s.ram_protect1 = data & 3; mmc5_sync_prg( m );      break; /* $5102 */
 		case 0x03: s->s.ram_protect2 = data & 3; mmc5_sync_prg( m );      break; /* $5103 */
-		case 0x04: s->s.exram_mode   = data & 3; mmc5_sync_exgrafix( m ); break; /* $5104 */
+		case 0x04: s->s.exram_mode   = data & 3;               /* $5104 */
+			mmc5_sync_exgrafix( m );
+			mmc5_sync_split( m );
+			break;
 		case 0x05: s->s.nametable_mode = (uint8_t) data; mmc5_sync_mirror( m ); break; /* $5105 */
 		case 0x06: s->s.fill_tile    = (uint8_t) data; mmc5_sync_mirror( m ); break; /* $5106 */
 		case 0x07: s->s.fill_attr    = data & 3; mmc5_sync_mirror( m );   break; /* $5107 */
@@ -944,6 +962,22 @@ static int mmc5_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_addr_t 
 			mmc5_sync_exgrafix( m );
 			break;
 		}
+	}
+	else if ( addr == 0x5200 )
+	{
+		s->s.split_mode = (uint8_t) data;
+		mmc5_sync_split( m );
+	}
+	else if ( addr == 0x5201 ) /* taken up before the next picture */
+	{
+		s->s.split_scroll = (uint8_t) data;
+		if ( time < nes_ppu_scanline_len * 21 / ppu_overclock )
+			m->emu->ppu.split_scroll = data;
+	}
+	else if ( addr == 0x5202 )
+	{
+		s->s.split_bank = (uint8_t) data;
+		mmc5_sync_split( m );
 	}
 	else if ( addr == 0x5203 ) /* IRQ scanline compare */
 	{
@@ -1067,6 +1101,8 @@ static void mmc5_apply_mapping( nes_mapper_t* m )
 	mmc5_sync_mirror( m );
 	/* Set ExGrafix state directly (no mid-frame render flush needed here). */
 	MMC5_APPLY_EXGRAFIX( m, s )
+	mmc5_sync_split( m );
+	m->emu->ppu.split_scroll = s->s.split_scroll;
 }
 
 static void mapper005_init( nes_mapper_t* m )

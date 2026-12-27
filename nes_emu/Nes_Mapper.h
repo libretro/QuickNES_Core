@@ -187,11 +187,13 @@ typedef struct mmc5_state
 	uint8_t irq_scanline;     /* $5203 */
 	uint8_t chr_banks_hi [12]; /* $5130 & 3 as it was when each bank was written */
 	uint8_t second_set;       /* 1 if $5128-$512B were written last */
-	uint8_t unused;
+	uint8_t split_mode;       /* $5200 */
 	mmc5_apu_state_t sound_state;
+	uint8_t split_scroll;     /* $5201 */
+	uint8_t split_bank;       /* $5202 */
 } mmc5_state_t;
 
-NES_STATIC_ASSERT( mmc5_state_size_check, sizeof (mmc5_state_t) == 44 + sizeof (mmc5_apu_state_t) );
+NES_STATIC_ASSERT( mmc5_state_size_check, sizeof (mmc5_state_t) == 46 + sizeof (mmc5_apu_state_t) );
 
 typedef struct mmc5_mapper
 {

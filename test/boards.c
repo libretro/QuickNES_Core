@@ -4846,6 +4846,44 @@ static void mmc5_code(void)
    op_abs(0x4C, loop);
 }
 
+/* A split with 'mode' in $5200, at column 14 of the screen. Its nametable has a solid
+ * tile in the first 16 rows, and is scrolled down by 15; the rest has none. */
+static void split_code(void)
+{
+   unsigned loop, i;
+   store(0x5104, 0x02);
+   store(0x5101, 0x00);
+   store(0x5127, 1);
+   store(0x5105, 0x00);
+   for (i = 0; i < 4; i++)
+      fill(0x2000 + i * 0x100, 0x100, 0);
+   op(0xA2, 0x00);
+   loop = pc;
+   for (i = 0; i < 4; i++)
+   {
+      op(0xA9, i < 2 ? 3 : 0);
+      op_abs(0x9D, 0x5C00 + i * 0x100);
+   }
+   op(0xE8, 0xD0);
+   code[pc] = (unsigned char)(loop - pc - 1);
+   pc++;
+   ppu_addr(0x3F00);
+   for (i = 0; i < 4; i++)
+      store(0x2007, 0x0F + i * 0x11);
+   store(0x5104, mode & 0x100 ? 0x02 : 0x00);
+   store(0x5200, mode & 0xFF);
+   store(0x5202, 2);                            /* tiles of the colors of the other */
+   loop = CODE + pc;
+   op_abs(0x2C, 0x2002);
+   op(0x10, 0xFB);
+   store(0x5201, 120);
+   store(0x2000, 0x00);
+   store(0x2005, 0x00);
+   store(0x2005, 0x00);
+   store(0x2001, 0x0A);
+   op_abs(0x4C, loop);
+}
+
 /* Writes to all banks of RAM, then reads each at $6000 and at $8000 */
 static void mmc5_ram_code(void)
 {
@@ -4908,6 +4946,8 @@ static void test_mmc5(void)
    { name, 5, submapper, 8, 8, { { 0x0040, 0 } }, { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 }
    static const case_t tiles   = MMC5("5: its RAM and one tile as nametables", -1);
    static const case_t sprites = MMC5("5: large sprites have banks of their own", -1);
+   static const case_t left    = MMC5("5: some columns with tiles of its own", -1);
+   static const case_t kept    = MMC5("5: which are in a state", -1);
    static const case_t going   = MMC5("5: its RAM is in a state", -1);
    static const case_t sound   = MMC5("5: it has squares", -1);
    static const case_t playing = MMC5("5: which go on in a state", -1);
@@ -4945,6 +4985,21 @@ static void test_mmc5(void)
    ok   = play(&sprites) && ok && pixels[0] != first[0] && pixels[5] == first[5];
    c.unload_game();
    check(ok, sprites.name);
+
+   own_code = split_code;
+   mode     = 0x80 | 14;                        /* spots 0 and 2 are left of it */
+   ok       = play(&left) && pixels[2] != pixels[3] && pixels[0] == pixels[3] && pixels[1] == pixels[3];
+   memcpy(first, pixels, sizeof(first));
+   c.unload_game();
+   mode    |= 0x40;
+   ok       = play(&left) && ok && pixels[3] == first[2] && pixels[2] == first[3] && pixels[1] == first[1];
+   c.unload_game();
+   mode    |= 0x100;
+   ok       = play(&left) && ok && pixels[3] == first[3] && pixels[2] == first[3];
+   c.unload_game();
+   check(ok, left.name);
+   mode     = 0x80 | 14;
+   check(goes_on(&kept, 2), kept.name);
    solid_tiles = 0;
 
    own_code = mmc5_ram_code;

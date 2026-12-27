@@ -142,8 +142,50 @@ void nes_ppu_swap_sets( nes_ppu_t* ppu )
 
 static void draw_background_( nes_ppu_t*, int );
 
+/* Draws over the background what the MMC5 has for some columns of the screen. Those
+move with the fine horizontal scroll only. Which line of a tile is drawn is up to the
+PPU, as the boards that were made have it. */
+static void draw_split( nes_ppu_t* ppu, int start, int count )
+{
+	enum { columns = nes_ppu_image_width / 8 + 1 }; /* the last is partly visible */
+	int const column = ppu->split_mode & 0x1F;
+	int const right  = ppu->split_mode & 0x40;
+	int const first  = right ? column : 0;
+	int const last   = right ? columns : column;
+	uint8_t* row     = ppu->scanline_pixels - ppu->st.pixel_x;
+	int fine_y       = ppu->st.vram_addr >> 12;
+	uint8_t const* const tiles = ppu->tile_cache + ppu->split_chr;
+	
+	for ( ; count--; start++, fine_y++, row += ppu->scanline_row_bytes )
+	{
+		int const shift = (fine_y & 1) * 2;
+		int const line  = fine_y >> 1 & 3;
+		uint8_t const* names;
+		uint8_t const* attribs;
+		int i, y = ppu->split_scroll + start;
+		
+		/* it can begin in the attributes, but isn't scrolled into them */
+		if ( ppu->split_scroll < nes_ppu_image_height )
+			y %= nes_ppu_image_height;
+		y       = y >> 3 & 31;
+		names   = ppu->split_nametable + y * 32;
+		attribs = ppu->split_nametable + 0x3C0 + (y >> 2) * 8;
+		
+		for ( i = first; i < last; i++ )
+		{
+			int const x = i & 31;
+			int const attrib = attribs [x >> 2] >> ((y & 2) * 2 + (x & 2)) & 3;
+			uint32_t const offset = attrib * 0x04040404 + ppu->palette_offset;
+			uint32_t const bits = ((ppu_cache_t const*)
+					(tiles + names [x] * nes_ppu_bytes_per_tile)) [line];
+			retro_unaligned32( row + i * 8     ) = (bits >> (4 + shift) & 0x03030303) + offset;
+			retro_unaligned32( row + i * 8 + 4 ) = (bits >> shift & 0x03030303) + offset;
+		}
+	}
+}
+
 /* With the banks that are for it, of two sets */
-static void draw_background_of_set( nes_ppu_t* ppu, int count )
+static void draw_background_of_set( nes_ppu_t* ppu, int start, int count )
 {
 	int const mode = ppu->tiles_by_row;
 	int const swap = NES_PPU_NEEDS_OTHER_SET( ppu, 0 );
@@ -154,6 +196,8 @@ static void draw_background_of_set( nes_ppu_t* ppu, int count )
 	ppu->tiles_by_row = mode;
 	if ( swap )
 		nes_ppu_swap_sets( ppu );
+	if ( ppu->split_nametable )
+		draw_split( ppu, start, count );
 }
 
 /* Background */
@@ -602,7 +646,7 @@ void nes_ppu_draw_scanlines( nes_ppu_t* ppu, int start, int count,
 		{
 			if ( ppu->tiles_by_row >= nes_ppu_two_sets )
 			{
-				draw_background_of_set( ppu, count );
+				draw_background_of_set( ppu, start, count );
 			}
 			else if ( ppu->tiles_by_row >= nes_ppu_nametable_selects_chr ) /* or quarters do */
 			{

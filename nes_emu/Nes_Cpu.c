@@ -103,7 +103,7 @@ static int cpu_read( nes_core_t* core, nes_addr_t addr, nes_time_t time )
 	int result = core->cpu.low_mem [addr & 0x7FF];
 #ifdef NES_CPU_VT
 	if ( !(addr & 0xE000) )
-		return *nes_cpu_get_code( &core->cpu, addr ); /* some have more of it */
+		return *nes_cpu_get_code( &core->cpu, addr & 0x1FFF ); /* some have more of it */
 #endif
 	if ( !(addr & 0xE000) )
 		return result;
@@ -192,7 +192,7 @@ static void cpu_write( nes_core_t* core, nes_addr_t addr, int data, nes_time_t t
 #ifdef NES_CPU_VT
 		if ( core->vt.late )
 		{
-			nes_vt369_write_low( core, addr, data );
+			nes_vt369_write_low( core, addr & 0x1FFF, data ); /* after $FFFF comes 0 */
 			return;
 		}
 #endif

@@ -34,9 +34,9 @@ static void fill_background( nes_ppu_t* ppu, int count )
 	uint8_t* pixels = ppu->scanline_pixels;
 	uint32_t fill = ppu->palette_offset;
 	
-	if ( (ppu->st.vram_addr & 0x3f00) == 0x3f00 )
+	if ( (ppu->st.vram_addr & 0x3f00) == 0x3f00 && !(ppu->st.w2001 & 0x18) )
 	{
-		/* PPU uses current palette entry if addr is within palette ram */
+		/* PPU uses current palette entry if addr is within palette ram and nothing is rendered */
 		int color = ppu->st.vram_addr & 0x1f;
 		if ( !(color & 3) )
 			color &= 0x0f;
@@ -705,10 +705,11 @@ void nes_ppu_draw_scanlines( nes_ppu_t* ppu, int start, int count,
 void nes_ppu_draw_background( nes_ppu_t* ppu, int start, int count )
 {
 	/* always capture palette at least once per frame */
-	if ( (start + count >= 240 && !ppu->palette_size) || (ppu->st.w2001 & ppu->palette_changed) )
+	if ( (start + count >= 240 && !ppu->palette_size) ||
+			(ppu->palette_changed && ((ppu->st.w2001 & 0x18) || !ppu->emu->vt.video.mode)) )
 	{
 		ppu->palette_changed = 0;
-		nes_ppu_capture_palette( ppu );
+		nes_ppu_capture_palette( ppu, start );
 	}
 	
 	if ( ppu->host_pixels )

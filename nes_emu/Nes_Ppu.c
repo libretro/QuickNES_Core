@@ -236,13 +236,77 @@ void nes_ppu_reset( nes_ppu_t* ppu, int full_reset )
 		memset( ppu->host_palette, 0, ppu->max_palette_size * sizeof *ppu->host_palette );
 }
 
-void nes_ppu_capture_palette( nes_ppu_t* ppu )
+/* A frame has room for four palettes, as many as nearly every game changes it to. For
+more, those of the lines that are done are replaced with just the colors that these
+have. There are 64 of them, unless some have an emphasis. */
+static void make_palette_room( nes_ppu_t* ppu, int line )
+{
+	uint8_t* const pixels = ppu->host_pixels + ppu->host_row_bytes * ppu->packed_lines + nes_ppu_image_left;
+	int const lines = line - ppu->packed_lines;
+	int count = ppu->packed_colors;
+	short colors [256];
+	uint8_t used [256];
+	uint8_t map [256];
+	int x, y, i;
+	
+	if ( !ppu->host_pixels )
+	{
+		ppu->palette_size = 0;
+		return;
+	}
+	
+	/* sprites are drawn after the background, which has to be as it was */
+	if ( ppu->next_sprites_scanline < line )
+	{
+		int const start = ppu->next_sprites_scanline;
+		ppu->next_sprites_scanline = line;
+		if ( ppu->record_lines )
+			ppu->record_lines( ppu, start, line - start, 1 );
+		nes_ppu_draw_sprites( ppu, start, line - start );
+	}
+	
+	memset( used, 0, sizeof used );
+	for ( y = 0; y < lines; y++ )
+		for ( x = 0; x < nes_ppu_image_width; x++ )
+			used [pixels [y * ppu->host_row_bytes + x]] = 1;
+	
+	memset( map, 0, sizeof map );
+	memcpy( colors, ppu->host_palette, count * sizeof *colors );
+	for ( i = 0; i < ppu->palette_size; i++ )
+	{
+		int n = 0;
+		if ( !used [ppu->palette_begin + i] )
+			continue;
+		while ( n < count && colors [n] != ppu->host_palette [i] )
+			n++;
+		if ( n == count )
+			colors [count++] = ppu->host_palette [i];
+		map [ppu->palette_begin + i] = (uint8_t) (ppu->palette_begin + n);
+	}
+	
+	i = (count + nes_ppu_palette_increment - 1) & ~(nes_ppu_palette_increment - 1);
+	if ( i + nes_ppu_palette_increment > ppu->max_palette_size )
+		return; /* the last palette is kept */
+	
+	for ( y = 0; y < lines; y++ )
+		for ( x = 0; x < nes_ppu_image_width; x++ )
+			pixels [y * ppu->host_row_bytes + x] = map [pixels [y * ppu->host_row_bytes + x]];
+	memcpy( ppu->host_palette, colors, count * sizeof *colors );
+	ppu->palette_size  = i;
+	ppu->packed_colors = count;
+	ppu->packed_lines  = line;
+}
+
+void nes_ppu_capture_palette( nes_ppu_t* ppu, int line )
 {
 	if ( ppu->emu->vt.video.mode )
 	{
 		nes_vt_capture_palette( ppu );
 		return;
 	}
+	
+	if ( ppu->palette_size + nes_ppu_palette_increment > ppu->max_palette_size )
+		make_palette_room( ppu, line );
 	
 	if ( ppu->palette_size + nes_ppu_palette_increment <= ppu->max_palette_size )
 	{
@@ -1154,6 +1218,8 @@ nes_time_t nes_ppu_begin_frame( nes_ppu_t* ppu, ppu_time_t timestamp )
 	
 	ppu->palette_changed = 0x18;
 	ppu->palette_size = 0;
+	ppu->packed_colors = 0;
+	ppu->packed_lines = 0;
 	ppu->palette_offset = (uint32_t) ppu->palette_begin * 0x01010101;
 	ppu->addr_inc = ppu->st.w2000 & 4 ? 32 : 1;
 	

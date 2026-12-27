@@ -178,11 +178,11 @@ static INLINE int cpu_read_ppu( nes_core_t* core, nes_addr_t addr, nes_time_t ti
 	return result;
 }
 
-static void cpu_write_2007( nes_core_t* core, int data )
+static void cpu_write_2007( nes_core_t* core, nes_time_t time, int data )
 {
 	/* fades with the write to $2006 before it */
 	core->ppu.st.open_bus = (uint8_t) data;
-	if ( (nes_ppu_write_2007( &core->ppu, data ) & nes_ppu_vaddr_clock_mask) &&
+	if ( (nes_ppu_write_2007( &core->ppu, time + core->cpu_time_offset, data ) & nes_ppu_vaddr_clock_mask) &&
 			core->mapper.a12_clocked )
 		core->mapper.a12_clocked( &core->mapper );
 }
@@ -221,7 +221,7 @@ static void cpu_write( nes_core_t* core, nes_addr_t addr, int data, nes_time_t t
 			return;
 #endif
 		if ( (addr & 7) == 7 )
-			cpu_write_2007( core, data );
+			cpu_write_2007( core, time - core->cpu_time_offset, data );
 		else
 			nes_ppu_write( &core->ppu, time, addr, data );
 		return;
@@ -285,7 +285,7 @@ must not contain side-effects. */
 	ON_WRITE( addr );\
 	cpu->loop_pc = nes_cpu_no_loop;\
 	if ( (addr) < 0x800 ) cpu->low_mem [addr] = (uint8_t) (data);\
-	else if ( (addr) == 0x2007 && !HAS_LATE ) cpu_write_2007( core, (data) );\
+	else if ( (addr) == 0x2007 && !HAS_LATE ) cpu_write_2007( core, TO_TIME( clock_count ), (data) );\
 	else cpu_write( core, (addr), (data), TO_TIME( clock_count ) );\
 }
 

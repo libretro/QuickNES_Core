@@ -191,6 +191,10 @@ typedef struct nes_ppu
 	int32_t split_chr; /* 4K that the tiles are in */
 	int split_mode;    /* $5200: which column it ends at, or with $40 begins at */
 	int split_scroll;  /* line of the nametable that is at the top of the screen */
+	
+	/* See make_palette_room() */
+	int packed_colors;
+	int packed_lines;
 } nes_ppu_t;
 
 void nes_ppu_init( nes_ppu_t*, struct nes_core* );
@@ -227,7 +231,7 @@ void nes_ppu_draw_background( nes_ppu_t*, int start, int count );
 int nes_ppu_split_row( nes_ppu_t const*, int line );
 NES_ALIGN_HOT void nes_ppu_draw_scanlines( nes_ppu_t*, int start, int count, uint8_t* pixels, ptrdiff_t pitch, int mode );
 void nes_ppu_run_hblank( nes_ppu_t*, int count );
-void nes_ppu_capture_palette( nes_ppu_t* );
+void nes_ppu_capture_palette( nes_ppu_t*, int line );
 void nes_ppu_update_tiles( nes_ppu_t* );
 
 /* Use a page of CHR for the nametable at $2000 + page * $400; page is 0 to 7 */
@@ -313,10 +317,17 @@ has drawn a color near there, no more than the scanlines ago that are in
 int nes_ppu_light_seen( nes_ppu_t*, nes_time_t, int x, int y, uint8_t const* light );
 
 /* Write to $2007; returns the bits of the VRAM address that changed */
-static INLINE int nes_ppu_write_2007( nes_ppu_t* ppu, int data )
+static INLINE int nes_ppu_write_2007( nes_ppu_t* ppu, nes_time_t time, int data )
 {
 	int addr = ppu->st.vram_addr;
-	int changed = addr + ppu->addr_inc;
+	int changed;
+	if ( (addr & 0x3f00) == 0x3f00 )
+	{
+		/* the colors of the lines before this don't change */
+		nes_ppu_render_until( ppu, time )
+		addr = ppu->st.vram_addr;
+	}
+	changed = addr + ppu->addr_inc;
 	ppu->st.vram_addr = (uint16_t) changed;
 	changed ^= addr;
 	addr &= 0x3fff;

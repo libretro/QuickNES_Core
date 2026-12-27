@@ -22442,7 +22442,7 @@ static void vt_write_dma( nes_mapper_t* m, nes_time_t time, int data )
 		int const n = *nes_cpu_get_code( &core->cpu, addr );
 		if ( !(mode & 1) )
 			nes_ppu_write( &core->ppu, time, 0x2004, n );
-		else if ( (nes_ppu_write_2007( &core->ppu, n ) & nes_ppu_vaddr_clock_mask) )
+		else if ( (nes_ppu_write_2007( &core->ppu, time, n ) & nes_ppu_vaddr_clock_mask) )
 			mmc3_a12_clocked( m );
 	}
 	nes_core_take_cycles( core, 2 << shift );

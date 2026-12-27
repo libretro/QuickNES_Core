@@ -740,7 +740,7 @@ static void write_dma( nes_core_t* core, nes_time_t time, int data )
 		{
 			int const n = *nes_cpu_get_code( &core->cpu, (from + i) & 0xFFFF );
 			if ( !nes_vt369_write_2007( core, time, n ) &&
-					(nes_ppu_write_2007( &core->ppu, n ) & nes_ppu_vaddr_clock_mask) && m->a12_clocked )
+					(nes_ppu_write_2007( &core->ppu, time, n ) & nes_ppu_vaddr_clock_mask) && m->a12_clocked )
 				m->a12_clocked( m );
 		}
 	}
@@ -766,7 +766,7 @@ int nes_vt369_write_io( nes_core_t* core, nes_time_t time, nes_addr_t addr, int 
 			uint16_t const old = core->ppu.st.vram_addr;
 			core->ppu.st.vram_addr = (uint16_t) (addr - 0x5000 + 0x3C00);
 			nes_vt369_write_2007( core, time, data );
-			nes_ppu_write_2007( &core->ppu, data );
+			nes_ppu_write_2007( &core->ppu, time, data );
 			core->ppu.st.vram_addr = old;
 		}
 		return addr < 0x5400;

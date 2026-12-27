@@ -1641,10 +1641,29 @@ static int quietest, loudest;
 static int rise_middle, rise_last;
 static unsigned rises; /* past the middle */
 
+static unsigned colors_down; /* different ones in the first column */
+
+static void count_colors(const unsigned char *data, unsigned h, size_t pitch)
+{
+   uint16_t seen[256];
+   unsigned y, i;
+   colors_down = 0;
+   for (y = 0; y < h && y < 256; y++)
+   {
+      uint16_t const color = *(const uint16_t *)(data + y * pitch);
+      for (i = 0; i < colors_down && seen[i] != color; i++)
+         ;
+      if (i == colors_down)
+         seen[colors_down++] = color;
+   }
+}
+
 static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
 {
    unsigned i;
    shown_width = w;
+   if (data && pixel_size == 2)
+      count_colors((const unsigned char *)data, h, pitch);
    if (data && h > 200 && pixel_size == 2)
       right_pixel = *(const uint16_t *)((const unsigned char *)data + spots[0][1] * pitch
             + (spots[0][0] + w / 2) * 2);
@@ -6080,6 +6099,26 @@ static void ppu_opcode_code(void)
    op_abs(0x4C, CODE + pc);
 }
 
+/* 13 colors of what is behind everything, each for 14 lines */
+static void bars_code(void)
+{
+   unsigned loop, i;
+   store(0x2000, 0x00);
+   store(0x2001, 0x00);
+   loop = CODE + pc;
+   op_abs(0x2C, 0x2002);
+   op(0x10, 0xFB);
+   wait_cycles(2600);
+   for (i = 0; i < 13; i++)
+   {
+      ppu_addr(0x3F00);
+      store(0x2007, 0x10 + i);
+      ppu_addr(0x0000);
+      wait_cycles(1550);
+   }
+   op_abs(0x4C, loop);
+}
+
 static void test_timing(void)
 {
 #define REVISION(name, sub) \
@@ -6100,6 +6139,7 @@ static void test_timing(void)
    };
    static const case_t taken = TIMING("0: the IRQ of a sample is taken back");
    static const case_t ppu   = TIMING("0: an opcode from the registers of the PPU");
+   static const case_t bars  = TIMING("0: 13 palettes in a frame");
 #undef TIMING
    unsigned i, first = 0, second = 0, hit = 0, early = 0, later = 0;
    int ok;
@@ -6172,6 +6212,11 @@ static void test_timing(void)
    ok       = play(&ppu) && ram(0x50) == 0x55 && ram(0x51) == 0x5A;
    c.unload_game();
    check(ok, ppu.name);
+
+   own_code = bars_code;
+   ok       = play(&bars) && colors_down >= 13;
+   c.unload_game();
+   check(ok, bars.name);
 
    own_code = mmc3_revision_code;
    for (i = 0; i < 4; i++)

@@ -180,6 +180,8 @@ static INLINE int cpu_read_ppu( nes_core_t* core, nes_addr_t addr, nes_time_t ti
 
 static void cpu_write_2007( nes_core_t* core, int data )
 {
+	/* fades with the write to $2006 before it */
+	core->ppu.st.open_bus = (uint8_t) data;
 	if ( (nes_ppu_write_2007( &core->ppu, data ) & nes_ppu_vaddr_clock_mask) &&
 			core->mapper.a12_clocked )
 		core->mapper.a12_clocked( &core->mapper );
@@ -431,6 +433,7 @@ loop:
 	
 	data = page [pc];
 	
+execute:
 	switch ( opcode )
 	{
 
@@ -1450,6 +1453,17 @@ imm##op:                                \
 			0x10000); takes no time */
 			pc = (pc - 1) & 0xFFFF;
 			goto loop;
+		}
+		if ( ((pc - 1) & 0xE000) == 0x2000 && opcode == page [pc - 1] )
+		{
+			/* From the PPU's registers. The byte after an opcode is always read. */
+			opcode = READ( pc - 1 );
+			cpu->fetched [1] = (uint8_t) READ( pc );
+			if ( nes_cpu_opcode_length( opcode ) > 2 )
+				cpu->fetched [2] = (uint8_t) READ( pc + 1 );
+			page = cpu->fetched - (pc - 1);
+			data = cpu->fetched [1];
+			goto execute;
 		}
 		/* fall through */
 	default: {

@@ -6058,6 +6058,28 @@ static void mmc3_revision_code(void)
    op_abs(0x4C, CODE + pc);
 }
 
+/* An RTS in $2001, which reads $2002 as well: so what is written to $2006 after it is
+ * the first half of an address again */
+static void ppu_opcode_code(void)
+{
+   ppu_addr(0x2400);
+   store(0x2007, 0x55);
+   ppu_addr(0x2411);
+   store(0x2007, 0xAA);
+   ppu_addr(0x2400);
+   store(0x2006, 0x24);
+   store(0x2003, 0x60);
+   op_abs(0x20, 0x2001);
+   store(0x2006, 0x11);
+   op_abs(0xAD, 0x2007);
+   op_abs(0xAD, 0x2007);
+   op(0x85, 0x50);
+   store(0x2007, 0x5A);                         /* and what is written there is on the bus */
+   op_abs(0xAD, 0x2000);
+   op(0x85, 0x51);
+   op_abs(0x4C, CODE + pc);
+}
+
 static void test_timing(void)
 {
 #define REVISION(name, sub) \
@@ -6077,6 +6099,7 @@ static void test_timing(void)
       REVISION("4: ... and on NEC's", 4)
    };
    static const case_t taken = TIMING("0: the IRQ of a sample is taken back");
+   static const case_t ppu   = TIMING("0: an opcode from the registers of the PPU");
 #undef TIMING
    unsigned i, first = 0, second = 0, hit = 0, early = 0, later = 0;
    int ok;
@@ -6144,6 +6167,11 @@ static void test_timing(void)
    ok       = play(&taken) && (ram(0x50) & 0x80) && !ram(IRQ_SEEN);
    c.unload_game();
    check(ok, taken.name);
+
+   own_code = ppu_opcode_code;
+   ok       = play(&ppu) && ram(0x50) == 0x55 && ram(0x51) == 0x5A;
+   c.unload_game();
+   check(ok, ppu.name);
 
    own_code = mmc3_revision_code;
    for (i = 0; i < 4; i++)

@@ -101,6 +101,10 @@ routes everything outside low memory. */
 static int cpu_read( nes_core_t* core, nes_addr_t addr, nes_time_t time )
 {
 	int result = core->cpu.low_mem [addr & 0x7FF];
+#ifdef NES_CPU_VT
+	if ( !(addr & 0xE000) )
+		return *nes_cpu_get_code( &core->cpu, addr ); /* some have more of it */
+#endif
 	if ( !(addr & 0xE000) )
 		return result;
 	
@@ -110,6 +114,14 @@ static int cpu_read( nes_core_t* core, nes_addr_t addr, nes_time_t time )
 	
 	core->cpu.loop_pc = nes_cpu_no_loop;
 	time += core->cpu_time_offset;
+#ifdef NES_CPU_VT
+	if ( addr < 0x4000 && core->vt.late )
+	{
+		result = nes_vt369_read_ppu( core, time, addr );
+		if ( result >= 0 )
+			return result;
+	}
+#endif
 	if ( addr < 0x4000 )
 		return nes_ppu_read( &core->ppu, addr, time );
 	
@@ -133,6 +145,13 @@ static int cpu_read( nes_core_t* core, nes_addr_t addr, nes_time_t time )
 	return addr >> 8; /* simulate open bus */
 }
 
+/* Up to where memory is just low_mem */
+#ifdef NES_CPU_VT
+#define LOW_END 0x800
+#else
+#define LOW_END 0x2000
+#endif
+
 static INLINE int cpu_read_ppu( nes_core_t* core, nes_addr_t addr, nes_time_t time )
 {
 	/* Read of status register (0x2002) is heavily optimized since many games
@@ -152,7 +171,7 @@ static INLINE int cpu_read_ppu( nes_core_t* core, nes_addr_t addr, nes_time_t ti
 	else
 	{
 		result = core->cpu.low_mem [addr & 0x7FF];
-		if ( addr >= 0x2000 )
+		if ( addr >= LOW_END )
 			result = cpu_read( core, addr, time );
 	}
 	
@@ -170,6 +189,13 @@ static void cpu_write( nes_core_t* core, nes_addr_t addr, int data, nes_time_t t
 {
 	if ( !(addr & 0xE000) )
 	{
+#ifdef NES_CPU_VT
+		if ( core->vt.late )
+		{
+			nes_vt369_write_low( core, addr, data );
+			return;
+		}
+#endif
 		core->cpu.low_mem [addr & 0x7FF] = (uint8_t) data;
 		return;
 	}
@@ -178,6 +204,8 @@ static void cpu_write( nes_core_t* core, nes_addr_t addr, int data, nes_time_t t
 	if ( addr < 0x4000 )
 	{
 #ifdef NES_CPU_VT
+		if ( core->vt.late && nes_vt369_write_ppu( core, time, addr, data ) )
+			return;
 		if ( (addr & 0xFFF0) == 0x2010 && core->vt.write_ppu )
 		{
 			core->clock_ = time;
@@ -187,6 +215,8 @@ static void cpu_write( nes_core_t* core, nes_addr_t addr, int data, nes_time_t t
 		/* bit 14 of an address, which the NES doesn't have */
 		if ( (addr & 7) == 6 && core->vt.write_ppu && !core->ppu.st.second_write )
 			core->mapper.u.vt.s.vram_planes = data >> 6 & 1;
+		if ( (addr & 7) == 7 && core->vt.late && nes_vt369_write_2007( core, time, data ) )
+			return;
 #endif
 		if ( (addr & 7) == 7 )
 			cpu_write_2007( core, data );
@@ -236,14 +266,25 @@ must not contain side-effects. */
 #define ON_WRITE( addr )        ((void) 0)
 #endif
 
-#define READ_LIKELY_PPU( addr ) (ON_BUS( addr ), cpu_read_ppu( core, (addr), (clock_count) ))
-#define READ( addr )            (ON_BUS( addr ), cpu_read( core, (addr), (clock_count) ))
+/* Its clock counts more cycles than others see if this CPU is faster */
+#ifdef NES_CPU_VT
+#define TO_TIME( clock )  ((speed == 1) ? (clock) : (clock) / speed)
+#define TO_CLOCK( time )  ((time) * speed)
+#define HAS_LATE          core->vt.late
+#else
+#define TO_TIME( clock )  (clock)
+#define TO_CLOCK( time )  (time)
+#define HAS_LATE          0
+#endif
+
+#define READ_LIKELY_PPU( addr ) (ON_BUS( addr ), cpu_read_ppu( core, (addr), TO_TIME( clock_count ) ))
+#define READ( addr )            (ON_BUS( addr ), cpu_read( core, (addr), TO_TIME( clock_count ) ))
 #define WRITE( addr, data ) {\
 	ON_WRITE( addr );\
 	cpu->loop_pc = nes_cpu_no_loop;\
 	if ( (addr) < 0x800 ) cpu->low_mem [addr] = (uint8_t) (data);\
-	else if ( (addr) == 0x2007 ) cpu_write_2007( core, (data) );\
-	else cpu_write( core, (addr), (data), (clock_count) );\
+	else if ( (addr) == 0x2007 && !HAS_LATE ) cpu_write_2007( core, (data) );\
+	else cpu_write( core, (addr), (data), TO_TIME( clock_count ) );\
 }
 
 #define READ_LOW( addr )        (ON_BUS( addr ), cpu->low_mem [(int) (addr)])
@@ -301,6 +342,9 @@ int nes_cpu_run( nes_cpu_t* cpu, nes_time_t end )
 	/* The clock and the registers live in locals for the whole run; nothing
 	called from here reads the CPU's own copies. */
 	nes_time_t clock_count = 0;
+#ifdef NES_CPU_VT
+	int const speed = core->vt.speed;
+#endif
 	int result = nes_cpu_result_cycles;
 	
 	/* registers */
@@ -348,6 +392,7 @@ looped:
 			nes_time_t end = cpu->clock_limit;
 			if ( cpu->loop_polls && end > core->ppu_2002_time )
 				end = core->ppu_2002_time;
+			end = TO_CLOCK( end );
 			if ( clock_count + lap < end )
 				clock_count += (end - 1 - clock_count) / lap * lap;
 		}
@@ -367,9 +412,9 @@ dec_clock_loop:
 loop:
 	
 #ifdef NES_CPU_VT
-	if ( core->vt.fetch && clock_count < cpu->clock_limit && pc < 0x10000 )
+	if ( core->vt.fetch && clock_count < TO_CLOCK( cpu->clock_limit ) && pc < 0x10000 )
 	{
-		core->clock_ = clock_count + core->cpu_time_offset;
+		core->clock_ = TO_TIME( clock_count ) + core->cpu_time_offset;
 		core->vt.fetch( &core->mapper, (nes_addr_t) pc );
 	}
 #endif
@@ -381,7 +426,7 @@ loop:
 #endif
 	pc++;
 	
-	if ( clock_count >= cpu->clock_limit )
+	if ( clock_count >= TO_CLOCK( cpu->clock_limit ) )
 		goto stop;
 	
 	data = page [pc];
@@ -1131,12 +1176,12 @@ imm##op:                                \
 		status &= ~st_i;
 	handle_cli:
 		cpu->r.status = status; /* update externally-visible I flag */
-		if ( clock_count < cpu->end_time )
+		if ( TO_TIME( clock_count ) < cpu->end_time )
 		{
 			if ( cpu->end_time <= cpu->irq_time )
 				goto loop; /* irq is later */
-			if ( clock_count >= cpu->irq_time )
-				cpu->irq_time = clock_count + 1; /* delay IRQ until after next instruction */
+			if ( TO_TIME( clock_count ) >= cpu->irq_time )
+				cpu->irq_time = TO_TIME( clock_count ) + 1; /* delay IRQ until after next instruction */
 			cpu->clock_limit = cpu->irq_time;
 			goto loop;
 		}
@@ -1151,7 +1196,7 @@ imm##op:                                \
 	handle_sei:
 		cpu->r.status = status; /* update externally-visible I flag */
 		cpu->clock_limit = cpu->end_time;
-		if ( clock_count < cpu->irq_time )
+		if ( TO_TIME( clock_count ) < cpu->irq_time )
 			goto loop;
 		result = nes_cpu_result_sei; /* IRQ will occur now, even though I flag is set */
 		goto end;
@@ -1430,7 +1475,20 @@ end:
 		cpu->r.status = temp;
 	}
 	
-cpu->clock_count = clock_count;
+#ifdef NES_CPU_VT
+	if ( speed != 1 )
+	{
+		uint8_t* const left = &core->vt.late->s.left;
+		int part;
+		clock_count += *left;
+		part = clock_count % speed;
+		if ( part < 0 )
+			part += speed;
+		*left = (uint8_t) part;
+		clock_count = (clock_count - part) / speed;
+	}
+#endif
+	cpu->clock_count = clock_count;
 	cpu->r.pc = (int32_t) pc;
 	cpu->r.sp = GET_SP();
 	cpu->r.a = a;

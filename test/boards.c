@@ -1888,6 +1888,12 @@ static void scramble(unsigned char *p, unsigned size, unsigned bits, unsigned sh
    }
 }
 
+/* What CHR has at an address if solid_tiles is 2, for tiles that aren't planes */
+static unsigned chr_byte(unsigned long addr)
+{
+   return (unsigned)(addr * 37 ^ addr >> 7 ^ addr >> 12) & 0xFF;
+}
+
 static int write_rom(const case_t *t)
 {
    static const unsigned char boot[] = {
@@ -1999,8 +2005,11 @@ static int write_rom(const case_t *t)
          unsigned i;
          for (i = 0; i < CHR_BANK; i++)
          {
-            unsigned const color = solid(((unsigned long)bank * CHR_BANK + i) / 16);
-            p[i] = (color >> (i >> 3 & 1) & 1) ? 0xFF : 0;
+            unsigned long const addr = (unsigned long)bank * CHR_BANK + i;
+            if (solid_tiles == 2)
+               p[i] = (unsigned char)chr_byte(addr);
+            else
+               p[i] = (solid(addr / 16) >> (i >> 3 & 1) & 1) ? 0xFF : 0;
          }
       }
    }
@@ -4423,6 +4432,484 @@ static void test_planes(void)
    own_code    = NULL;
 }
 
+/* ---- a VT369, and what others have of it ---- */
+
+static void keep(unsigned addr, unsigned at)
+{
+   op_abs(0xAD, addr);
+   op(0x85, at);
+}
+
+static void stay(void)
+{
+   unsigned const loop = CODE + pc;
+   op_abs(0x4C, loop);
+}
+
+/* RAM at $0800, what is at $1000, arithmetic, banks and nametables */
+static void chip_code(void)
+{
+   store(0x0910, 0x5A);
+   store(0x0110, 0x11);
+   keep(0x0910, 0x41);
+   keep(0x1910, 0x42);
+   store(0x4130, 0x34);                         /* $1234 * $5678 */
+   store(0x4131, 0x12);
+   store(0x4134, 0x78);
+   store(0x4135, 0x56);
+   keep(0x4130, 0x43);
+   keep(0x4131, 0x44);
+   keep(0x4132, 0x45);
+   keep(0x4133, 0x46);
+   store(0x4136, 0x00);                         /* / $1000 */
+   store(0x4137, 0x10);
+   keep(0x4131, 0x47);
+   keep(0x4132, 0x48);
+   keep(0x4134, 0x49);
+   store(0x4112, 5);
+   store(0x411C, 0x40);
+   keep(0x7FF0, 0x4A);
+   store(0x4160, 2);
+   keep(0x7FF0, 0x4B);
+   keep(0xFFF0, 0x4C);
+   store(0x4160, 0);
+   store(0x411C, 0);
+   store(0x6123, 0x99);
+   keep(0x6123, 0x4D);
+   store(0x3105, 0x77);
+   ppu_addr(0x2105);
+   op_abs(0xAD, 0x2007);
+   keep(0x2007, 0x4E);
+   stay();
+}
+
+/* How many laps there are in a frame, over 256 */
+static void speed_code(void)
+{
+   unsigned loop;
+   store(0x411C, mode);
+   op(0xA2, 0x00);
+   op(0x86, 0x50);
+   op(0x86, 0x51);
+   op_abs(0x2C, 0x2002);
+   op(0x10, 0xFB);
+   loop = pc;
+   op(0xE6, 0x50);
+   op(0xD0, 0x02);
+   op(0xE6, 0x51);
+   op_abs(0x2C, 0x2002);
+   op(0x10, 0);
+   code[pc - 1] = (unsigned char)(loop - pc);
+   op(0xA5, 0x51);
+   op(0x85, 0x41);
+   stay();
+}
+
+/* A program for the CPU that makes the sound: it counts interrupts by a timer at
+ * $4F00, and makes a square wave */
+static void sound_cpu_code(void)
+{
+   static const unsigned char program[] = {
+      0xA2, 0xFF, 0x9A,                         /* $1800: ldx #$FF; txs */
+      0xA9, 0xC0, 0x8D, 0x00, 0x21,             /* 1344 cycles */
+      0xA9, 0xFA, 0x8D, 0x01, 0x21,
+      0xA9, 0x00, 0x5A,                         /* highest byte of addresses */
+      0xA2, 0x01, 0xBF, 0xEF, 0x3F,             /* lda [$003FEF],x */
+      0x8D, 0x02, 0x1F,
+      0xA2, 0x21, 0x18, 0x62, 0x02, 0x1F,       /* adc to x */
+      0x8E, 0x03, 0x1F,
+      0xC2, 0x34, 0x8C, 0x04, 0x1F,             /* phx; ply */
+      0xA9, 0x03, 0x8D, 0x02, 0x21,
+      0x58, 0x4C, 0x2C, 0x18,                   /* wait */
+      0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+      0xEE, 0x00, 0x1F, 0xD0, 0x03, 0xEE, 0x01, 0x1F, /* $1840: count */
+      0xA5, 0x10, 0x18, 0x69, 0x04, 0x85, 0x10, /* change after each 32 */
+      0x29, 0x80, 0x4A, 0x8D, 0x00, 0x28,
+      0xA9, 0x00, 0x8D, 0x01, 0x28, 0x40 };
+   unsigned loop, at;
+   op(0xA2, 0x00);
+   loop = pc;
+   op_abs(0xBD, 0);
+   at = pc - 2;
+   op_abs(0x9D, 0x4800);
+   code[pc++] = 0xE8;
+   op(0xE0, sizeof(program));
+   op(0xD0, 0);
+   code[pc - 1] = (unsigned char)(loop - pc);
+   store(0x4FFC, 0x00);
+   store(0x4FFD, 0x18);
+   store(0x4FF8, 0x40);
+   store(0x4FF9, 0x18);
+   store(0x4F00, 0);
+   store(0x4F01, 0);
+   store(0x4162, 0x0D);
+   loop = CODE + pc;
+   code[at]     = (unsigned char)(loop + 5 * 5 + 3); /* the program is after this */
+   code[at + 1] = (unsigned char)((loop + 5 * 5 + 3) >> 8);
+   for (at = 0; at < 5; at++)
+      keep(0x4F00 + at, 0x41 + at);
+   op_abs(0x4C, loop);
+   memcpy(code + pc, program, sizeof(program));
+   pc += sizeof(program);
+}
+
+/* A picture of tile 'mode' and two sprites of tile 3. Colors tell which they are:
+ * those of sprites have a bit more. */
+static unsigned sprite_format;     /* 0: as on the NES; 1: 512 bytes; 2: large ones */
+
+static void picture369_code(void)
+{
+   unsigned loop, i;
+   ppu_addr(0x3C00);
+   for (i = 0; i < 2; i++)
+   {
+      op(0xA2, 0x00);
+      loop = pc;
+      code[pc++] = 0x8A;                        /* txa */
+      op_abs(0x8D, 0x2007);
+      op(0xA9, i ? 0x40 : 0x00);
+      op_abs(0x8D, 0x2007);
+      op(0xE8, 0xD0);
+      code[pc] = (unsigned char)(loop - pc - 1);
+      pc++;
+   }
+   for (i = 0; i < 4; i++)
+      fill(0x2000 + i * 0x100, 0x100, mode);
+   fill(0x23C0, 0x40, 0xE4);
+   op(0xA2, 0x00);                              /* sprites at $0600 */
+   loop = pc;
+   op(0xA9, 0xF0);
+   op_abs(0x9D, 0x0600);
+   op_abs(0x9D, 0x0700);
+   op(0xE8, 0xD0);
+   code[pc] = (unsigned char)(loop - pc - 1);
+   pc++;
+   for (i = 0; i < 2; i++)
+   {
+      static const unsigned char where[3][4] = { { 0, 1, 2, 3 }, { 0, 0x80, 0, 0x80 }, { 0, 1, 3, 7 } };
+      unsigned const from = 0x0600 + (sprite_format == 1 ? i : sprite_format ? i * 8 : i * 4);
+      store(from, i ? 188 : 68);
+      store(from + where[sprite_format][1], 3);
+      store(from + where[sprite_format][2] + (sprite_format == 1 ? 0x100 : 0),
+            i ? sprite_attr >> 8 : sprite_attr & 0xFF);
+      store(from + where[sprite_format][3] + (sprite_format == 1 ? 0x100 : 0), 48);
+      if (sprite_format == 2)
+      {
+         store(from + 2, 0);
+         store(from + 6, 0);
+      }
+   }
+   store(0x4201, 0x06);
+   loop = CODE + pc;
+   op_abs(0xAD, 0x2002);
+   op(0x10, 0xFB);
+   op(0x29, 0x40);
+   op(0x85, 0x41);                              /* a hit in the last frame */
+   store(0x2000, 0x00);
+   store(0x2005, 0x00);
+   store(0x2005, 0x00);
+   store(0x2001, 0x1E);
+   op_abs(0x4C, loop);
+}
+
+/* The color of a pixel, as it was written */
+static unsigned rgb15(unsigned long pixel)
+{
+   uint16_t n;
+   unsigned char bytes[2];
+   bytes[0] = (unsigned char)(pixel >> 8);
+   bytes[1] = (unsigned char)pixel;
+   memcpy(&n, bytes, 2);
+   return (n >> 1 & 0x7FE0) | (n & 0x1F);
+}
+
+static unsigned nibble(unsigned long addr, unsigned pixel)
+{
+   return chr_byte(addr + pixel / 2) >> (pixel & 1) * 4 & 15;
+}
+
+/* The upper part is a new kind of picture, whose color then changes, and unless mode
+ * is set the lower one has a sprite of the NES. */
+static void split369_code(void)
+{
+   unsigned loop, i, k;
+   ppu_addr(0x3F00);
+   for (i = 0; i < 0x20; i++)
+      store(0x2007, i & 3 ? 0x30 : 0x0F);
+   op(0xA2, 0x00);
+   op(0xA9, 0xF0);
+   loop = pc;
+   op_abs(0x9D, 0x0600);
+   op(0xE8, 0xD0);
+   code[pc] = (unsigned char)(loop - pc - 1);
+   pc++;
+   store(0x0600, 188);
+   store(0x0601, 3);
+   store(0x0602, 0);
+   store(0x0603, 48);
+   loop = CODE + pc;
+   op_abs(0x2C, 0x2002);
+   op(0x10, 0xFB);
+   store(0x2003, 0x00);
+   store(0x4014, 0x06);
+   store(0x201E, 0x04);
+   store(0x5000, 0x11);
+   store(0x2001, 0x10);
+   for (k = 0; k < 2; k++)
+   {
+      op(0xA0, k ? 2 : 12);
+      op(0xA2, 0x00);
+      op(0xCA, 0xD0);                           /* dex, bne */
+      op(0xFD, 0x88);                           /* dey */
+      op(0xD0, 0xFA);
+      if (!k)
+         store(0x5000, 0x22);
+      else if (!mode)
+         store(0x201E, 0x00);
+   }
+   op_abs(0x4C, loop);
+}
+
+/* Counts as fast as it can */
+static void count369_code(void)
+{
+   unsigned loop;
+   store(0x411C, 0x80);
+   loop = CODE + pc;
+   op(0xE6, 0x50);
+   op(0xD0, 0xFC);
+   op(0xE6, 0x51);
+   op_abs(0x4C, loop);
+}
+
+static void test_vt369(void)
+{
+#define VT_CASE(name, writes) { name, 256, 0, 16, 128, writes, { X, X, X, X }, { X, X, X, X, X, X, X, X }, 0, 0 }
+#define NONE   { { 0x4107, 0 } }
+#define MODE(c, d, e) { { 0x201C, c }, { 0x201D, d }, { 0x201E, e }, { 0x2020, 0x02 }, { 0x2021, 0 }, \
+      { 0x2022, 0x10 }, { 0x2023, 0 } }
+   static const case_t memory = VT_CASE("256: memory and arithmetic of a VT369", NONE);
+   static const case_t vt09   = VT_CASE("256: more RAM on a VT09", NONE);
+   static const case_t speed  = VT_CASE("256: a VT369 is three times as fast if asked", NONE);
+   static const case_t sound  = VT_CASE("256: the CPU for sound of a VT369", NONE);
+   static const case_t split  = VT_CASE("256: a picture of two kinds", NONE);
+   static const case_t color  = VT_CASE("256: a color changes within a picture", NONE);
+   static const case_t going  = VT_CASE("256: a state has parts of a cycle", NONE);
+   static const struct
+   {
+      case_t t;
+      unsigned format;        /* of sprites, as above */
+      unsigned attr;          /* of the first, and that of the second over 256 */
+      unsigned bg;            /* bytes in a line of a tile */
+      unsigned size, line, pixel; /* of a sprite: its bytes, those of a line, and which pixel is seen */
+      unsigned bits, pens;    /* bits of its pixels, and what is added to them */
+      int other_behind;
+   } pictures[] = {
+#define HALF 4
+      { VT_CASE("256: packed tiles of 16 colors", MODE(0x00, 0x00, 0x04)), 1, 0x2000, 4, 64, 8, HALF, 8, 0, 1 },
+      { VT_CASE("256: tiles of 256 colors", MODE(0x02, 0x00, 0x04)), 1, 0x2000, 8, 64, 8, HALF, 8, 0, 1 },
+      { VT_CASE("256: mirrored sprites", MODE(0x02, 0x00, 0x04)), 1, 0x6040, 8, 64, 8, 7 - HALF, 8, 0, 1 },
+      { VT_CASE("256: sprites of 16 by 16", MODE(0x02, 0x02, 0x04)), 1, 0x0202, 8, 128, 8, HALF, 4, 0x20, 0 },
+      { VT_CASE("256: with eight palettes", MODE(0x02, 0x0A, 0x04)), 1, 0x2121, 8, 128, 8, HALF, 4, 0x50, 0 },
+      { VT_CASE("256: sprites of 16 colors", MODE(0x12, 0x00, 0x04)), 1, 0x0101, 8, 32, 4, HALF, 4, 0x10, 0 },
+      { VT_CASE("256: sprites in the order of the NES", MODE(0x02, 0x00, 0x01)), 0, 0x2000, 8, 64, 8, HALF, 8, 0, 1 },
+      { VT_CASE("256: a picture of 512 by 480", MODE(0x04, 0x00, 0x04)), 2, 0x9595, 32, 256, 32, HALF * 2, 8, 0, 0 }
+#undef HALF
+   };
+#undef VT_CASE
+#undef MODE
+#undef NONE
+   static const unsigned char want[] = {
+      0x5A, 0x10 ^ 0x5A, 0x60, 0x00, 0x26, 0x06, 0x62, 0x00, 0x60, 5, 7, 1, 0x99, 0x77 };
+   unsigned long before[6];
+   size_t size = 0;
+   void *state = NULL;
+   unsigned i, k, count;
+   int ok;
+
+   console  = 10;
+   samples  = 0x1000;
+   own_code = chip_code;
+   ok       = play(&memory);
+   for (i = 0; i < sizeof(want); i++)
+   {
+      unsigned const expected = want[i];
+      if (ok && ram(0x41 + i) != expected)
+      {
+         printf("  $%02X is $%02X, not $%02X\n", 0x41 + i, ram(0x41 + i), expected);
+         ok = 0;
+      }
+   }
+   c.unload_game();
+   check(ok, memory.name);
+   samples = 0;
+
+   console = 8;
+   ok      = play(&vt09) && ram(0x41) == 0x5A && ram(0x42) == 0x5A;
+   c.unload_game();
+   check(ok, vt09.name);
+
+   console  = 10;
+   own_code = speed_code;
+   mode     = 0;
+   ok       = play(&speed) && ram(0x41) == 0x07;
+   c.unload_game();
+   mode     = 0x80;
+   ok       = ok && play(&speed) && ram(0x41) == 0x17;
+   c.unload_game();
+   check(ok, speed.name);
+
+   own_code = sound_cpu_code;
+   ok       = play(&sound);
+   quietest = 0x7FFF;
+   loudest  = -0x7FFF;
+   count    = ram(0x41) | ram(0x42) << 8;
+   for (i = 0; i < 20; i++)
+      c.run();
+   count = ((ram(0x41) | ram(0x42) << 8) - count) & 0xFFFF;
+   if (ok && (count < 20 * 266 - 20 || count > 20 * 266 + 20 || loudest - quietest < 0x400))
+   {
+      printf("  %u interrupts, sound from %d to %d\n", count, quietest, loudest);
+      ok = 0;
+   }
+   ok = ok && ram(0x43) == 1 && ram(0x44) == 0x22 && ram(0x45) == 0x22;
+   if (ok)
+   {
+      size  = c.serialize_size();
+      state = malloc(size);
+      ok    = state && c.serialize(state, size);
+   }
+   c.unload_game();
+   check(ok, sound.name);
+   own_code = chip_code;
+   ok       = ok && play(&memory) && c.unserialize(state, size);
+   c.run();
+   count = ram(0x41) | ram(0x42) << 8;
+   c.run();
+   count = ((ram(0x41) | ram(0x42) << 8) - count) & 0xFFFF;
+   c.unload_game();
+   free(state);
+   state = NULL;
+   check(ok && count > 250 && count < 280, "256: which goes on in a state");
+
+   own_code    = picture369_code;
+   solid_tiles = 2;
+   for (i = 0; i < sizeof(pictures) / sizeof(pictures[0]); i++)
+   {
+      ok            = 1;
+      sprite_format = pictures[i].format;
+      sprite_attr   = pictures[i].attr;
+      for (mode = 0x40; mode < 0x50 && ok; mode++)
+      {
+         unsigned const line_size = pictures[i].bg;
+         unsigned const step      = line_size == 32 ? 2 : 1;
+         unsigned long const tile = line_size * 8;
+         unsigned long sprite     = 0x10 * 0x2000L + 3 * pictures[i].size + 4 * pictures[i].line;
+         unsigned pen, expected[6];
+         int is_hit;
+         for (k = 0; k < 6; k++)
+         {
+            /* attributes at the spots are 2 and 3, and at the sprites 1 */
+            unsigned const attr      = (k >= 4) ? 1 : 2 + (k & 1);
+            unsigned long const addr = 2 * 0x2000L + (mode + attr * 256) * tile;
+            expected[k] = (line_size == 4) ? nibble(addr, 4) : chr_byte(addr + 4 * step);
+         }
+         if (pictures[i].bits == 4)
+            pen = nibble(sprite, pictures[i].pixel);
+         else
+            pen = chr_byte(sprite + pictures[i].pixel);
+         if (pen)
+            pen |= 0x4000 | pictures[i].pens;
+         is_hit = pen && expected[4];
+         if (pen)
+            expected[4] = pen;
+         if (pen && !(pictures[i].other_behind && expected[5]))
+            expected[5] = pen;
+         ok = play(&pictures[i].t);
+         for (k = 0; k < 6; k++)
+         {
+            if (ok && rgb15(pixels[k]) != expected[k])
+            {
+               printf("  tile $%02X: spot %u has $%04X, not $%04X\n", mode, k, rgb15(pixels[k]), expected[k]);
+               ok = 0;
+            }
+         }
+         if (ok && is_hit && !ram(0x41))
+         {
+            printf("  tile $%02X: no hit\n", mode);
+            ok = 0;
+         }
+         if (ok && i == 3 && !state)
+         {
+            size  = c.serialize_size();
+            state = malloc(size);
+            if (state && !c.serialize(state, size))
+               size = 0;
+            memcpy(before, pixels, sizeof(before));
+         }
+         c.unload_game();
+      }
+      check(ok, pictures[i].t.name);
+   }
+   own_code = chip_code;
+   ok       = state && size && play(&memory) && c.unserialize(state, size);
+   for (i = 0; ok && i < 3; i++)
+      c.run();
+   check(ok && !memcmp(before, pixels, sizeof(before)), "256: a state has such pictures");
+   c.unload_game();
+   free(state);
+
+   own_code    = split369_code;
+   solid_tiles = 1;
+   mode        = 1;
+   ok          = play(&color);
+   if (ok && (rgb15(pixels[0]) != 0x11 || rgb15(pixels[2]) != 0x22))
+   {
+      printf("  $%04X, then $%04X\n", rgb15(pixels[0]), rgb15(pixels[2]));
+      ok = 0;
+   }
+   c.unload_game();
+   check(ok, color.name);
+   mode = 0;
+   ok   = play(&split);
+   for (i = 0; i < 70; i++)
+      c.run();
+   if (ok && (rgb15(pixels[0]) != 0x11 || pixels[4] != pixels[0] || pixels[5] == pixels[3]))
+   {
+      printf("  $%04lX, $%04lX above and $%04lX, $%04lX below\n", pixels[0], pixels[4], pixels[3], pixels[5]);
+      ok = 0;
+   }
+   c.unload_game();
+   check(ok, split.name);
+
+   own_code = count369_code;
+   ok       = 1;
+   for (k = 0; k < 3 && ok; k++)
+   {
+      unsigned char *states;
+      ok     = play(&going);
+      size   = c.serialize_size();
+      states = (unsigned char *)malloc(size * 3);
+      for (i = 0; i < k; i++)
+         c.run();
+      ok = ok && states && c.serialize(states, size);
+      for (i = 0; i < 20; i++)
+         c.run();
+      ok = ok && c.serialize(states + size, size);
+      c.unload_game();
+      ok = ok && play(&going) && c.unserialize(states, size);
+      for (i = 0; i < 20; i++)
+         c.run();
+      ok = ok && c.serialize(states + size * 2, size) && !memcmp(states + size, states + size * 2, size);
+      c.unload_game();
+      free(states);
+   }
+   check(ok, going.name);
+   console     = 0;
+   solid_tiles = 0;
+   own_code    = NULL;
+}
+
 static void test_more_colors(void)
 {
    /* where the tiles are: 16 bytes each, or 32 with four planes */
@@ -4935,6 +5422,7 @@ int main(int argc, char **argv)
    test_console_chips();
    test_more_colors();
    test_planes();
+   test_vt369();
    test_boards_that_watch();
    test_counted_writes();
    test_dual();

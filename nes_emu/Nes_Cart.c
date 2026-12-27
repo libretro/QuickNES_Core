@@ -340,6 +340,11 @@ nes_err_t nes_cart_load_ines( nes_cart_t* cart, const void* data, size_t size, i
 			size - pos - prg_size - chr_size >= 0x400 )
 		samples_size = 0x400;
 	
+	/* the ROM in a VT369 */
+	if ( cart->console == 10 && (in [14] & 3) && nes_cart_mapper_code( cart ) != 408 &&
+			size - pos - prg_size - chr_size >= 0x1000 )
+		samples_size = 0x1000;
+	
 	/* a program that is loaded before the game */
 	if ( nes_cart_mapper_code( cart ) == 561 || nes_cart_mapper_code( cart ) == 562 )
 		samples_size = NES_MIN( size - pos - prg_size - chr_size, 0x2004 );

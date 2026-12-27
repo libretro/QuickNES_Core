@@ -63,6 +63,8 @@ void nes_core_init( nes_core_t* core )
 
 void nes_core_close( nes_core_t* core )
 {
+	free( core->vt.late );
+	core->vt.late = NULL;
 	core->cart = NULL;
 	nes_ppu_close_chr( &core->ppu );
 	DISABLE_RENDERING( core );
@@ -81,8 +83,19 @@ nes_err_t nes_core_open( nes_core_t* core, nes_cart_t const* new_cart )
 	core->vt.present = 0;
 	core->vt.video.mode   = 0;
 	core->vt.video.colors = 0;
+	core->vt.video.relative = 0;
+	core->vt.speed = 1;
 	if ( !nes_mapper_create( &core->mapper, new_cart, core ) )
 		return nes_unsupported_mapper;
+	
+	if ( core->vt.video.colors && new_cart->console >= nes_vt_console_vt09 &&
+			new_cart->console <= nes_vt_console_vt369 )
+	{
+		core->vt.late = (nes_vt369_t*) malloc( sizeof *core->vt.late );
+		if ( !core->vt.late )
+			return "Out of memory";
+		nes_vt369_begin_frame( core );
+	}
 	
 	core->ppu.registers_swapped = new_cart->vs.ppu >= nes_vs_2c05_1;
 	core->ppu.signature_mask = nes_vs_signature( new_cart->vs.ppu, &core->ppu.signature );
@@ -136,6 +149,15 @@ void nes_core_use_other_cpu( nes_core_t* core, int use )
 	if ( core->vt.present != use )
 	{
 		core->vt.present = use;
+		CPU_SET_END_TIME( core, CPU_TIME( core ) )
+	}
+}
+
+void nes_core_set_speed( nes_core_t* core, int speed )
+{
+	if ( core->vt.speed != speed )
+	{
+		core->vt.speed = speed;
 		CPU_SET_END_TIME( core, CPU_TIME( core ) )
 	}
 }
@@ -277,6 +299,8 @@ void nes_core_reset( nes_core_t* core, int full_reset, int erase_battery_ram )
 	else
 		nes_apu_soft_reset( &core->apu );
 	
+	if ( core->vt.late )
+		nes_vt369_reset( core, full_reset );
 	nes_mapper_reset( &core->mapper, full_reset );
 	
 	core->cpu.r.pc = core->mapper.start ? core->mapper.start : read_vector( core, 0xFFFC );
@@ -594,6 +618,8 @@ static void write_ram_cheats( nes_core_t* core )
 static void begin_frame( nes_core_t* core )
 {
 	core->joypad_read_count = 0;
+	if ( core->vt.late )
+		nes_vt369_begin_frame( core );
 	if ( core->cheat_count )
 		write_ram_cheats( core );
 	

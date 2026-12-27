@@ -108,6 +108,7 @@ size_t nes_core_save_state( nes_core_t* core, void* out, size_t out_size )
 			(flash_size ? header_size + flash_size : 0) +
 			(core->extra_ram_size ? header_size + core->extra_ram_size : 0) +
 			(core->disk_sound.present ? header_size + fds_apu_state_size : 0) +
+			(core->vt.late ? header_size + nes_vt369_state_size( core ) : 0) +
 			header_size;
 	
 	uint8_t* p = (uint8_t*) out;
@@ -195,6 +196,9 @@ size_t nes_core_save_state( nes_core_t* core, void* out, size_t out_size )
 		p += fds_apu_state_size;
 	}
 	
+	if ( core->vt.late )
+		PUT_BLOCK( p, NES_LATE_CHIP_TAG, &core->vt.late->s, nes_vt369_state_size( core ) )
+	
 	PUT_HEADER( p, NES_GROUP_END_TAG, 0 )
 	
 	return total;
@@ -218,6 +222,7 @@ typedef struct state_blocks
 	const uint8_t* sram;      size_t sram_size;
 	const uint8_t* flash;     size_t flash_size;
 	const uint8_t* extra;     size_t extra_size;
+	const uint8_t* late;      size_t late_size;
 	const uint8_t* disk_sound; /* fds_apu_state_size of them, or NULL */
 } state_blocks_t;
 
@@ -293,6 +298,8 @@ static nes_err_t find_blocks( state_blocks_t* b, const uint8_t* in, size_t size 
 		case NES_SRAM_TAG:         b->sram = data;    b->sram_size = block_size;    break;
 		case NES_FLASH_TAG:        b->flash = data;   b->flash_size = block_size;   break;
 		case NES_EXTRA_RAM_TAG:    b->extra = data;   b->extra_size = block_size;   break;
+		
+		case NES_LATE_CHIP_TAG:    b->late = data;    b->late_size = block_size;    break;
 		
 		case NES_DISK_SOUND_TAG:
 			if ( block_size >= fds_apu_state_size )
@@ -422,6 +429,16 @@ nes_err_t nes_core_load_state( nes_core_t* core, const void* in, size_t size )
 			nes_fds_apu_load_state( &core->disk_sound.apu, b.disk_sound );
 		else
 			nes_fds_apu_reset( &core->disk_sound.apu );
+	}
+	
+	if ( core->vt.late )
+	{
+		size_t const late_size = nes_vt369_state_size( core );
+		if ( b.late )
+			GET_MEM( &core->vt.late->s, late_size, b.late, b.late_size )
+		else
+			memset( &core->vt.late->s, 0, late_size );
+		nes_vt369_state_loaded( core );
 	}
 	
 	if ( b.mapper ) /* restore last since it might reconfigure things */

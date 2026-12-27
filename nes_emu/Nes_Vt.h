@@ -37,6 +37,7 @@ typedef struct nes_vt_video
 	int vram_bank;  /* what $2007 uses */
 	int32_t mask;   /* bits of an address that are the chip's own */
 	int32_t outer;  /* what the others are */
+	int32_t relative; /* added to that, on a VT369 */
 	int32_t pages [2] [8]; /* banks of 1K, or 2K with four planes; then those to which
 	                          the bank of a tile is added */
 } nes_vt_video_t;
@@ -52,12 +53,15 @@ ptrdiff_t nes_vt_chr_offset( struct nes_ppu const*, unsigned addr );
 enum { nes_vt_first_color = 512 };
 enum { nes_vt_color_count = 0x1000 };
 
-/* RGB of all of them. They differ between consoles. */
+/* Those of a VT369 that has 15 bits are negative: this added to the RGB */
+enum { nes_vt_first_rgb = -0x8000 };
+
+/* RGB of all of the 12-bit ones. They differ between consoles. */
 void nes_vt_colors( int console, uint8_t* out );
 
 /* A gray of the NES about as bright, for those that aren't of it */
 #define NES_VT_NEAREST( color ) \
-	(((color) < nes_vt_first_color) ? (color) & 0x1FF : \
+	(((color) >= 0 && (color) < nes_vt_first_color) ? (color) : \
 	((color) & 0xC0) == 0xC0 ? 0x30 : ((color) & 0x80) ? 0x10 : 0x0F)
 
 #endif

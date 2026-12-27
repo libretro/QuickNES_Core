@@ -72,6 +72,7 @@ it doesn't affect the file format at all. */
 #define NES_FLASH_TAG        NES_TAG('F','L','S','H')
 #define NES_EXTRA_RAM_TAG    NES_TAG('X','R','A','M')
 #define NES_DISK_SOUND_TAG   NES_TAG('F','D','S','A')
+#define NES_LATE_CHIP_TAG    NES_TAG('V','T','3','6')
 
 #define CPU_STATE_TAG NES_TAG('C','P','U','R')
 

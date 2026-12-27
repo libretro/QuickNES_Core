@@ -28,11 +28,27 @@ void nes_vt_capture_palette( nes_ppu_t* ppu )
 	short colors [colors_used];
 	int used, i;
 	
+	if ( ppu->emu->vt.video.mode & nes_vt369_mode )
+	{
+		nes_vt369_capture_palette( ppu );
+		return;
+	}
+	
 	for ( i = 0; i < colors_used; i++ )
 	{
 		int const addr = (i & opaque) ? i : 0;
 		int const low  = (addr < 0x20) ? ppu->st.palette [addr] : high [addr - 0x20];
-		if ( ppu->emu->vt.video.mode & nes_vt_new_colors )
+		uint8_t rgb [2] = { 0, 0 };
+		if ( nes_vt369_has_all( ppu->emu ) )
+		{
+			/* its palette has 8 bits */
+			rgb [0] = ppu->emu->vt.late->s.colors [0x300 + addr];
+			rgb [1] = ppu->emu->vt.late->s.colors [0x380 + addr];
+		}
+		if ( (ppu->emu->vt.video.mode & nes_vt_new_colors) && nes_vt369_has_all( ppu->emu ) )
+			colors [i] = (short) (nes_vt_first_rgb +
+					(retro_get_unaligned_16le( rgb ) & 0x7FFF));
+		else if ( ppu->emu->vt.video.mode & nes_vt_new_colors )
 			colors [i] = (short) (nes_vt_first_color + ((high [0x60 + addr] & 0x3F) << 6 | (low & 0x3F)));
 		else
 			colors [i] = (short) ((low & mono) | emph);
@@ -74,7 +90,7 @@ static int32_t tile_offset( nes_ppu_t const* ppu, unsigned addr, int bank, int p
 	offset = offset << 10 | (addr & 0x3F0);
 	if ( planes )
 		offset <<= 1;
-	offset = (offset & v->mask) | v->outer;
+	offset = ((offset & v->mask) | v->outer) + v->relative;
 	return (offset < size) ? offset : offset % size;
 }
 
@@ -355,6 +371,12 @@ void nes_vt_draw_scanlines( nes_ppu_t* ppu, int start, int count, int mode )
 	
 	if ( (mode & bg_mask) && !start )
 		memset( ppu->sprite_scanlines, 64 - ppu->sprite_limit, sizeof ppu->sprite_scanlines );
+	
+	if ( ppu->emu->vt.video.mode & nes_vt369_mode )
+	{
+		nes_vt369_draw_scanlines( ppu, start, count, mode );
+		return;
+	}
 	
 	if ( shown && ppu->any_tiles_modified && ppu->chr_is_writable )
 	{

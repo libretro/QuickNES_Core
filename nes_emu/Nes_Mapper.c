@@ -21765,6 +21765,7 @@ enum { /* in cpu */
 	vt_middle     = 10,
 	vt_control    = 11,
 	vt_port       = 15,
+	vt_prg_6000   = 0x12, /* on a VT369, if $411C has it */
 	vt_scrambling = 0x1C,
 	vt_port_270   = 0x2C,
 	vt_serial     = 0x38, /* its directions, then its lines */
@@ -21868,10 +21869,26 @@ static void vt_map_prg( nes_mapper_t* m )
 	int const swap    = (s->cpu [vt_mode] & 0x40) << 8;
 	int mask;
 	int outer = vt_outer_bank( m, &mask );
+	int const is_vt369 = nes_vt369_has_all( m->emu );
+	int const relative = is_vt369 ? m->emu->vt.late->relative >> 13 : 0;
 	if ( mask == 0xF3FF )
 		outer |= (s->cpu [vt_outer] & 0x40) << 5;
 	
-#define VT_PRG( n ) (((block | ((n) & bits)) & mask) | outer)
+#define VT_PRG( n ) (((((block | ((n) & bits)) & mask) | outer) + relative) % (m->cart->prg_size >> bank_8k))
+	if ( is_vt369 )
+	{
+		int const other = s->cpu [vt_scrambling];
+		nes_core_set_speed( m->emu, (other & 0x80) ? 3 : 1 );
+		if ( other & 0x40 )
+		{
+			nes_core_enable_prg_6000( m->emu );
+			set_prg_bank( m, 0x6000, bank_8k, VT_PRG( s->cpu [vt_prg_6000] ) );
+		}
+		else
+		{
+			ENABLE_SRAM( m, 1, 0 );
+		}
+	}
 	if ( nes_cart_mapper_code( m->cart ) == 408 && (control & 0x30) == 0x20 )
 	{
 		/* an MMC1 */
@@ -21920,8 +21937,16 @@ static void vt_set_video( nes_mapper_t* m, int block, int bits, int mask, int ou
 		mode &= ~nes_vt_wide_bus;
 	if ( !(mode & ~(nes_vt_wide_sprites | nes_vt_wide_bus)) )
 		mode = 0; /* they do nothing on their own */
+	if ( nes_vt369_has_all( m->emu ) )
+	{
+		v->relative = m->emu->vt.late->relative;
+		if ( s->ppu [14] )
+			mode |= nes_vt369_mode;
+	}
 	if ( v->mode != mode )
 	{
+		if ( (v->mode ^ mode) & nes_vt369_mode )
+			nes_vt369_change_pictures( m->emu );
 		v->mode = mode;
 		m->emu->ppu.palette_changed = 0x18;
 	}
@@ -21953,6 +21978,7 @@ static void vt_map_chr( nes_mapper_t* m )
 			(s->ppu [vt_chr_mask] & ~bits);
 	int mask;
 	int outer = vt_outer_bank( m, &mask );
+	int relative;
 	int i;
 	if ( s->cpu [vt_mirroring] & 1 )
 		mirror_horiz( m );
@@ -21972,8 +21998,9 @@ static void vt_map_chr( nes_mapper_t* m )
 	vt_set_video( m, block, bits, mask, outer );
 	mask   = mask << 3 | 7;
 	outer *= 8;
+	relative = m->emu->vt.video.relative >> bank_1k;
 	/* the RAM of some comes after the ROM */
-#define VT_CHR( n ) ((((block | ((n) & bits)) & mask) | outer) % (m->cart->chr_size >> bank_1k))
+#define VT_CHR( n ) (((((block | ((n) & bits)) & mask) | outer) + relative) % (m->cart->chr_size >> bank_1k))
 	for ( i = 0; i < 4; i++ )
 	{
 		int const bank = s->ppu [vt_chr_2k + (i >> 1)];
@@ -22040,6 +22067,11 @@ static nes_time_t vt_next_irq( nes_mapper_t* m, nes_time_t present )
 static void vt_end_frame( nes_mapper_t* m, nes_time_t time )
 {
 	vt_run_until( m, time );
+	if ( nes_vt369_has_all( m->emu ) )
+	{
+		nes_vt369_run_until( m->emu, time );
+		m->emu->vt.late->time -= time;
+	}
 	m->u.vt.last_time   -= time;
 	m->u.mmc3.next_time = mmc3_first_scanline;
 }
@@ -22240,6 +22272,8 @@ static int vt_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_addr_t ad
 	vt_state_t* const s = &m->u.vt.s;
 	int const mapper    = nes_cart_mapper_code( m->cart );
 	int n;
+	if ( nes_vt369_has_all( m->emu ) && nes_vt369_write_io( m->emu, time, addr, data ) )
+		return 1;
 	if ( addr >= 0x4800 )
 		return 0;
 	vt_run_until( m, time );
@@ -22318,6 +22352,12 @@ static int vt_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_addr_t ad
 static int vt_read( nes_mapper_t* m, nes_time_t time, nes_addr_t addr )
 {
 	vt_state_t const* const s = &m->u.vt.s;
+	if ( nes_vt369_has_all( m->emu ) )
+	{
+		int const result = nes_vt369_read_io( m->emu, time, addr );
+		if ( result >= 0 )
+			return result;
+	}
 	switch ( addr )
 	{
 	case 0x4015:
@@ -22362,6 +22402,11 @@ static void vt_reset_state( nes_mapper_t* m )
 		h->s.cpu [vt_scrambling] = 0x40;
 	INTERCEPT_WRITES( m, 0x4000, 0x0800 );
 	INTERCEPT_READS( m, 0x4000, 0x0800 );
+	if ( nes_vt369_has_all( m->emu ) )
+	{
+		INTERCEPT_WRITES( m, 0x4000, 0x1800 );
+		INTERCEPT_READS( m, 0x4000, 0x1800 );
+	}
 }
 
 static void vt_save_state( nes_mapper_t* m, uint8_t* out )
@@ -22418,6 +22463,16 @@ static void vt_init( nes_mapper_t* m )
 	m->a12_clocked       = mmc3_a12_clocked;
 	m->save_state        = vt_save_state;
 	m->read_state        = vt_read_state;
+	if ( m->cart->console == nes_vt_console_vt369 )
+	{
+		/* what its CPU for sound plays */
+		memset( &m->emu->adpcm, 0, sizeof m->emu->adpcm );
+		blip_synth_init( &m->emu->adpcm.synth, BLIP_GOOD_QUALITY );
+		blip_synth_volume( &m->emu->adpcm.synth, BLIP_Q30_ONE / 4, 1 );
+		m->channel_count   = 1;
+		m->set_channel_buf = mapper594_set_channel_buf;
+		m->set_treble      = mapper594_set_treble;
+	}
 }
 
 /* Boards on which reads do something, opcodes included */

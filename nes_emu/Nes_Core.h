@@ -12,6 +12,7 @@
 #include "Nes_Mapper.h"
 #include "Nes_Cart.h"
 #include "Nes_Vt.h"
+#include "Nes_Vt369.h"
 
 enum { nes_core_sram_size = 0x2000 };
 enum { nes_core_open_bus_size = 0x4000 };
@@ -154,6 +155,8 @@ typedef struct nes_core
 		nes_addr_t bus;           /* address of the last read or write */
 		int32_t writes;           /* how many there were, until a mapper takes them */
 		nes_vt_video_t video;
+		nes_vt369_t* late;        /* what those from the VT09 on have, or NULL */
+		int speed;                /* cycles of the CPU in one of the usual ones */
 	} vt;
 	
 	/* The four switches of the board of 105, from bit 0 */
@@ -205,6 +208,9 @@ void nes_core_take_cycles( nes_core_t*, int count );
 instruction on */
 void nes_core_use_other_cpu( nes_core_t*, int use );
 void nes_core_event_changed( nes_core_t* );
+
+/* How many times faster than usual that CPU is, from the next instruction on */
+void nes_core_set_speed( nes_core_t*, int speed );
 
 /* CPU access to I/O registers at 0x4000-0x5FFF */
 int nes_core_read_io( nes_core_t*, nes_addr_t );

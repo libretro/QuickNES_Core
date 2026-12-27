@@ -1155,7 +1155,16 @@ static const nes_emu_rgb_t *frame_color(int color)
 {
    static nes_emu_rgb_t others[nes_vt_color_count];
    static int others_of = -1;
+   static nes_emu_rgb_t rgb;
    int console;
+   if (color < 0)
+   {
+      color    -= nes_vt_first_rgb;
+      rgb.red   = (uint8_t)((color >> 10 << 3) | (color >> 12));
+      rgb.green = (uint8_t)((color >> 5 & 31) * 0x21 >> 2);
+      rgb.blue  = (uint8_t)((color & 31) * 0x21 >> 2);
+      return &rgb;
+   }
    if (color < nes_emu_color_table_size)
       return &current_nes_colors[color];
    console = nes_emu_cart(emu)->console;
@@ -1839,6 +1848,30 @@ static INLINE void convert_frame(const nes_emu_frame_t *frame, palette_cache_t *
    }
 }
 
+/* Lines of a VT369 that can have more colors than a frame */
+static void convert_rgb_lines(const nes_vt369_t *chip, uint16_t *out, unsigned pitch)
+{
+   const unsigned left  = use_overscan_h ? 0 : 8;
+   const unsigned top   = use_overscan_v ? 0 : 8;
+   const unsigned width = nes_emu_image_width - left * 2;
+   unsigned y, x;
+   for (y = top; y < nes_emu_image_height - top; y++, out += pitch)
+   {
+      const uint16_t *const in = chip->rgb[y] + left;
+      if (!chip->has_rgb[y])
+         continue;
+      for (x = 0; x < width; x++)
+      {
+         const unsigned n = in[x];
+#if defined(ABGR1555)
+         out[x] = (uint16_t)((n >> 10) | (n & 0x3e0) | (n & 0x1f) << 10);
+#else
+         out[x] = (uint16_t)((n & 0x7fe0) << 1 | (n >> 4 & 0x20) | (n & 0x1f));
+#endif
+      }
+   }
+}
+
 static void video_present(const nes_emu_frame_t *frame)
 {
    const unsigned left    = use_overscan_h ? 0 : 8;
@@ -1856,6 +1889,8 @@ static void video_present(const nes_emu_frame_t *frame)
    }
 
    convert_frame(frame, &palette_caches[0], first, nes_emu_image_width);
+   if (emu->emu.vt.late)
+      convert_rgb_lines(emu->emu.vt.late, first, nes_emu_image_width);
 
    if (emu->emu.gun_port && gun_has_crosshair)
       draw_crosshair(first, nes_emu_image_width * sizeof(uint16_t), sizeof(uint16_t), 1);

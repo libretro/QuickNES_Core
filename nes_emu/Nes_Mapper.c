@@ -700,10 +700,13 @@ enum { mmc5_regs_addr = 0x5100 };
 #define MMC5_RAM_WRITE_PROTECTED( s ) \
 	(!((s)->s.ram_protect1 == 2 && (s)->s.ram_protect2 == 1))
 
+/* The MMC5 sees a line begin at its fourth dot, by what the PPU reads */
+enum { mmc5_first_scanline = 341 * 21 + 9 };
+
 /* CPU time at which the scanline IRQ counter reaches compare scanline 'sl'.
 NO_IRQ for compares that never occur within visible rendering. */
 #define MMC5_IRQ_COMPARE_TIME( sl ) \
-	(((sl) && (sl) < 240) ? (341 * 21 + 128 + ((sl) * 341)) / 3 : NO_IRQ)
+	(((sl) && (sl) < 240) ? (mmc5_first_scanline + (sl) * 341) / 3 : NO_IRQ)
 
 #define MMC5_EXRAM( m )     ((m)->emu->ppu.nt_ram + 0x800)
 #define MMC5_FILL_PAGE( m ) ((m)->emu->ppu.nt_ram + 0xC00)
@@ -1021,7 +1024,7 @@ static int mmc5_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_addr_t 
 		s->irq_time = NO_IRQ;
 		if ( data && data < 240 )
 		{
-			s->irq_time = (341 * 21 + 128 + (data * 341)) / 3;
+			s->irq_time = MMC5_IRQ_COMPARE_TIME( data );
 			if ( s->irq_time < time )
 				s->irq_time = NO_IRQ;
 		}
@@ -1092,8 +1095,8 @@ static int mmc5_read( nes_mapper_t* m, nes_time_t time, nes_addr_t addr )
 		
 		/* Mapper time is in CPU cycles; a PPU scanline is 341/3 cycles and
 		visible rendering starts after the 21 pre-render/vblank lines. */
-		enum { frame_start = (341 * 21 + 128) / 3 };
-		enum { frame_end   = (341 * 21 + 128 + 240 * 341) / 3 };
+		enum { frame_start = mmc5_first_scanline / 3 };
+		enum { frame_end   = (mmc5_first_scanline + 240 * 341) / 3 };
 		if ( PPU_ENABLED( m ) && time >= frame_start && time < frame_end )
 			status |= 0x40; /* in frame */
 		

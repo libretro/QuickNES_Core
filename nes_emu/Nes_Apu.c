@@ -358,7 +358,7 @@ static void dmc_reset( nes_dmc_t* dmc )
 	dmc->irq_flag = 0;
 	dmc->irq_enabled = 0;
 	
-	dmc->osc.delay = 0;
+	dmc->osc.delay = 1; /* on the same cycles of the divider by two as the frame counter */
 	dmc->osc.last_amp = 0;
 	dmc->period = 0x1ac;
 }
@@ -769,6 +769,7 @@ void nes_apu_soft_reset( nes_apu_t* apu )
 	apu->last_time = 0;
 	apu->last_dmc_time = 0;
 	apu->frame_delay = 1;
+	apu->dmc.osc.delay |= 1;
 	nes_apu_write_register( apu, 0, 0x4015, 0x00 );
 	start_frame_counter( apu, apu->frame_mode );
 	apu->irq_flag = 0;

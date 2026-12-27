@@ -41,8 +41,11 @@ static int read_dmc( void* data, nes_addr_t addr )
 {
 	nes_core_t* core = (nes_core_t*) data;
 	int result = *nes_cpu_get_code( &core->cpu, addr );
+	int const cycles = core->sample_dma [0] ? core->sample_dma [0] : 4;
+	core->sample_dma [0] = core->sample_dma [1];
+	core->sample_dma [1] = 0;
 	/* DMC reads steal CPU time */
-	CPU_ADJUST_TIME( core, 4 )
+	CPU_ADJUST_TIME( core, cycles )
 	return result;
 }
 
@@ -182,9 +185,34 @@ static void sprite_dma_time( nes_core_t* core )
 	nes_time_t const present = core->clock_ - core->cpu_time_offset;
 	nes_time_t const irq_time = core->cpu.irq_time;
 	
+	/* The DMC reads as well, up to two bytes. One that was wanted before this
+	goes first, and takes a cycle less if that was on the write to 0x4014. The
+	rest find the CPU halted already, so they take two, or else one or three
+	near the end. */
+	nes_dmc_t const* const dmc = &core->apu.dmc;
+	nes_time_t wanted = nes_apu_next_dmc_read_time( &core->apu ) - core->clock_ + 1;
+	int const before = wanted >= 0 ? 0 : wanted == -1 ? 3 : 4;
+	
 	/* It starts on an even cycle of the divider that the APU has as well */
-	int const wait = ~(core->clock_ ^ core->apu.last_time ^ core->apu.frame_delay) & 1;
+	int const wait = ~(core->clock_ ^ core->apu.last_time ^ core->apu.frame_delay ^ before) & 1;
 	int const cycles = 513 + wait;
+	int end = cycles;
+	int i;
+	for ( i = 0; i < 2 && wanted < end; i++ )
+	{
+		int taken = before;
+		if ( wanted < 0 )
+			wanted -= before;
+		else
+		{
+			taken = wanted == end - 3 ? 1 : wanted == end - 1 ? 3 : 2;
+			end += taken;
+		}
+		core->sample_dma [i] = (uint8_t) taken;
+		if ( dmc->osc.length_counter == 1 && !(dmc->osc.regs [0] & 0x40) )
+			break;
+		wanted += dmc->period * 8;
+	}
 	
 	CPU_ADJUST_TIME( core, cycles )
 	
@@ -235,6 +263,13 @@ void nes_core_write_io( nes_core_t* core, nes_addr_t addr, int data )
 	/* apu */
 	if ( (unsigned) (addr - NES_APU_START_ADDR) <= NES_APU_END_ADDR - NES_APU_START_ADDR )
 	{
+		if ( addr == 0x4015 && (data & 0x10) )
+		{
+			/* the first byte of a sample is read at once, in a cycle less */
+			nes_apu_run_until_( &core->apu, core->clock_ );
+			if ( !core->apu.dmc.osc.length_counter && !core->apu.dmc.buf_full )
+				core->sample_dma [0] = 3;
+		}
 		nes_apu_write_register( &core->apu, core->clock_, addr, data );
 		/* a DMC start changes when its next memory read steals CPU time */
 		if ( addr == 0x4010 || (addr == 0x4015 && (data & 0x10)) )
@@ -656,6 +691,8 @@ static void begin_frame( nes_core_t* core )
 	core->cpu_time_offset = nes_ppu_begin_frame( &core->ppu, core->nes.timestamp ) - 1;
 	core->ppu_2002_time = 0;
 	core->clock_ = core->cpu_time_offset;
+	core->sample_dma [0] = 0;
+	core->sample_dma [1] = 0;
 }
 
 static nes_time_t end_frame( nes_core_t* core, nes_time_t present )

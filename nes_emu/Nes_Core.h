@@ -169,6 +169,9 @@ typedef struct nes_core
 		int is_second;
 		nes_frame_run_t run;
 	} dual;
+	
+	/* What the next two reads of the DMC cost the CPU, 0 for the usual */
+	uint8_t sample_dma [2];
 } nes_core_t;
 
 /* An EEPROM is there if a board also has the usual 8K */

@@ -938,10 +938,21 @@ void nes_apu_end_frame( nes_apu_t* apu, nes_time_t end_time )
 
 void nes_apu_write_register( nes_apu_t* apu, nes_time_t time, nes_addr_t addr, int data )
 {
+	int counted = 0;
+	
 	/* Ignore addresses outside range */
 	if ( addr < NES_APU_START_ADDR || NES_APU_END_ADDR < addr )
 		return;
 	
+	if ( addr < 0x4010 && (addr & 3) == 3 && apu->last_time + apu->frame_delay < time )
+	{
+		/* the length counter isn't loaded in the cycle it counts in */
+		nes_osc_t const* osc = apu->oscs [(addr - NES_APU_START_ADDR) >> 2];
+		nes_apu_run_until_( apu, time - 1 );
+		counted = osc->length_counter;
+		nes_apu_run_until_( apu, time );
+		counted -= osc->length_counter;
+	}
 	nes_apu_run_until_( apu, time );
 	
 	if ( addr < 0x4014 )
@@ -962,7 +973,7 @@ void nes_apu_write_register( nes_apu_t* apu, nes_time_t time, nes_addr_t addr, i
 		else if ( reg == 3 )
 		{
 			/* load length counter */
-			if ( (apu->osc_enables >> osc_index) & 1 )
+			if ( ((apu->osc_enables >> osc_index) & 1) && !counted )
 				osc->length_counter = length_table [(data >> 3) & 0x1f];
 			
 			/* reset square phase */

@@ -45,7 +45,8 @@ void nes_fme7_apu_init( nes_fme7_apu_t* apu )
 	blip_synth_init( &apu->synth, BLIP_GOOD_QUALITY );
 	for ( i = 0; i < fme7_osc_count; i++ )
 		apu->oscs [i].output = NULL;
-	blip_synth_volume( &apu->synth, 2125114, 1 ); /* 0.38/192, Q30 */
+	/* at 12 it's 1.3 dB below a square of the APU, as was measured */
+	blip_synth_volume( &apu->synth, 1509949, 1 ); /* 0.27/192, Q30 */
 	nes_fme7_apu_reset( apu );
 }
 

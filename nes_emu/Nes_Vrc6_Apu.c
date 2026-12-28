@@ -38,8 +38,8 @@ void nes_vrc6_apu_init( nes_vrc6_apu_t* apu )
 	blip_synth_init( &apu->square_synth, BLIP_GOOD_QUALITY );
 	for ( i = 0; i < vrc6_osc_count; i++ )
 		apu->oscs [i].output = NULL;
-	blip_synth_volume( &apu->saw_synth,    6698764, 1 ); /* 0.0967*2/31,     Q30 */
-	blip_synth_volume( &apu->square_synth, 6922056, 1 ); /* 0.0967*2*0.5/15, Q30 */
+	blip_synth_volume( &apu->saw_synth,    7287580, 1 ); /* 0.1052*2/31,     Q30 */
+	blip_synth_volume( &apu->square_synth, 7530500, 1 ); /* 0.1052*2*0.5/15, Q30 */
 	nes_vrc6_apu_reset( apu );
 }
 

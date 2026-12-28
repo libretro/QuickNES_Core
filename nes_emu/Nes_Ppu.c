@@ -1333,7 +1333,7 @@ ppu_time_t nes_ppu_end_frame( nes_ppu_t* ppu, nes_time_t end_time )
 		ppu->st.vram_addr = (uint16_t) a;
 	}
 	
-	if ( ppu->st.w2001 & 0x10 )
+	if ( ppu->st.w2001 & 0x18 )
 		ppu->st.w2003 = 0;
 	
 	SUSPEND_RENDERING( ppu )

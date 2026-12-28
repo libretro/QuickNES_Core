@@ -10,13 +10,16 @@
 
 struct nes_apu;
 
-/* Shapes the triangle/noise/DMC mix through the 2A03's non-linear DAC curve */
+/* Shapes the triangle/noise/DMC mix through the 2A03's non-linear DAC curve. With
+nes_buffer_t, 'prev' is what both DACs give, and 'squares' is for the other one. */
 typedef struct nes_nonlinearizer
 {
 	struct nes_apu* apu;
 	int32_t accum;
 	int32_t prev;
+	int32_t squares;
 	int32_t extra_accum;
+	int32_t extra_squares;
 	int32_t extra_prev;
 	int extra_valid; /* see Blip_Buffer.h */
 	int enabled;
@@ -27,8 +30,10 @@ typedef struct nes_buffer
 {
 	multi_buffer_t base;
 	nes_nonlinearizer_t nonlin;
-	blip_buffer_t buf; /* squares and other sound chips */
+	blip_buffer_t buf; /* squares */
 	blip_buffer_t tnd; /* triangle, noise and DMC */
+	blip_buffer_t ext; /* other sound chips, if there are any */
+	int uses_ext;
 } nes_buffer_t;
 
 void nes_buffer_init( nes_buffer_t* );

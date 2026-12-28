@@ -670,14 +670,14 @@ void nes_apu_treble_eq( nes_apu_t* apu, const blip_eq_t* eq )
 /* Volumes are exact Q30 fixed-point constants (BLIP_Q30_ONE == 1.0), equal
 to round(volume * 2^30) of the original double expressions. */
 
-void nes_apu_enable_nonlinear( nes_apu_t* apu )
+void nes_apu_enable_nonlinear( nes_apu_t* apu, int squares )
 {
 	apu->dmc.nonlinear = 1;
-	blip_synth_volume( &apu->square_synth,   8068874, 1 ); /* 1.3*0.25751258/0.742467605*0.25/15 */
+	blip_synth_volume( &apu->square_synth, squares ? 365 * 0x8000L : 8068874, 1 );
 	
-	blip_synth_volume( &apu->triangle.synth, 5740798, 1 ); /* 3 * (0.48/202*0.75) */
-	blip_synth_volume( &apu->noise.synth,    3827199, 1 ); /* 2 * (0.48/202*0.75) */
-	blip_synth_volume( &apu->dmc.synth,      1913599, 1 ); /*     (0.48/202*0.75) */
+	blip_synth_volume( &apu->triangle.synth, nes_apu_triangle_unit, 1 );
+	blip_synth_volume( &apu->noise.synth,    111 * 0x8000L, 1 ); /* 165 * 8227 / 12241 */
+	blip_synth_volume( &apu->dmc.synth,       60 * 0x8000L, 1 ); /* 165 * 8227 / 22638 */
 	
 	apu->square1.env.osc.last_amp = 0;
 	apu->square2.env.osc.last_amp = 0;

@@ -148,7 +148,12 @@ void nes_apu_load_state( nes_apu_t*, apu_state_t const* );
 void nes_apu_volume( nes_apu_t* );
 
 /* Set volumes for output through the non-linear mixer */
-void nes_apu_enable_nonlinear( nes_apu_t* );
+/* What a step of the triangle then adds in the buffer */
+enum { nes_apu_triangle_unit = 165 * 0x8000 };
+
+/* Levels as nes_nonlin_table.h has them, for the triangle, noise and DMC, and with
+'squares' set for those as well */
+void nes_apu_enable_nonlinear( nes_apu_t*, int squares );
 
 /* Set treble equalization */
 void nes_apu_treble_eq( nes_apu_t*, const blip_eq_t* );

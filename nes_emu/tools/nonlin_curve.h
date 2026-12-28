@@ -1,9 +1,14 @@
-/* The Nes_Nonlinearizer DAC curve in exact 64-bit integer arithmetic, shared
- * by gen_nes_nonlin_table.c and verify_nes_nonlin_table.c.
+/* The curves of the 2A03's two DACs in exact 64-bit integer arithmetic, shared by
+ * gen_nes_nonlin_table.c and verify_nes_nonlin_table.c.
  *
- *   d = gain * 163.67 / (24329/n + 100),  n = 202*j/(range-1),
- *   gain = 32767 * 1.3,  range = table_size * 3/4
- * =>  d = 32767*13*16367*202*j / (1000 * (24329*(range-1) + 20200*j))
+ *   squares:                   95.88  / (8128 / (s1 + s2) + 100)
+ *   triangle, noise and DMC:  159.79 / (1 / (t / 8227 + n / 12241 + d / 22638) + 100)
+ *
+ * times gain. Entry i is for a sum of i * 8 in the units that a channel's level has in
+ * the sound buffer: square_unit for one of a square, triangle_unit for one of the
+ * triangle. Those of the noise and the DMC are in the ratio of the formula. The last
+ * entries are for sums below 0. These and what is above the highest sums of 30 for the
+ * squares and 11760 / 165 for the others are only for the overshoot of the synthesis.
  */
 #ifndef NONLIN_CURVE_H
 #define NONLIN_CURVE_H
@@ -12,24 +17,24 @@
 
 enum { table_bits = 11 };
 enum { table_size = 1 << table_bits };
+enum { below_0 = 384 };
+enum { square_unit = 365, triangle_unit = 165 };
 
-static void nonlin_curve( int16_t* table )
+/* gain is 32767 * 1.3 */
+#define GAIN_10 ((int64_t) 32767 * 13)
+
+static void nonlin_curves( int16_t* square, int16_t* tnd )
 {
-	int const range = table_size * 3 / 4;               /* table_size * 0.75, exact */
-	int64_t const knum = (int64_t) 32767 * 13 * 16367 * 202;
 	int i;
 	for ( i = 0; i < table_size; i++ )
 	{
-		int const offset = table_size - range;
-		int j = i - offset;
-		int64_t out = 0;
-		if ( j != 0 )
-		{
-			int64_t num = knum * j;
-			int64_t den = (int64_t) 1000 * ((int64_t) 24329 * (range - 1) + (int64_t) 20200 * j);
-			out = num / den;                            /* trunc toward zero, matching (int)d */
-		}
-		table [j & (table_size - 1)] = (int16_t) out;
+		int64_t const j = (i < table_size - below_0) ? i : i - table_size;
+		/* s = 8 * j / square_unit: 95.88 * s / (8128 + 100 * s) */
+		square [i] = (int16_t) (GAIN_10 * 9588 * 8 * j /
+				(1000 * (8128 * square_unit + 100 * 8 * j)));
+		/* x = 8 * j / (triangle_unit * 8227): 159.79 * x / (1 + 100 * x) */
+		tnd [i] = (int16_t) (GAIN_10 * 15979 * 8 * j /
+				(1000 * ((int64_t) triangle_unit * 8227 + 100 * 8 * j)));
 	}
 }
 

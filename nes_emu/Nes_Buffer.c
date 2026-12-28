@@ -22,12 +22,13 @@ enum { table_bits = 11 };
 enum { table_size = 1 << table_bits };
 
 NES_STATIC_ASSERT( nonlin_table_size_check,
-		sizeof baked_nonlin_table == table_size * sizeof (int16_t) );
+		sizeof baked_tnd_table == table_size * sizeof (int16_t) );
 
-/* The deterministic baked DAC curve is read in place. The reference math
+/* The deterministic baked DAC curves are read in place. The reference math
 lives in the offline tools/gen_nes_nonlin_table.c. */
-#define ENTRY( s ) \
-	baked_nonlin_table [(s) >> (BLIP_SAMPLE_BITS - table_bits - 1) & (table_size - 1)]
+#define TABLE_INDEX( s ) ((s) >> (BLIP_SAMPLE_BITS - table_bits - 1) & (table_size - 1))
+#define TND_LEVEL( s )     baked_tnd_table [TABLE_INDEX( s )]
+#define SQUARES_LEVEL( s ) baked_square_table [TABLE_INDEX( s )]
 
 static void nonlin_init( nes_nonlinearizer_t* n )
 {
@@ -35,19 +36,21 @@ static void nonlin_init( nes_nonlinearizer_t* n )
 	n->enabled = 1;
 	n->accum = 0;
 	n->prev = 0;
+	n->squares = 0;
 	n->extra_accum = 0;
+	n->extra_squares = 0;
 	n->extra_prev = 0;
 	n->extra_valid = 0;
 }
 
-static void nonlin_enable( nes_nonlinearizer_t* n, int b, blip_buffer_t* buf )
+static void nonlin_enable( nes_nonlinearizer_t* n, int b, blip_buffer_t* buf, int squares )
 {
 	nes_apu_osc_output( n->apu, 2, buf );
 	nes_apu_osc_output( n->apu, 3, buf );
 	nes_apu_osc_output( n->apu, 4, buf );
 	n->enabled = b;
 	if ( b )
-		nes_apu_enable_nonlinear( n->apu );
+		nes_apu_enable_nonlinear( n->apu, squares );
 	else
 		nes_apu_volume( n->apu );
 }
@@ -65,7 +68,7 @@ static int32_t nonlin_make_nonlinear( nes_nonlinearizer_t* n, blip_buffer_t* buf
 		uint32_t i;
 		for ( i = (uint32_t) count; i; --i )
 		{
-			int32_t entry = ENTRY( accum );
+			int32_t entry = TND_LEVEL( accum );
 			accum += (uint32_t) *p;
 			*p++ = (entry - prev) * (1 << (BLIP_SAMPLE_BITS - 16));
 			prev = entry;
@@ -81,13 +84,15 @@ static int32_t nonlin_make_nonlinear( nes_nonlinearizer_t* n, blip_buffer_t* buf
 static void nonlin_clear( nes_nonlinearizer_t* n )
 {
 	n->accum = 0;
-	n->prev = ENTRY( 86016000 ); /* avoid thump due to APU's triangle dc bias */
+	n->squares = 0;
+	n->prev = TND_LEVEL( 15 * nes_apu_triangle_unit ); /* avoid thump due to APU's triangle dc bias */
 	/* TODO: still results in slight clicks and thumps */
 }
 
 static void nonlin_save_audio_state( nes_nonlinearizer_t* n )
 {
 	n->extra_accum = n->accum;
+	n->extra_squares = n->squares;
 	n->extra_prev = n->prev;
 	n->extra_valid = 1;
 }
@@ -97,6 +102,7 @@ static void nonlin_restore_audio_state( nes_nonlinearizer_t* n )
 	if ( !n->extra_valid )
 		return;
 	n->accum = n->extra_accum;
+	n->squares = n->extra_squares;
 	n->prev = n->extra_prev;
 }
 
@@ -108,6 +114,7 @@ static void nes_buffer_clear( multi_buffer_t* mb )
 	nonlin_clear( &nb->nonlin );
 	blip_buffer_clear( &nb->buf, 1 );
 	blip_buffer_clear( &nb->tnd, 1 );
+	blip_buffer_clear( &nb->ext, 1 );
 }
 
 void nes_buffer_enable_nonlinearity( nes_buffer_t* nb, int b )
@@ -115,9 +122,11 @@ void nes_buffer_enable_nonlinearity( nes_buffer_t* nb, int b )
 	if ( b )
 		nes_buffer_clear( &nb->base );
 	
-	nonlin_enable( &nb->nonlin, b, &nb->tnd );
-	nes_apu_osc_output( nb->nonlin.apu, 0, &nb->buf );
-	nes_apu_osc_output( nb->nonlin.apu, 1, &nb->buf );
+	/* if it's off all goes where nothing is changed */
+	nb->uses_ext = !b;
+	nonlin_enable( &nb->nonlin, b, b ? &nb->tnd : &nb->ext, 1 );
+	nes_apu_osc_output( nb->nonlin.apu, 0, b ? &nb->buf : &nb->ext );
+	nes_apu_osc_output( nb->nonlin.apu, 1, b ? &nb->buf : &nb->ext );
 }
 
 static void nes_buffer_set_apu( multi_buffer_t* mb, struct nes_apu* apu )
@@ -134,6 +143,8 @@ static nes_err_t nes_buffer_set_sample_rate( multi_buffer_t* mb, int32_t rate, i
 		return err;
 	if ( (err = blip_buffer_set_sample_rate( &nb->tnd, rate, msec )) != 0 )
 		return err;
+	if ( (err = blip_buffer_set_sample_rate( &nb->ext, rate, msec )) != 0 )
+		return err;
 	mb->sample_rate = nb->buf.sample_rate;
 	mb->length = nb->buf.length;
 	return 0;
@@ -144,6 +155,7 @@ static void nes_buffer_clock_rate( multi_buffer_t* mb, int32_t rate )
 	nes_buffer_t* nb = (nes_buffer_t*) mb;
 	blip_buffer_set_clock_rate( &nb->buf, rate );
 	blip_buffer_set_clock_rate( &nb->tnd, rate );
+	blip_buffer_set_clock_rate( &nb->ext, rate );
 }
 
 static void nes_buffer_bass_freq( multi_buffer_t* mb, int freq )
@@ -151,14 +163,21 @@ static void nes_buffer_bass_freq( multi_buffer_t* mb, int freq )
 	nes_buffer_t* nb = (nes_buffer_t*) mb;
 	blip_buffer_bass_freq( &nb->buf, freq );
 	blip_buffer_bass_freq( &nb->tnd, freq );
+	blip_buffer_bass_freq( &nb->ext, freq );
 }
 
 static void nes_buffer_channel( multi_buffer_t* mb, int i, multi_channel_t* c )
 {
 	nes_buffer_t* nb = (nes_buffer_t*) mb;
-	c->center = &nb->buf;
-	if ( 2 <= i && i <= 4 )
-		c->center = &nb->tnd; /* only use for triangle, noise, and dmc */
+	if ( !nb->nonlin.enabled || i >= nes_apu_osc_count )
+	{
+		c->center = &nb->ext;
+		nb->uses_ext = 1;
+	}
+	else
+	{
+		c->center = (i < 2) ? &nb->buf : &nb->tnd;
+	}
 	c->left   = c->center;
 	c->right  = c->center;
 }
@@ -169,6 +188,8 @@ static void nes_buffer_end_frame( multi_buffer_t* mb, blip_time_t length, int st
 	(void) stereo;
 	blip_buffer_end_frame( &nb->buf, length );
 	blip_buffer_end_frame( &nb->tnd, length );
+	if ( nb->uses_ext )
+		blip_buffer_end_frame( &nb->ext, length );
 }
 
 static int32_t nes_buffer_samples_avail( const multi_buffer_t* mb )
@@ -176,59 +197,81 @@ static int32_t nes_buffer_samples_avail( const multi_buffer_t* mb )
 	return blip_buffer_samples_avail( &((const nes_buffer_t*) mb)->buf );
 }
 
-/* Mixes both buffers into 'out', advancing it by 'step' per sample; with
-'dup' set each sample is also written to the slot after it. */
+/* Mixes the buffers into 'out', advancing it by 'step' per sample; with 'dup' set
+each sample is also written to the slot after it. The two DACs' levels are summed
+before the filter that takes the bass out, which so has only one signal. */
 static int32_t nes_buffer_mix( nes_buffer_t* nb, blip_sample_t* out, int32_t count, int dup )
 {
-	count = nonlin_make_nonlinear( &nb->nonlin, &nb->tnd, count );
+	int32_t const avail = blip_buffer_samples_avail( &nb->buf );
+	if ( count > avail )
+		count = avail;
 	if ( count )
 	{
-		const blip_buf_t *lin_in, *nonlin_in;
-		int32_t lin, nonlin;
-		int const lin_bass = nb->buf.bass_shift;
-		int const nonlin_bass = nb->tnd.bass_shift;
+		blip_buf_t const* squares_in   = nb->buf.buffer;
+		blip_buf_t const* tnd_in       = nb->tnd.buffer;
+		uint32_t squares               = (uint32_t) nb->nonlin.squares; /* wraps if a state was damaged */
+		uint32_t tnd                   = (uint32_t) nb->nonlin.accum;
+		int32_t prev                   = nb->nonlin.prev;
+		int32_t accum                  = nb->buf.reader_accum;
+		int const bass                 = nb->buf.bass_shift;
 		int32_t n;
 		
-		BLIP_READER_BEGIN( lin, lin_in, &nb->buf );
-		BLIP_READER_BEGIN( nonlin, nonlin_in, &nb->tnd );
-		
-		if ( !out )
+		if ( nb->uses_ext )
 		{
-			/* only run accumulators, do not output audio */
+			/* levels of other chips are to those of a square whose 15 steps are 8/7
+			of what the DAC gives */
+			blip_buf_t const* ext_in = nb->ext.buffer;
+			blip_buf_t* p            = nb->buf.buffer;
 			for ( n = count; n--; )
 			{
-				BLIP_READER_NEXT( lin, lin_in, lin_bass );
-				BLIP_READER_NEXT( nonlin, nonlin_in, nonlin_bass );
+				int32_t const level = SQUARES_LEVEL( squares ) + TND_LEVEL( tnd );
+				int32_t const ext   = *ext_in++;
+				squares += (uint32_t) *squares_in++;
+				tnd     += (uint32_t) *tnd_in++;
+				*p++ = (int32_t) ((uint32_t) (level - prev) * (1u << (BLIP_SAMPLE_BITS - 16)) +
+						(uint32_t) ext - (uint32_t) (ext >> 3));
+				prev = level;
 			}
-		}
-		else if ( dup )
-		{
-			for ( n = count; n--; )
+			
+			for ( squares_in = nb->buf.buffer, n = count; n--; )
 			{
-				int s = BLIP_READER_READ( lin ) + BLIP_READER_READ( nonlin );
-				BLIP_READER_NEXT( lin, lin_in, lin_bass );
-				BLIP_READER_NEXT( nonlin, nonlin_in, nonlin_bass );
-				BLIP_CLAMP( s )
-				out [0] = (blip_sample_t) s;
-				out [1] = (blip_sample_t) s;
-				out += 2;
+				int s = BLIP_READER_READ( accum );
+				BLIP_READER_NEXT( accum, squares_in, bass );
+				if ( out )
+				{
+					BLIP_CLAMP( s )
+					out [0]   = (blip_sample_t) s;
+					out [dup] = (blip_sample_t) s;
+					out += 1 + dup;
+				}
 			}
+			blip_buffer_remove_samples( &nb->ext, count );
 		}
 		else
 		{
 			for ( n = count; n--; )
 			{
-				int s = BLIP_READER_READ( lin ) + BLIP_READER_READ( nonlin );
-				BLIP_READER_NEXT( lin, lin_in, lin_bass );
-				BLIP_READER_NEXT( nonlin, nonlin_in, nonlin_bass );
-				BLIP_CLAMP( s )
-				*out++ = (blip_sample_t) s;
+				int32_t const level = SQUARES_LEVEL( squares ) + TND_LEVEL( tnd );
+				int s = BLIP_READER_READ( accum );
+				squares += (uint32_t) *squares_in++;
+				tnd     += (uint32_t) *tnd_in++;
+				accum = (int32_t) ((uint32_t) accum - (uint32_t) (accum >> bass) +
+						(uint32_t) (level - prev) * (1u << (BLIP_SAMPLE_BITS - 16)));
+				prev = level;
+				if ( out )
+				{
+					BLIP_CLAMP( s )
+					out [0]   = (blip_sample_t) s;
+					out [dup] = (blip_sample_t) s;
+					out += 1 + dup;
+				}
 			}
 		}
 		
-		BLIP_READER_END( lin, &nb->buf );
-		BLIP_READER_END( nonlin, &nb->tnd );
-		
+		nb->nonlin.squares   = (int32_t) squares;
+		nb->nonlin.accum     = (int32_t) tnd;
+		nb->nonlin.prev      = prev;
+		nb->buf.reader_accum = accum;
 		blip_buffer_remove_samples( &nb->buf, count );
 		blip_buffer_remove_samples( &nb->tnd, count );
 	}
@@ -253,6 +296,8 @@ static void nes_buffer_save_audio_state( multi_buffer_t* mb )
 	nonlin_save_audio_state( &nb->nonlin );
 	blip_buffer_save_audio_state( &nb->buf );
 	blip_buffer_save_audio_state( &nb->tnd );
+	if ( nb->uses_ext )
+		blip_buffer_save_audio_state( &nb->ext );
 }
 
 static void nes_buffer_restore_audio_state( multi_buffer_t* mb )
@@ -262,6 +307,8 @@ static void nes_buffer_restore_audio_state( multi_buffer_t* mb )
 	nonlin_restore_audio_state( &nb->nonlin );
 	blip_buffer_restore_audio_state( &nb->buf );
 	blip_buffer_restore_audio_state( &nb->tnd );
+	if ( nb->uses_ext )
+		blip_buffer_restore_audio_state( &nb->ext );
 }
 
 static void nes_buffer_destroy( multi_buffer_t* mb )
@@ -269,6 +316,7 @@ static void nes_buffer_destroy( multi_buffer_t* mb )
 	nes_buffer_t* nb = (nes_buffer_t*) mb;
 	blip_buffer_free( &nb->buf );
 	blip_buffer_free( &nb->tnd );
+	blip_buffer_free( &nb->ext );
 }
 
 static const multi_buffer_vt_t nes_buffer_vt =
@@ -294,6 +342,8 @@ void nes_buffer_init( nes_buffer_t* nb )
 	nonlin_init( &nb->nonlin );
 	blip_buffer_init( &nb->buf );
 	blip_buffer_init( &nb->tnd );
+	blip_buffer_init( &nb->ext );
+	nb->uses_ext = 0;
 }
 
 /* Nes_Effects_Buffer */
@@ -317,7 +367,7 @@ void nes_effects_buffer_enable_nonlinearity( nes_effects_buffer_t* neb, int b )
 		nes_effects_clear( &neb->base.base );
 	
 	nes_effects_channel( &neb->base.base, 2, &ch );
-	nonlin_enable( &neb->nonlin, b, ch.center );
+	nonlin_enable( &neb->nonlin, b, ch.center, 0 );
 	nes_effects_channel( &neb->base.base, 0, &ch );
 	nes_apu_osc_output( neb->nonlin.apu, 0, ch.center );
 	nes_effects_channel( &neb->base.base, 1, &ch );

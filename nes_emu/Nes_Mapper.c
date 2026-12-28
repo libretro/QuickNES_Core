@@ -434,6 +434,8 @@ static void mapper003_init( nes_mapper_t* m )
 /* 264 or less breaks Gargoyle's Quest II
    267 or less breaks Magician */
 enum { mmc3_irq_fine_tune = 268 };
+#define PPU_DOTS( m, t )     NES_PPU_DOTS( &(m)->emu->ppu, t )
+#define DOTS_TIME( m, dots ) NES_PPU_DOTS_TIME( &(m)->emu->ppu, dots )
 enum { mmc3_first_scanline = 20 * nes_ppu_scanline_len + mmc3_irq_fine_tune };
 enum { mmc3_last_scanline = mmc3_first_scanline + 240 * nes_ppu_scanline_len };
 
@@ -538,7 +540,7 @@ static void mmc3_run_until( nes_mapper_t* m, nes_time_t end_time )
 	if ( s->next_time < 0 )
 		s->next_time = 0;
 	
-	end_time *= ppu_overclock;
+	end_time = PPU_DOTS( m, end_time );
 	if ( s->old_irq )
 	{
 		for ( ; s->next_time < end_time && s->next_time <= mmc3_last_scanline; s->next_time += nes_ppu_scanline_len )
@@ -590,7 +592,7 @@ static nes_time_t mmc3_next_irq( nes_mapper_t* m, nes_time_t present )
 	if ( time > mmc3_last_scanline )
 		return NO_IRQ;
 	
-	return time / ppu_overclock + 1;
+	return DOTS_TIME( m, time ) + 1;
 }
 
 static void mmc3_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int data )
@@ -705,8 +707,8 @@ enum { mmc5_first_scanline = 341 * 21 + 9 };
 
 /* CPU time at which the scanline IRQ counter reaches compare scanline 'sl'.
 NO_IRQ for compares that never occur within visible rendering. */
-#define MMC5_IRQ_COMPARE_TIME( sl ) \
-	(((sl) && (sl) < 240) ? (mmc5_first_scanline + (sl) * 341) / 3 : NO_IRQ)
+#define MMC5_IRQ_COMPARE_TIME( m, sl ) \
+	(((sl) && (sl) < 240) ? DOTS_TIME( m, mmc5_first_scanline + (sl) * 341 ) : NO_IRQ)
 
 #define MMC5_EXRAM( m )     ((m)->emu->ppu.nt_ram + 0x800)
 #define MMC5_FILL_PAGE( m ) ((m)->emu->ppu.nt_ram + 0xC00)
@@ -761,7 +763,7 @@ static void default_read_state( nes_mapper_t*, const void*, unsigned );
 static void mmc5_read_state( nes_mapper_t* m, const void* data, unsigned size )
 {
 	default_read_state( m, data, size );
-	m->u.mmc5.irq_time = MMC5_IRQ_COMPARE_TIME( m->u.mmc5.s.irq_scanline );
+	m->u.mmc5.irq_time = MMC5_IRQ_COMPARE_TIME( m, m->u.mmc5.s.irq_scanline );
 	nes_mmc5_apu_reset( &m->u.mmc5.sound );
 }
 
@@ -796,7 +798,7 @@ static void mmc5_end_frame( nes_mapper_t* m, nes_time_t length )
 {
 	mmc5_mapper_t* const s = &m->u.mmc5;
 	nes_mmc5_apu_end_frame( &s->sound, length );
-	s->irq_time = MMC5_IRQ_COMPARE_TIME( s->s.irq_scanline );
+	s->irq_time = MMC5_IRQ_COMPARE_TIME( m, s->s.irq_scanline );
 	m->emu->ppu.split_scroll = s->s.split_scroll;
 	IRQ_CHANGED( m );
 }
@@ -1010,7 +1012,7 @@ static int mmc5_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_addr_t 
 	else if ( addr == 0x5201 ) /* taken up before the next picture */
 	{
 		s->s.split_scroll = (uint8_t) data;
-		if ( time < nes_ppu_scanline_len * 21 / ppu_overclock )
+		if ( time < DOTS_TIME( m, nes_ppu_scanline_len * 21 ) )
 			m->emu->ppu.split_scroll = data;
 	}
 	else if ( addr == 0x5202 )
@@ -1024,7 +1026,7 @@ static int mmc5_write_intercepted( nes_mapper_t* m, nes_time_t time, nes_addr_t 
 		s->irq_time = NO_IRQ;
 		if ( data && data < 240 )
 		{
-			s->irq_time = MMC5_IRQ_COMPARE_TIME( data );
+			s->irq_time = MMC5_IRQ_COMPARE_TIME( m, data );
 			if ( s->irq_time < time )
 				s->irq_time = NO_IRQ;
 		}
@@ -1093,11 +1095,10 @@ static int mmc5_read( nes_mapper_t* m, nes_time_t time, nes_addr_t addr )
 		at $5203 (while enabled). */
 		int status = 0;
 		
-		/* Mapper time is in CPU cycles; a PPU scanline is 341/3 cycles and
-		visible rendering starts after the 21 pre-render/vblank lines. */
-		enum { frame_start = mmc5_first_scanline / 3 };
-		enum { frame_end   = (mmc5_first_scanline + 240 * 341) / 3 };
-		if ( PPU_ENABLED( m ) && time >= frame_start && time < frame_end )
+		/* Mapper time is in CPU cycles, and visible rendering starts after the
+		pre-render/vblank lines. */
+		if ( PPU_ENABLED( m ) && time >= DOTS_TIME( m, mmc5_first_scanline ) &&
+				time < DOTS_TIME( m, mmc5_first_scanline + 240 * 341 ) )
 			status |= 0x40; /* in frame */
 		
 		/* Report the pending flag and acknowledge it: clearing irq_time
@@ -7966,7 +7967,7 @@ static nes_time_t mapper048_next_irq( nes_mapper_t* m, nes_time_t present )
 	if ( time )
 		return time + delay;
 	/* already flagged, perhaps by the latest clock */
-	return s->s.irq_ctr ? 0 : (s->next_time - nes_ppu_scanline_len) / ppu_overclock + 1 + delay;
+	return s->s.irq_ctr ? 0 : DOTS_TIME( m, s->next_time - nes_ppu_scanline_len ) + 1 + delay;
 }
 
 static void mapper048_init( nes_mapper_t* m )
@@ -8106,9 +8107,9 @@ static int timer_scanline_clocks( nes_mapper_t const* m )
 }
 
 /* Scanlines of the frame whose clock is before a time */
-static int timer_scanlines( nes_time_t time )
+static int timer_scanlines( nes_mapper_t const* m, nes_time_t time )
 {
-	int32_t const n = time * ppu_overclock - mmc3_first_scanline;
+	int32_t const n = PPU_DOTS( m, time ) - mmc3_first_scanline;
 	if ( n <= 0 )
 		return 0;
 	return NES_MIN( (int) ((n + nes_ppu_scanline_len - 1) / nes_ppu_scanline_len), 241 );
@@ -8121,7 +8122,7 @@ static void timer_run_until( nes_mapper_t* m, nes_time_t time )
 	int32_t clocks = time - t->last_time;
 	if ( per_scanline )
 		clocks = PPU_ENABLED( m ) ?
-				(timer_scanlines( time ) - timer_scanlines( t->last_time )) * per_scanline : 0;
+				(timer_scanlines( m, time ) - timer_scanlines( m, t->last_time )) * per_scanline : 0;
 	t->last_time = time;
 	while ( clocks > 0 && timer_is_counting( m ) )
 	{
@@ -8148,10 +8149,10 @@ static nes_time_t timer_next_irq( nes_mapper_t* m, nes_time_t present )
 		return NO_IRQ;
 	if ( !per_scanline )
 		return t->last_time + (nes_time_t) t->s.irq_remain;
-	line = timer_scanlines( t->last_time ) + (int32_t) (t->s.irq_remain + per_scanline - 1) / per_scanline - 1;
+	line = timer_scanlines( m, t->last_time ) + (int32_t) (t->s.irq_remain + per_scanline - 1) / per_scanline - 1;
 	if ( line > 240 || !PPU_ENABLED( m ) )
 		return NO_IRQ;
-	return (mmc3_first_scanline + line * nes_ppu_scanline_len) / ppu_overclock + 1;
+	return DOTS_TIME( m, mmc3_first_scanline + line * nes_ppu_scanline_len ) + 1;
 }
 
 static void timer_end_frame( nes_mapper_t* m, nes_time_t time )
@@ -9627,12 +9628,12 @@ CPU that counts them runs. */
 enum { jy_reads_per_scanline = 170 };
 
 /* How often the PPU clocked the counter in the frame by a time */
-static int32_t jy_ppu_clocks( int control, nes_time_t time )
+static int32_t jy_ppu_clocks( nes_mapper_t const* m, int control, nes_time_t time )
 {
 	int32_t n;
 	if ( (control & 3) == 1 )
-		return timer_scanlines( time ) * 8;
-	n = time * ppu_overclock - 20 * nes_ppu_scanline_len;
+		return timer_scanlines( m, time ) * 8;
+	n = PPU_DOTS( m, time ) - 20 * nes_ppu_scanline_len;
 	if ( n <= 0 )
 		return 0;
 	if ( n >= 241 * nes_ppu_scanline_len )
@@ -9652,7 +9653,7 @@ static void jy_run_until( nes_mapper_t* m, nes_time_t time )
 	
 	if ( source == 1 || source == 2 )
 		clocks = PPU_ENABLED( m ) ?
-				jy_ppu_clocks( source, time ) - jy_ppu_clocks( source, m->u.jy.last_time ) : 0;
+				jy_ppu_clocks( m, source, time ) - jy_ppu_clocks( m, source, m->u.jy.last_time ) : 0;
 	else if ( source == 3 )
 		clocks = m->emu->vt.writes;
 	m->u.jy.last_time  = time;
@@ -9737,19 +9738,19 @@ static nes_time_t jy_next_irq( nes_mapper_t* m, nes_time_t present )
 	if ( source == 3 || !PPU_ENABLED( m ) )
 		return NO_IRQ;
 	
-	clocks += jy_ppu_clocks( source, m->u.jy.last_time );
+	clocks += jy_ppu_clocks( m, source, m->u.jy.last_time );
 	if ( source == 1 )
 	{
 		int const line = (clocks + 7) / 8 - 1;
 		if ( line > 240 )
 			return NO_IRQ;
-		return (mmc3_first_scanline + line * nes_ppu_scanline_len) / ppu_overclock + 1;
+		return DOTS_TIME( m, mmc3_first_scanline + line * nes_ppu_scanline_len ) + 1;
 	}
 	if ( clocks > 241 * jy_reads_per_scanline )
 		return NO_IRQ;
 	clocks--;
-	return ((20 + clocks / jy_reads_per_scanline) * nes_ppu_scanline_len +
-			(clocks % jy_reads_per_scanline + 1) * 2 + ppu_overclock - 1) / ppu_overclock;
+	return DOTS_TIME( m, (20 + clocks / jy_reads_per_scanline) * nes_ppu_scanline_len +
+			(clocks % jy_reads_per_scanline + 1) * 2 - 1 ) + 1;
 }
 
 static void jy_end_frame( nes_mapper_t* m, nes_time_t time )
@@ -11470,7 +11471,7 @@ static void smc_run_until( nes_mapper_t* m, nes_time_t time )
 	if ( cycles <= 0 )
 		return;
 	if ( (s->chr_mode & 8) && SMC_IS_FFE( m ) )
-		clocks = PPU_ENABLED( m ) ? (timer_scanlines( time ) - timer_scanlines( m->u.smc.last_time )) * 8 : 0;
+		clocks = PPU_ENABLED( m ) ? (timer_scanlines( m, time ) - timer_scanlines( m, m->u.smc.last_time )) * 8 : 0;
 	m->u.smc.last_time = time;
 	
 	if ( SMC_IS_VENUS( m ) )
@@ -11531,9 +11532,9 @@ static nes_time_t smc_next_irq( nes_mapper_t* m, nes_time_t present )
 	}
 	else if ( s->irq_enabled && PPU_ENABLED( m ) )
 	{
-		int32_t const line = timer_scanlines( last ) + (smc_clocks( s ) + 7) / 8 - 1;
+		int32_t const line = timer_scanlines( m, last ) + (smc_clocks( s ) + 7) / 8 - 1;
 		if ( line <= 240 )
-			next = (mmc3_first_scanline + line * nes_ppu_scanline_len) / ppu_overclock + 1;
+			next = DOTS_TIME( m, mmc3_first_scanline + line * nes_ppu_scanline_len ) + 1;
 	}
 	if ( s->disk_control & 0x80 )
 	{
@@ -13048,11 +13049,12 @@ static void rambo1_run_until( nes_mapper_t* m, nes_time_t end_time )
 {
 	rambo1_mapper_t* const h = &m->u.rambo1;
 	int const clocked = !(h->s.irq_mode & 1) && rambo1_scanlines_clock( m );
+	int32_t const end_dots = PPU_DOTS( m, end_time );
 	
-	while ( h->next_scanline < end_time * ppu_overclock && h->next_scanline <= mmc3_last_scanline )
+	while ( h->next_scanline < end_dots && h->next_scanline <= mmc3_last_scanline )
 	{
 		if ( clocked )
-			rambo1_clock( h, h->next_scanline / ppu_overclock + 1 + rambo1_scanline_delay );
+			rambo1_clock( h, DOTS_TIME( m, h->next_scanline ) + 1 + rambo1_scanline_delay );
 		h->next_scanline += nes_ppu_scanline_len;
 	}
 	
@@ -13090,7 +13092,7 @@ static nes_time_t rambo1_next_irq( nes_mapper_t* m, nes_time_t present )
 	time = h->next_scanline + (clocks - 1) * nes_ppu_scanline_len;
 	if ( !rambo1_scanlines_clock( m ) || time > mmc3_last_scanline )
 		return NO_IRQ;
-	return time / ppu_overclock + 1 + rambo1_scanline_delay;
+	return DOTS_TIME( m, time ) + 1 + rambo1_scanline_delay;
 }
 
 static void rambo1_a12_clocked( nes_mapper_t* m )
@@ -17805,7 +17807,7 @@ static void vrc_board_run_until( nes_mapper_t* m, nes_time_t time )
 		return;
 	if ( mapper == 563 ) /* every second scanline */
 	{
-		int lines = timer_scanlines( time ) - timer_scanlines( m->u.vrc2.last_time );
+		int lines = timer_scanlines( m, time ) - timer_scanlines( m, m->u.vrc2.last_time );
 		if ( !PPU_ENABLED( m ) )
 			lines = 0;
 		if ( e [vrc_enabled] && (e [vrc_count] & 1) + lines >= 2 )
@@ -17842,10 +17844,10 @@ static nes_time_t vrc_board_next_irq( nes_mapper_t* m, nes_time_t present )
 		return NO_IRQ;
 	if ( mapper == 563 )
 	{
-		int const line = timer_scanlines( time ) + 1 - (e [vrc_count] & 1);
+		int const line = timer_scanlines( m, time ) + 1 - (e [vrc_count] & 1);
 		if ( line > 240 || !PPU_ENABLED( m ) )
 			return NO_IRQ;
-		return (mmc3_first_scanline + line * nes_ppu_scanline_len) / ppu_overclock + 1;
+		return DOTS_TIME( m, mmc3_first_scanline + line * nes_ppu_scanline_len ) + 1;
 	}
 	while ( time < horizon )
 	{
@@ -21091,7 +21093,7 @@ static void cool_run_until( nes_mapper_t* m, nes_time_t time )
 		if ( h->s.logic == cool_mmc5 )
 		{
 			/* a scanline in the frame */
-			nes_time_t const at = MMC5_IRQ_COMPARE_TIME( h->s.irq_count );
+			nes_time_t const at = MMC5_IRQ_COMPARE_TIME( m, h->s.irq_count );
 			if ( h->s.irq_count && h->s.irq_count < 240 && at > h->last_time && at <= time && PPU_ENABLED( m ) )
 				h->s.irq_pending = h->s.irq_control != 0;
 		}
@@ -21113,7 +21115,7 @@ static nes_time_t cool_next_irq( nes_mapper_t* m, nes_time_t present )
 		return 0;
 	if ( h->s.logic == cool_mmc5 )
 	{
-		nes_time_t const at = MMC5_IRQ_COMPARE_TIME( h->s.irq_count );
+		nes_time_t const at = MMC5_IRQ_COMPARE_TIME( m, h->s.irq_count );
 		return (h->s.irq_control && h->s.irq_count && h->s.irq_count < 240 && at > h->last_time && PPU_ENABLED( m )) ?
 				at : NO_IRQ;
 	}
@@ -21843,7 +21845,7 @@ static int cool_read( nes_mapper_t* m, nes_time_t time, nes_addr_t addr )
 			int result;
 			cool_run_until( m, time );
 			result = s->irq_pending << 7;
-			if ( PPU_ENABLED( m ) && time > MMC5_IRQ_COMPARE_TIME( 1 ) - 114 && time <= MMC5_IRQ_COMPARE_TIME( 239 ) + 114 )
+			if ( PPU_ENABLED( m ) && time > MMC5_IRQ_COMPARE_TIME( m, 1 ) - 114 && time <= MMC5_IRQ_COMPARE_TIME( m, 239 ) + 114 )
 				result |= 0x40;
 			s->irq_pending = 0;
 			IRQ_CHANGED( m );

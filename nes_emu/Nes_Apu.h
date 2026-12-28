@@ -50,6 +50,7 @@ typedef struct nes_noise
 	nes_envelope_t env;
 	int noise;
 	blip_synth_t synth;
+	int pal_mode;
 } nes_noise_t;
 
 typedef struct nes_dmc

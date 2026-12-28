@@ -110,6 +110,7 @@ nes_err_t nes_core_open( nes_core_t* core, nes_cart_t const* new_cart )
 		return err;
 	
 	core->cart = new_cart;
+	nes_ppu_set_region( &core->ppu, new_cart->region );
 	memset( core->unmapped_page, unmapped_fill, sizeof core->unmapped_page );
 	for ( page = 0; page < nes_core_open_bus_size / 0x100; page++ )
 		memset( core->open_bus + page * 0x100, 0x40 + page, 0x100 );
@@ -360,7 +361,7 @@ void nes_core_reset( nes_core_t* core, int full_reset, int erase_battery_ram )
 	
 	nes_ppu_reset( &core->ppu, full_reset );
 	if ( full_reset )
-		nes_apu_reset( &core->apu, 0, 0 );
+		nes_apu_reset( &core->apu, core->ppu.is_pal, 0 );
 	else
 		nes_apu_soft_reset( &core->apu );
 	

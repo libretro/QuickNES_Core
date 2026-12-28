@@ -990,7 +990,9 @@ void retro_get_system_av_info(struct retro_system_av_info *info)
    unsigned height = nes_emu_image_height - (use_overscan_v ? 0 : 16);
 #endif
 
-   info->timing.fps            = nes_emu_frame_rate;
+   /* 1662607 Hz / 33247.5, and with a Dendy 1773448 Hz / 35464 */
+   info->timing.fps            = (emu && nes_emu_region(emu) != nes_region_ntsc) ?
+         1662607.0 / 33247.5 : nes_emu_frame_rate;
    info->timing.sample_rate    = (double)audio_sample_rate;
 
    info->geometry.base_width   = width;
@@ -2204,6 +2206,53 @@ static void set_input_descriptors(void)
    environ_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, all);
 }
 
+/* Headers mostly don't say what console a game is for, but names do. */
+static bool is_named_pal(const struct retro_game_info *info,
+      const struct retro_game_info_ext *info_ext)
+{
+   static const char *const marks[] = {
+      "(E)", "(Europe)", "(PAL)", "(F)", "(France)", "(G)", "(Germany)", "(I)", "(Italy)",
+      "(S)", "(Spain)", "(Sw)", "(Sweden)", "(A)", "(Australia)"
+   };
+   const char *name = NULL;
+   size_t i;
+
+   if (info_ext && info_ext->name)
+      name = info_ext->name;
+   else if (info && info->path)
+   {
+      /* without folders, which are often named after regions */
+      const char *p = name = info->path;
+      for (; *p; p++)
+         if (*p == '/' || *p == '\\')
+            name = p + 1;
+   }
+   for (i = 0; name && i < sizeof(marks) / sizeof(marks[0]); i++)
+      if (strstr(name, marks[i]))
+         return true;
+   return false;
+}
+
+static void set_region(const struct retro_game_info *info,
+      const struct retro_game_info_ext *info_ext)
+{
+   struct retro_variable var;
+   int region = -1;
+
+   var.key   = "quicknes_region";
+   var.value = NULL;
+   if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
+   {
+      if (!strcmp(var.value, "ntsc"))
+         region = nes_region_ntsc;
+      else if (!strcmp(var.value, "pal"))
+         region = nes_region_pal;
+      else if (!strcmp(var.value, "dendy"))
+         region = nes_region_dendy;
+   }
+   nes_emu_set_region(emu, region, is_named_pal(info, info_ext) ? nes_region_pal : nes_region_ntsc);
+}
+
 bool retro_load_game(const struct retro_game_info *info)
 {
    const struct retro_game_info_ext *info_ext = NULL;
@@ -2313,6 +2362,7 @@ bool retro_load_game(const struct retro_game_info *info)
       emu->emu.ppu.vram_fill = 0;
 #endif
 
+   set_region(info, info_ext);
    load_error = nes_emu_load_ines(emu, rom_data, rom_size, rom_borrowed);
 #ifdef HAVE_HDPACK
    free(hd_rom);
@@ -2388,7 +2438,7 @@ void retro_unload_game(void)
 
 unsigned retro_get_region(void)
 {
-   return RETRO_REGION_NTSC;
+   return (emu && nes_emu_region(emu) != nes_region_ntsc) ? RETRO_REGION_PAL : RETRO_REGION_NTSC;
 }
 
 bool retro_load_game_special(unsigned type, const struct retro_game_info *info, size_t num)

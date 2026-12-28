@@ -36,6 +36,19 @@ enum { nes_ppu_mini_offscreen_height = 16 }; /* double-height sprite */
 
 enum { nes_ppu_scanline_len = 341 };
 
+/* The PPU's time is in dots from 21 lines before the picture, which is where an NTSC
+frame begins. On a PAL console that is 50 lines later, and a cycle has 16/5 dots. */
+enum { nes_pal_extra_lines = 50 };
+enum { nes_pal_extra_dots  = nes_pal_extra_lines * nes_ppu_scanline_len };
+#define NES_PAL_DOTS( units )  ((units) / 5 - nes_pal_extra_dots)          /* of 16 in a cycle */
+#define NES_PAL_UNITS( dots )  (((dots) + nes_pal_extra_dots) * 5 + 4) /* the last one of a dot */
+
+/* Without the part of a cycle that the frame began with */
+#define NES_PPU_DOTS( ppu, t ) \
+	((ppu)->is_pal ? NES_PAL_DOTS( (t) * 16 ) : (t) * ppu_overclock)
+#define NES_PPU_DOTS_TIME( ppu, dots ) \
+	((ppu)->is_pal ? NES_PAL_UNITS( dots ) / 16 : (dots) / ppu_overclock)
+
 /* A tile is cached as its eight rows of two-bit pixels, reordered so that
 two rows share each 32-bit word. A cached tile is the same size as a native
 tile, so CHR addresses index the cache directly. */
@@ -122,7 +135,7 @@ typedef struct nes_ppu
 	
 	/* Timing */
 	int burst_phase;
-	int extra_clocks;
+	int extra_clocks; /* thirds of a cycle, but halves with PAL */
 	
 	/* frame */
 	nes_time_t nmi_time;
@@ -184,6 +197,14 @@ typedef struct nes_ppu
 	
 	int32_t chr_write_start; /* chr_ram_start, or above everything if a mapper protects the RAM */
 	
+	/* What depends on the console, but isn't in the way of an NTSC one */
+	int region;
+	int is_pal;
+	int extra_lines;               /* more than NTSC has between pictures */
+	nes_time_t vbl_end_time;
+	nes_time_t earliest_vbl_end_time;
+	nes_time_t earliest_sprite_max;
+	
 	int vram_fill; /* what CHR and nametable RAM hold after power-on */
 	
 	/* Part of each line that the MMC5 has tiles of its own for, or NULL: its nametable */
@@ -197,6 +218,7 @@ typedef struct nes_ppu
 	int packed_lines;
 } nes_ppu_t;
 
+void nes_ppu_set_region( nes_ppu_t*, int region ); /* while there is no frame */
 void nes_ppu_init( nes_ppu_t*, struct nes_core* );
 void nes_ppu_reset( nes_ppu_t*, int full_reset );
 

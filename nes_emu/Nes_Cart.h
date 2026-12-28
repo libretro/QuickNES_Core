@@ -32,8 +32,15 @@ typedef struct nes_cart
 	const uint8_t* trainer; /* nes_trainer_size bytes, or NULL */
 	size_t flash_size;     /* of all of 'flash' */
 	int flash_has_ram;     /* it is RAM, then a chip apart from PRG */
+	int region;       /* of the console: one of those below */
+	int region_known; /* 1 if the header says so */
 	int console; /* what a NES 2.0 header says of a console on a chip, 0 if nothing */
 } nes_cart_t;
+
+/* A PAL console has a CPU that is slower to its PPU, with 16 dots in 5 cycles, and 50
+lines more between pictures, before which it interrupts. The clones known as Dendy have
+those lines after the picture and are else like an NTSC console. */
+enum { nes_region_ntsc, nes_region_pal, nes_region_dendy };
 
 /* submapper of 5: the RAM of its board */
 enum { nes_mmc5_ram_8k, nes_mmc5_ram_16k, nes_mmc5_ram_32k, nes_mmc5_ram_64k, nes_mmc5_ram_unknown };

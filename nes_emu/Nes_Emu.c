@@ -185,6 +185,8 @@ void nes_emu_init( nes_emu_t* e )
 	e->extra_fade_sound_out = 0;
 	e->extra_sound_buf_changed_count = 0;
 	e->second = NULL;
+	e->region      = -1;
+	e->region_hint = nes_region_ntsc;
 }
 
 static nes_err_t start_cart( nes_emu_t*, nes_cart_t const* );
@@ -306,6 +308,8 @@ static nes_err_t start_cart( nes_emu_t* e, nes_cart_t const* new_cart )
 	eq = e->equalizer;
 	nes_emu_set_equalizer( e, &eq );
 	enable_sound( e, 1 );
+	if ( e->sound_buf )
+		nes_emu_set_frame_rate( e, nes_emu_frame_rate );
 	
 	nes_emu_reset( e, 1, 0 );
 	
@@ -474,12 +478,24 @@ void nes_emu_emulate_skip_frame( nes_emu_t* e, int joypad1, int joypad2 )
 
 /* Extras */
 
+void nes_emu_set_region( nes_emu_t* e, int region, int hint )
+{
+	e->region      = region;
+	e->region_hint = hint;
+}
+
 nes_err_t nes_emu_load_ines( nes_emu_t* e, const void* data, size_t size, int borrow )
 {
 	nes_err_t err;
 	nes_emu_close( e );
 	if ( (err = nes_cart_load_ines( &e->private_cart, data, size, borrow )) != 0 )
 		return err;
+	if ( e->private_cart.vs.ppu )
+		e->private_cart.region = nes_region_ntsc;
+	else if ( e->region >= 0 )
+		e->private_cart.region = e->region;
+	else if ( !e->private_cart.region_known )
+		e->private_cart.region = e->region_hint;
 	if ( e->private_cart.vs.dual && (err = open_second( e )) != 0 )
 		return err;
 	return start_cart( e, &e->private_cart );
@@ -582,9 +598,10 @@ void nes_emu_write_chr( nes_emu_t* e, void const* p, int32_t count, int32_t offs
 
 void nes_emu_set_frame_rate( nes_emu_t* e, int rate )
 {
+	static int32_t const clock_rates [3] = { 1789773, 1662607, 1773448 };
 	if ( e->second )
 		nes_emu_set_frame_rate( &e->second->emu, rate );
-	e->sound_buf->vt->clock_rate( e->sound_buf, (int32_t) ((int64_t) 1789773 * rate / 60) );
+	e->sound_buf->vt->clock_rate( e->sound_buf, (int32_t) ((int64_t) clock_rates [nes_emu_region( e )] * rate / 60) );
 }
 
 nes_err_t nes_emu_set_sample_rate( nes_emu_t* e, int32_t rate, multi_buffer_t* new_buf )
@@ -598,7 +615,7 @@ nes_err_t nes_emu_set_sample_rate( nes_emu_t* e, int32_t rate, multi_buffer_t* n
 		new_buf->vt->set_apu( new_buf, &e->emu.apu );
 	
 	nes_apu_volume( &e->emu.apu ); /* cancel any previous non-linearity */
-	if ( (err = new_buf->vt->set_sample_rate( new_buf, rate, 1200 / nes_emu_frame_rate )) != 0 )
+	if ( (err = new_buf->vt->set_sample_rate( new_buf, rate, 1200 / 50 )) != 0 )
 		return err;
 	e->sound_buf = new_buf;
 	if ( e->second && (err = nes_emu_set_sample_rate( &e->second->emu, rate, NULL )) != 0 )

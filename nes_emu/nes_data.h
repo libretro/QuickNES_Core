@@ -39,7 +39,7 @@ NES_STATIC_ASSERT( nes_block_size_check, sizeof (nes_block_t) == 8 );
 
 typedef struct nes_state
 {
-	uint16_t timestamp; /* CPU clocks * 15 (for NTSC) */
+	uint16_t timestamp; /* CPU clocks * 15, or * 16 if pal is 1 */
 	uint8_t pal;
 	uint8_t unused [1];
 	uint32_t frame_count; /* number of frames emulated since power-up */

@@ -30,8 +30,8 @@ static const short dmc_period_table [2] [16] = {
 	{0x1ac, 0x17c, 0x154, 0x140, 0x11e, 0x0fe, 0x0e2, 0x0d6, /* NTSC */
 	 0x0be, 0x0a0, 0x08e, 0x080, 0x06a, 0x054, 0x048, 0x036},
 	
-	{0x18e, 0x161, 0x13c, 0x129, 0x10a, 0x0ec, 0x0d2, 0x0c7, /* PAL (totally untested) */
-	 0x0b1, 0x095, 0x084, 0x077, 0x062, 0x04e, 0x043, 0x032} /* to do: verify PAL periods */
+	{0x18e, 0x162, 0x13c, 0x12a, 0x114, 0x0ec, 0x0d2, 0x0c6, /* PAL */
+	 0x0b0, 0x094, 0x084, 0x076, 0x062, 0x04e, 0x042, 0x032}
 };
 
 static const unsigned char dac_table [128] =
@@ -46,9 +46,12 @@ static const unsigned char dac_table [128] =
 	76,76,77,77,78,78,79,79,80,80,81,81,82,82,82,83
 };
 
-static const short noise_period_table [16] = {
-	0x004, 0x008, 0x010, 0x020, 0x040, 0x060, 0x080, 0x0A0,
-	0x0CA, 0x0FE, 0x17C, 0x1FC, 0x2FA, 0x3F8, 0x7F2, 0xFE4
+static const short noise_period_table [2] [16] = {
+	{0x004, 0x008, 0x010, 0x020, 0x040, 0x060, 0x080, 0x0A0, /* NTSC */
+	 0x0CA, 0x0FE, 0x17C, 0x1FC, 0x2FA, 0x3F8, 0x7F2, 0xFE4},
+	
+	{0x004, 0x008, 0x00E, 0x01E, 0x03C, 0x058, 0x076, 0x094, /* PAL */
+	 0x0BC, 0x0EC, 0x162, 0x1D8, 0x2C4, 0x3B0, 0x762, 0xEC2}
 };
 
 #define OSC_PERIOD( osc ) (((osc)->regs [3] & 7) * 0x100 + ((osc)->regs [2] & 0xff))
@@ -551,7 +554,7 @@ static void noise_run( nes_noise_t* ns, nes_time_t time, nes_time_t end_time )
 {
 	nes_osc_t* const osc = &ns->env.osc;
 	blip_buffer_t* const output = osc->output;
-	int period = noise_period_table [osc->regs [2] & 15];
+	int period = noise_period_table [ns->pal_mode] [osc->regs [2] & 15];
 	#if NES_APU_NOISE_LOW_CPU
 		if ( period < 8 )
 		{
@@ -720,9 +723,9 @@ void nes_apu_reset( nes_apu_t* apu, int pal_mode, int initial_dmc_dac )
 {
 	nes_addr_t addr;
 	
-	/* to do: time pal frame periods exactly */
 	apu->frame_period = pal_mode ? 8314 : 7458;
-	apu->dmc.pal_mode = (uint8_t) (pal_mode != 0);
+	apu->dmc.pal_mode   = (uint8_t) (pal_mode != 0);
+	apu->noise.pal_mode = apu->dmc.pal_mode;
 	
 	apu->square1.sweep_delay = 0;
 	apu->square1.env.envelope = 0;
@@ -851,11 +854,14 @@ void nes_apu_run_until_( nes_apu_t* apu, nes_time_t end_time )
 				
 				square_clock_sweep( &apu->square1, -1 );
 				square_clock_sweep( &apu->square2, 0 );
+				if ( apu->dmc.pal_mode && apu->frame == 3 )
+					apu->frame_delay -= 2;
 				break;
 			
 			case 1:
-				/* frame 1 is slightly shorter */
-				apu->frame_delay -= 2;
+				/* frame 1 is slightly shorter, or frame 2 with PAL */
+				if ( !apu->dmc.pal_mode )
+					apu->frame_delay -= 2;
 				break;
 			
 			case 3:
@@ -863,7 +869,7 @@ void nes_apu_run_until_( nes_apu_t* apu, nes_time_t end_time )
 				
 				/* frame 3 is almost twice as long in mode 1 */
 				if ( apu->frame_mode & 0x80 )
-					apu->frame_delay += apu->frame_period - 6;
+					apu->frame_delay += apu->frame_period - (apu->dmc.pal_mode ? 2 : 6);
 				break;
 		}
 		
@@ -1068,7 +1074,7 @@ static nes_time_t frame_irq_step( nes_apu_t const* apu )
 	nes_time_t time = apu->last_time + apu->frame_delay;
 	if ( apu->frame )
 		time += apu->frame_period * (4 - apu->frame);
-	if ( apu->frame == 1 )
+	if ( apu->frame == 1 || (apu->frame == 2 && apu->dmc.pal_mode) )
 		time -= 2;
 	return time;
 }
@@ -1144,7 +1150,7 @@ void nes_apu_load_state( nes_apu_t* apu, apu_state_t const* state )
 	const apu_square_state_t* ss;
 	int i;
 	
-	nes_apu_reset( apu, 0, 0 );
+	nes_apu_reset( apu, apu->dmc.pal_mode, 0 );
 	
 	nes_apu_write_register( apu, 0, 0x4017, state->apu.w4017 );
 	nes_apu_write_register( apu, 0, 0x4015, state->apu.w4015 );

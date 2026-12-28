@@ -125,7 +125,9 @@ size_t nes_core_save_state( nes_core_t* core, void* out, size_t out_size )
 	
 	{
 		nes_state_t s = core->nes;
-		s.timestamp *= 5;
+		s.pal = (uint8_t) core->ppu.is_pal;
+		if ( !s.pal )
+			s.timestamp *= 5;
 		SWAP_NES_STATE( &s )
 		PUT_BLOCK( p, NES_STATE_TAG, &s, sizeof s )
 	}
@@ -342,7 +344,10 @@ nes_err_t nes_core_load_state( nes_core_t* core, const void* in, size_t size )
 	{
 		GET_STRUCT( &core->nes, b.nes, b.nes_size )
 		SWAP_NES_STATE( &core->nes )
-		core->nes.timestamp /= 5;
+		if ( core->nes.pal != core->ppu.is_pal )
+			core->nes.timestamp = 0; /* from the other kind of console */
+		else if ( !core->nes.pal )
+			core->nes.timestamp /= 5;
 	}
 	else
 	{
@@ -377,11 +382,11 @@ nes_err_t nes_core_load_state( nes_core_t* core, const void* in, size_t size )
 		SWAP_APU_STATE( &s )
 		nes_apu_load_state( &core->apu, &s );
 		/* prevent apu from running extra at beginning of frame */
-		nes_apu_end_frame( &core->apu, -(int) core->nes.timestamp / ppu_overclock );
+		nes_apu_end_frame( &core->apu, -(int) core->nes.timestamp / (ppu->is_pal ? 16 : ppu_overclock) );
 	}
 	else
 	{
-		nes_apu_reset( &core->apu, 0, 0 );
+		nes_apu_reset( &core->apu, ppu->is_pal, 0 );
 	}
 	
 	/* PPU */

@@ -38,16 +38,19 @@ enum { even_odd_time = 20 * scanline_len + 339 };
 enum { first_scanline_time = 21 * scanline_len + 60 }; /* this can be varied */
 enum { first_hblank_time = 21 * scanline_len + 252 };
 
-enum { earliest_sprite_max = sprite_max_cpu_offset * ppu_overclock };
+enum { sprite_max_dot = sprite_max_cpu_offset * ppu_overclock };
 enum { earliest_sprite_hit = 21 * scanline_len + 339 };
 
-enum { vbl_end_time = 2272 };
-enum { max_frame_length = 262 * scanline_len };
-enum { earliest_vbl_end_time = max_frame_length / ppu_overclock - 10 };
+enum { frame_lines = 262 };
+enum { max_frame_length = frame_lines * scanline_len };
 
 /* NES<->PPU time conversion */
-#define PPU_TIME( ppu, t ) ((t) * ppu_overclock + (ppu)->extra_clocks)
-#define NES_TIME( ppu, t ) (((t) - (ppu)->extra_clocks) / ppu_overclock)
+#define PPU_TIME( ppu, t ) \
+	((ppu)->is_pal ? NES_PAL_DOTS( (t) * 16 + (ppu)->extra_clocks * 8 ) :\
+			(t) * ppu_overclock + (ppu)->extra_clocks)
+#define NES_TIME( ppu, t ) \
+	((ppu)->is_pal ? (NES_PAL_UNITS( t ) - (ppu)->extra_clocks * 8) / 16 :\
+			((t) - (ppu)->extra_clocks) / ppu_overclock)
 
 #define SUSPEND_RENDERING( ppu ) {\
 	(ppu)->next_bg_time      = indefinite_time;\
@@ -66,7 +69,19 @@ void nes_ppu_init( nes_ppu_t* ppu, struct nes_core* emu )
 	ppu->emu = emu;
 	ppu->sprite_limit = 8;
 	ppu->vram_fill = 0xff;
+	nes_ppu_set_region( ppu, nes_region_ntsc );
 	SUSPEND_RENDERING( ppu )
+}
+
+void nes_ppu_set_region( nes_ppu_t* ppu, int region )
+{
+	int const lines = frame_lines + (region == nes_region_ntsc ? 0 : nes_pal_extra_lines);
+	ppu->region      = region;
+	ppu->is_pal      = (region == nes_region_pal);
+	ppu->extra_lines = lines - frame_lines;
+	ppu->vbl_end_time          = ppu->is_pal ? 70 * scanline_len * 5 / 16 - 1 : 20 * scanline_len / ppu_overclock - 1;
+	ppu->earliest_vbl_end_time = (ppu->is_pal ? lines * scanline_len * 5 / 16 : lines * scanline_len / ppu_overclock) - 10;
+	ppu->earliest_sprite_max   = NES_PPU_DOTS_TIME( ppu, sprite_max_dot );
 }
 
 void nes_ppu_close_chr( nes_ppu_t* ppu )
@@ -593,7 +608,7 @@ void nes_ppu_render_bg_until_( nes_ppu_t* ppu, nes_time_t cpu_time )
 			return;
 		}
 		ppu->frame_phase = 2;
-		if ( !(ppu->st.w2001 & 0x18) || ppu->emu->nes.frame_count & 1 )
+		if ( (!(ppu->st.w2001 & 0x18) || ppu->emu->nes.frame_count & 1) && ppu->region == nes_region_ntsc )
 		{
 			if ( --ppu->frame_length_extra < 0 )
 			{
@@ -695,7 +710,7 @@ static void run_end_frame( nes_ppu_t* ppu, nes_time_t time )
 /* Sprite max */
 
 #define INVALIDATE_SPRITE_MAX_( ppu ) {\
-	(ppu)->next_sprite_max_run = earliest_sprite_max / ppu_overclock;\
+	(ppu)->next_sprite_max_run = (ppu)->earliest_sprite_max;\
 	(ppu)->sprite_max_set_time = 0; }
 
 static void run_sprite_max_( nes_ppu_t* ppu, nes_time_t cpu_time )
@@ -705,7 +720,9 @@ static void run_sprite_max_( nes_ppu_t* ppu, nes_time_t cpu_time )
 	
 	END_VBLANK( ppu ) /* might get run outside $2002 handler */
 	
-	ppu->next_sprite_max_scanline = (unsigned) ((cpu_time - sprite_max_cpu_offset) * 577) / 0x10000u;
+	ppu->next_sprite_max_scanline = ppu->is_pal ?
+			(unsigned) NES_MAX( PPU_TIME( ppu, cpu_time ) - sprite_max_dot, 0 ) / scanline_len :
+			(unsigned) ((cpu_time - sprite_max_cpu_offset) * 577) / 0x10000u;
 	
 	if ( !ppu->sprite_max_set_time )
 	{
@@ -716,7 +733,7 @@ static void run_sprite_max_( nes_ppu_t* ppu, nes_time_t cpu_time )
 		t = recalc_sprite_max( ppu, start_scanline );
 		ppu->sprite_max_set_time = indefinite_time;
 		if ( t > 0 )
-			ppu->sprite_max_set_time = t / 3 + sprite_max_cpu_offset;
+			ppu->sprite_max_set_time = NES_PPU_DOTS_TIME( ppu, t + sprite_max_dot );
 		ppu->next_sprite_max_run = ppu->sprite_max_set_time;
 	}
 	
@@ -846,8 +863,8 @@ int nes_ppu_read_2002( nes_ppu_t* ppu, nes_time_t time )
 	nes_time_t next = ppu->next_status_event;
 	int result;
 	
-	ppu->next_status_event = vbl_end_time;
-	if ( time > next && time > vbl_end_time + !ppu->extra_clocks )
+	ppu->next_status_event = ppu->vbl_end_time;
+	if ( time > next && time > ppu->vbl_end_time + !ppu->extra_clocks )
 	{
 		QUERY_UNTIL( ppu, time )
 		
@@ -861,10 +878,10 @@ int nes_ppu_read_2002( nes_ppu_t* ppu, nes_time_t time )
 			nes_ppu_update_open_bus( ppu, time )
 		}
 		
-		if ( time > earliest_vbl_end_time )
+		if ( time > ppu->earliest_vbl_end_time )
 		{
-			if ( ppu->next_status_event > earliest_vbl_end_time )
-				ppu->next_status_event = earliest_vbl_end_time;
+			if ( ppu->next_status_event > ppu->earliest_vbl_end_time )
+				ppu->next_status_event = ppu->earliest_vbl_end_time;
 			run_end_frame( ppu, time );
 			
 			/* special vbl behavior when read is just before or at clock when it's set */
@@ -1004,7 +1021,7 @@ int nes_ppu_read( nes_ppu_t* ppu, unsigned addr, nes_time_t time )
 		
 		/* sprite ram */
 		case 4: {
-			int const dot = time * ppu_overclock + 1 - 21 * scanline_len;
+			int const dot = NES_PPU_DOTS( ppu, time ) + 1 - 21 * scanline_len;
 			int result = ppu->spr_ram [ppu->st.w2003];
 			if ( dot >= 0 && dot < 240 * scanline_len && (ppu->st.w2001 & 0x18) )
 				return sprites_bus( ppu->spr_ram, dot / scanline_len, nes_ppu_sprite_height( ppu ), dot % scanline_len );
@@ -1069,7 +1086,7 @@ void nes_ppu_write( nes_ppu_t* ppu, nes_time_t time, unsigned addr, int data )
 			
 			if ( changed & 0x80 )
 			{
-				if ( time > vbl_end_time )
+				if ( time > ppu->vbl_end_time )
 					END_VBLANK( ppu ) /* to do: clean this up */
 				
 				if ( data & 0x80 & ppu->st.r2002 )
@@ -1077,7 +1094,7 @@ void nes_ppu_write( nes_ppu_t* ppu, nes_time_t time, unsigned addr, int data )
 					ppu->nmi_time = time + 2;
 					nes_core_event_changed( ppu->emu );
 				}
-				if ( time >= earliest_vbl_end_time )
+				if ( time >= ppu->earliest_vbl_end_time )
 					run_end_frame( ppu, time - 1 + (ppu->extra_clocks & 1) );
 			}
 			
@@ -1132,7 +1149,7 @@ void nes_ppu_write( nes_ppu_t* ppu, nes_time_t time, unsigned addr, int data )
 			break;
 		
 		case 4:
-			if ( time > first_scanline_time / ppu_overclock )
+			if ( time > NES_PPU_DOTS_TIME( ppu, first_scanline_time ) )
 			{
 				nes_ppu_render_until( ppu, time )
 				INVALIDATE_SPRITE_MAX( ppu, time )
@@ -1190,7 +1207,7 @@ void nes_ppu_write( nes_ppu_t* ppu, nes_time_t time, unsigned addr, int data )
 int nes_ppu_light_seen( nes_ppu_t* ppu, nes_time_t cpu_time, int x, int y, uint8_t const* light )
 {
 	enum { radius = 6 };
-	enum { frame_duration = scanline_len * 262 };
+	ppu_time_t const frame_duration = max_frame_length + ppu->extra_lines * scanline_len;
 	static uint8_t const widths [radius + 1] = { 6, 5, 5, 5, 4, 3, 0 };
 	ppu_time_t const beam = PPU_TIME( ppu, cpu_time ) - 21 * scanline_len;
 	int line;
@@ -1232,15 +1249,29 @@ int nes_ppu_light_seen( nes_ppu_t* ppu, nes_time_t cpu_time, int x, int y, uint8
 nes_time_t nes_ppu_begin_frame( nes_ppu_t* ppu, ppu_time_t timestamp )
 {
 	/* current time */
-	int cpu_timestamp = timestamp / ppu_overclock;
+	int cpu_timestamp;
 	ppu_time_t frame_end;
 	
-	ppu->extra_clocks = timestamp - cpu_timestamp * ppu_overclock;
-	
-	/* frame end */
-	frame_end = max_frame_length - 1 - ppu->extra_clocks;
-	ppu->frame_length = (frame_end + (ppu_overclock - 1)) / ppu_overclock;
-	ppu->frame_length_extra = ppu->frame_length * ppu_overclock - frame_end;
+	if ( ppu->is_pal )
+	{
+		/* 33247.5 cycles */
+		cpu_timestamp     = timestamp / 16;
+		ppu->extra_clocks = timestamp >> 3 & 1;
+		ppu->frame_length       = 33248 - ppu->extra_clocks;
+		ppu->frame_length_extra = 1 - ppu->extra_clocks;
+	}
+	else
+	{
+		cpu_timestamp     = timestamp / ppu_overclock;
+		ppu->extra_clocks = timestamp - cpu_timestamp * ppu_overclock;
+		
+		/* frame end */
+		frame_end = max_frame_length - 1 - ppu->extra_clocks;
+		if ( ppu->region != nes_region_ntsc )
+			frame_end += ppu->extra_lines * scanline_len + 1; /* never a dot less */
+		ppu->frame_length = (frame_end + (ppu_overclock - 1)) / ppu_overclock;
+		ppu->frame_length_extra = ppu->frame_length * ppu_overclock - frame_end;
+	}
 	
 	/* nmi */
 	ppu->nmi_time = indefinite_time;
@@ -1307,5 +1338,7 @@ ppu_time_t nes_ppu_end_frame( nes_ppu_t* ppu, nes_time_t end_time )
 	
 	SUSPEND_RENDERING( ppu )
 	
+	if ( ppu->is_pal )
+		return (end_time - ppu->frame_length) * 16 + ppu->frame_length_extra * 8;
 	return (end_time - ppu->frame_length) * ppu_overclock + ppu->frame_length_extra;
 }

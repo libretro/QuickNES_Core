@@ -113,6 +113,9 @@ typedef struct nes_emu
 	/* The other half of a Vs. DualSystem, allocated for a game that needs it, else
 	NULL. The functions here take care of it along with the first. */
 	struct nes_emu_second* second;
+	
+	int region;
+	int region_hint;
 } nes_emu_t;
 
 typedef struct nes_emu_second
@@ -179,6 +182,13 @@ nes_err_t nes_emu_set_cart( nes_emu_t*, nes_cart_t const* );
 /* Pointer to current cartridge, or NULL if none is loaded */
 #define nes_emu_cart( e ) ((e)->emu.cart)
 
+/* What cartridges are loaded for from then on: a nes_region_ value, or -1 to go by the
+file, which 'hint' stands in for if it doesn't say. Vs. games are always NTSC. */
+void nes_emu_set_region( nes_emu_t*, int region, int hint );
+
+/* That of the current cartridge */
+#define nes_emu_region( e ) ((e)->emu.ppu.region)
+
 /* Free any memory and close cartridge, if one was currently open. A new
 cartridge must be opened before further emulation can take place. */
 void nes_emu_close( nes_emu_t* );
@@ -196,7 +206,8 @@ incompatible. */
 /* Sound */
 
 /* Adjust effective frame rate by changing how many samples are generated
-each frame. Allows fine tuning of frame rate to improve synchronization. */
+each frame. Allows fine tuning of frame rate to improve synchronization. The console's
+own is nes_emu_frame_rate, also if that is 50 frames a second. */
 void nes_emu_set_frame_rate( nes_emu_t*, int rate );
 
 /* Change frequency equalization */

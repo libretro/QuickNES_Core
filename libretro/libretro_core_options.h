@@ -69,6 +69,22 @@ struct retro_core_option_v2_definition option_defs_us[] = {
       },
       "PAR",
    },
+   {
+      "quicknes_region",
+      "Console Region (Restart)",
+      NULL,
+      "What the console's timing is. 'Auto' goes by the header, or by what the file's name says if that is of the old kind. PAL is the European NES, and Dendy the clones that were common in Eastern Europe; both have 50 frames per second.",
+      NULL,
+      NULL,
+      {
+         { "auto",  "Auto" },
+         { "ntsc",  "NTSC" },
+         { "pal",   "PAL" },
+         { "dendy", "Dendy" },
+         { NULL, NULL },
+      },
+      "auto",
+   },
 #ifdef HAVE_HDPACK
    {
       "quicknes_hdpacks",

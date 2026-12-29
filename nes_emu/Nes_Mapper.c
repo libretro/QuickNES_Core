@@ -3542,6 +3542,7 @@ static void vrc7_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int d
 		
 		case 0xe000:
 			vrc7_write_mirroring( m, data );
+			nes_vrc7_enable( &s->sound, time, !(data & 0x40) );
 			break;
 		
 		case 0x9010:

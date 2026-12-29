@@ -664,13 +664,13 @@ clean:
 # table formula/tuning constant changes. Output is bit-exact to the float path;
 # the verify_* harnesses under nes_emu/tools prove it.
 regen-audio-tables:
-	$(CC) -O2 -Ines_emu -o /tmp/qn_gen_emu2413 nes_emu/tools/gen_emu2413_tables.c -lm
-	/tmp/qn_gen_emu2413 > nes_emu/emu2413_tables.h
+	$(CC) -O2 -o /tmp/qn_gen_vrc7_fm nes_emu/tools/gen_vrc7_fm_tables.c -lm
+	/tmp/qn_gen_vrc7_fm > nes_emu/vrc7_fm_tables.h
 	$(CC) -O2 -o /tmp/qn_gen_nonlin nes_emu/tools/gen_nes_nonlin_table.c -lm
 	/tmp/qn_gen_nonlin > nes_emu/nes_nonlin_table.h
 	$(CC) -O2 -o /tmp/qn_gen_blip nes_emu/tools/gen_blip_kernels.c -lm
 	/tmp/qn_gen_blip > nes_emu/blip_kernels.h
-	@echo "Regenerated emu2413_tables.h, nes_nonlin_table.h, blip_kernels.h"
+	@echo "Regenerated vrc7_fm_tables.h, nes_nonlin_table.h, blip_kernels.h"
 
 .PHONY: clean clean-objs regen-audio-tables
 endif

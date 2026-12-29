@@ -24,6 +24,19 @@ static const int16_t fme7_levels [32] =
 	2630, 3128, 3720, 4424, 5260, 6256, 7439, 8847
 };
 
+/* The amplifier after the three is linear up to a swing as of volume 13 and gives ever
+less above. By measurements of 27 mixes at 1.1 kHz, which this fits within 0.6 dB, and
+within 0.4 from volume 11 up. Entries are what half a swing loses, for swings from
+bend_from in steps of 1024. */
+enum { bend_from = 4424, bend_bits = 10, bend_count = 39 };
+static const int16_t fme7_bend [bend_count] =
+{
+	    0,    51,   153,   318,   547,   830,  1155,  1510,  1886,  2278,
+	 2682,  3094,  3514,  3939,  4369,  4804,  5241,  5682,  6125,  6571,
+	 7019,  7469,  7921,  8375,  8830,  9286,  9745, 10204, 10665, 11126,
+	11589, 12053, 12518, 12984, 13451, 13918, 14387, 14856, 15326
+};
+
 enum { period_factor = 16 };
 enum { reg_noise = 6, reg_mixer, reg_volume, reg_env_low = 11, reg_env_high, reg_env_shape };
 enum { by_envelope = 0x10 };
@@ -88,6 +101,7 @@ void nes_fme7_apu_reset( nes_fme7_apu_t* apu )
 {
 	int i;
 	apu->last_time = 0;
+	apu->last_bend = 0;
 	
 	for ( i = 0; i < fme7_osc_count; i++ )
 		apu->oscs [i].last_amp = 0;
@@ -114,6 +128,7 @@ void nes_fme7_apu_load_state( nes_fme7_apu_t* apu, fme7_apu_state_t const* in )
 	if ( !(apu->s.noise [0] | apu->s.noise [1]) )
 		apu->s.noise [0] = 1;
 	apu->s.env_pos &= env_ramp * 2 - 1;
+	apu->s.middle [1] = (uint16_t) NES_MIN( apu->s.middle [1], 8847 * 3 >> 4 );
 	
 	/* Run sound channels for 0 cycles for clean audio after loading state */
 	nes_fme7_apu_run_until( apu, apu->last_time );
@@ -179,6 +194,181 @@ static void fme7_run_mixed( nes_fme7_apu_t* apu, int i, nes_time_t end_time, fme
 	
 	apu->s.phases [i] = (uint8_t) phase;
 	apu->s.delays [i] = (uint16_t) (tone - end_time);
+}
+
+/* What the amplifier adds at x, which is how far the mix is from its middle */
+static int fme7_bend_at( int x )
+{
+	int swing = (x < 0 ? -x : x) * 2 - bend_from;
+	int i, y;
+	if ( swing <= 0 )
+		return 0;
+	i = swing >> bend_bits;
+	if ( i > bend_count - 2 )
+	{
+		i = bend_count - 2;
+		swing = (bend_count - 1) << bend_bits;
+	}
+	y = fme7_bend [i] + (((fme7_bend [i + 1] - fme7_bend [i]) * (swing - (i << bend_bits))) >> bend_bits);
+	return x < 0 ? y : -y;
+}
+
+/* If the envelope goes on, and not just holds */
+static int env_moves( nes_fme7_apu_t const* apu, int pos )
+{
+	return (apu->s.regs [reg_env_shape] & 9) == 8 || pos < env_ramp;
+}
+
+/* If a channel has neither tone, noise nor an envelope that moves */
+static int fme7_is_steady( nes_fme7_apu_t const* apu, int i, int env_pos )
+{
+	return (apu->s.regs [reg_mixer] >> i & 011) == 011 &&
+			(!(apu->s.regs [reg_volume + i] & by_envelope) || !env_moves( apu, env_pos ));
+}
+
+/* Of all that are so */
+static int32_t steady_level( nes_fme7_apu_t const* apu, int env_pos )
+{
+	int32_t sum = 0;
+	int i;
+	for ( i = 0; i < fme7_osc_count; i++ )
+	{
+		int const vol = apu->s.regs [reg_volume + i];
+		if ( apu->oscs [i].output && (vol & 0x1F) && fme7_is_steady( apu, i, env_pos ) )
+			sum += fme7_levels [(vol & by_envelope) ? env_level( apu->s.regs [reg_env_shape], env_pos ) : vol * 2 + 1];
+	}
+	return sum;
+}
+
+/* What gets to the amplifier has no DC: levels that are written to a steady channel
+are around where they were in the last 8 ms */
+static void fme7_run_middle( nes_fme7_apu_t* apu, nes_time_t length, int32_t steady )
+{
+	int32_t middle = (int32_t) apu->s.middle [1] << 16 | apu->s.middle [0];
+	if ( steady | middle )
+	{
+		middle += ((steady << 12) - middle) / (length + 14240) * length;
+		apu->s.middle [0] = (uint16_t) middle;
+		apu->s.middle [1] = (uint16_t) (middle >> 16);
+	}
+}
+
+/* If together they can go to where the amplifier isn't linear. off is how far steady
+channels are from their middle. */
+static int fme7_is_loud( nes_fme7_apu_t const* apu, int env_pos, int off )
+{
+	int i, swing = (off < 0 ? -off : off) * 2;
+	for ( i = 0; i < fme7_osc_count; i++ )
+	{
+		int const vol = apu->s.regs [reg_volume + i];
+		if ( !apu->oscs [i].output || fme7_is_steady( apu, i, env_pos ) )
+			continue;
+		if ( vol & by_envelope )
+			swing += env_moves( apu, env_pos ) ? fme7_levels [env_ramp - 1] :
+					fme7_levels [env_level( apu->s.regs [reg_env_shape], env_pos )];
+		else
+			swing += fme7_levels [(vol & 0x0F) * 2 + 1];
+	}
+	return swing > bend_from;
+}
+
+static void fme7_output_sum( nes_fme7_apu_t* apu, nes_time_t time, int delta )
+{
+	int i;
+	for ( i = 0; i < fme7_osc_count; i++ )
+	{
+		blip_buffer_t* const output = apu->oscs [i].output;
+		if ( output )
+		{
+			blip_add_good( apu->synth.impulses, output->buffer,
+					blip_buffer_resampled_time( output, time ), delta );
+			break;
+		}
+	}
+}
+
+/* All channels at once, through the amplifier. A square is around 0 for it. */
+static void fme7_run_loud( nes_fme7_apu_t* apu, nes_time_t end_time, fme7_shared_t sh, int off )
+{
+	int const shape = apu->s.regs [reg_env_shape];
+	int const env_middle = env_moves( apu, sh.env_pos ) ? fme7_levels [env_ramp - 1] / 5 : 0;
+	nes_time_t const nperiod = noise_period( apu );
+	nes_time_t const eperiod = env_period( apu );
+	nes_time_t time = apu->last_time;
+	nes_time_t tones [fme7_osc_count];
+	nes_time_t periods [fme7_osc_count];
+	int with_noise = 0;
+	int with_env   = 0;
+	int i;
+	
+	for ( i = 0; i < fme7_osc_count; i++ )
+	{
+		periods [i] = tone_period( apu, i );
+		tones [i] = time + apu->s.delays [i];
+		if ( apu->oscs [i].output && (apu->s.regs [reg_volume + i] & 0x1F) )
+		{
+			with_noise |= ~apu->s.regs [reg_mixer] >> (3 + i) & 1;
+			with_env   |= apu->s.regs [reg_volume + i] & by_envelope;
+		}
+	}
+	
+	for ( ;; )
+	{
+		int x = off, delta = 0, bend;
+		for ( i = 0; i < fme7_osc_count; i++ )
+		{
+			int const vol       = apu->s.regs [reg_volume + i];
+			int const tone_off  = apu->s.regs [reg_mixer] >> i & 1;
+			int const noise_off = apu->s.regs [reg_mixer] >> (3 + i) & 1;
+			int level, amp;
+			if ( !apu->oscs [i].output )
+				continue;
+			level = fme7_levels [(vol & by_envelope) ? env_level( shape, sh.env_pos ) : (vol & 0x0F) * 2 + 1];
+			amp = (apu->s.phases [i] | tone_off) & (sh.noise | noise_off) & 1 ? level : 0;
+			if ( !(tone_off & noise_off) )
+				x += amp - (level >> (2 - tone_off - noise_off));
+			else if ( (vol & by_envelope) && env_middle )
+				x += amp - env_middle;
+			delta += amp - apu->oscs [i].last_amp;
+			apu->oscs [i].last_amp = amp;
+		}
+		bend = fme7_bend_at( x );
+		delta += bend - apu->last_bend;
+		apu->last_bend = bend;
+		if ( delta )
+			fme7_output_sum( apu, time, delta );
+		
+		time = NES_MIN( tones [0], tones [1] );
+		time = NES_MIN( time, tones [2] );
+		if ( with_noise )
+			time = NES_MIN( time, sh.noise_time );
+		if ( with_env )
+			time = NES_MIN( time, sh.env_time );
+		if ( time >= end_time )
+			break;
+		
+		for ( i = 0; i < fme7_osc_count; i++ )
+		{
+			if ( time == tones [i] )
+			{
+				apu->s.phases [i] ^= 1;
+				tones [i] += periods [i];
+			}
+		}
+		if ( time == sh.noise_time )
+		{
+			sh.noise = NOISE_STEP( sh.noise );
+			sh.noise_time += nperiod;
+		}
+		if ( time == sh.env_time )
+		{
+			sh.env_pos = env_next( shape, sh.env_pos );
+			sh.env_time += eperiod;
+		}
+	}
+	
+	for ( i = 0; i < fme7_osc_count; i++ )
+		apu->s.delays [i] = (uint16_t) (tones [i] - end_time);
 }
 
 static int noise_heard( nes_fme7_apu_t const* apu )
@@ -282,12 +472,30 @@ void nes_fme7_apu_write_data( nes_fme7_apu_t* apu, nes_time_t time, int data )
 
 void nes_fme7_apu_run_until( nes_fme7_apu_t* apu, nes_time_t end_time )
 {
-	int index;
+	int index, off;
+	int32_t steady;
 	fme7_shared_t sh;
 	sh.noise      = (uint32_t) apu->s.noise [1] << 16 | apu->s.noise [0];
 	sh.noise_time = apu->last_time + apu->s.noise_delay;
 	sh.env_time   = apu->last_time + apu->s.env_delay [1] * 0x10000L + apu->s.env_delay [0];
 	sh.env_pos    = apu->s.env_pos;
+	
+	steady = steady_level( apu, sh.env_pos );
+	off = (int) (steady - (((int32_t) apu->s.middle [1] << 16 | apu->s.middle [0]) >> 12));
+	fme7_run_middle( apu, end_time - apu->last_time, steady );
+	
+	if ( fme7_is_loud( apu, sh.env_pos, off ) )
+	{
+		fme7_run_loud( apu, end_time, sh, off );
+		fme7_run_shared( apu, end_time, &sh );
+		apu->last_time = end_time;
+		return;
+	}
+	if ( apu->last_bend )
+	{
+		fme7_output_sum( apu, apu->last_time, -apu->last_bend );
+		apu->last_bend = 0;
+	}
 	
 	for ( index = 0; index < fme7_osc_count; index++ )
 	{

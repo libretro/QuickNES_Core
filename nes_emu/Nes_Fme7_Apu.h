@@ -22,9 +22,10 @@ typedef struct fme7_apu_state
 	uint16_t env_delay [2];
 	uint8_t env_pos;     /* steps since the shape was written, of 64 at most */
 	uint8_t unused;
+	uint16_t middle [2]; /* that the amplifier has found of steady levels, << 12 */
 } fme7_apu_state_t;
 
-NES_STATIC_ASSERT( fme7_apu_state_size_check, sizeof (fme7_apu_state_t) == 36 );
+NES_STATIC_ASSERT( fme7_apu_state_size_check, sizeof (fme7_apu_state_t) == 40 );
 
 typedef struct nes_fme7_apu
 {
@@ -35,6 +36,7 @@ typedef struct nes_fme7_apu
 		int last_amp;
 	} oscs [fme7_osc_count];
 	nes_time_t last_time;
+	int last_bend; /* what the amplifier has added, not in any last_amp */
 	blip_synth_t synth;
 } nes_fme7_apu_t;
 

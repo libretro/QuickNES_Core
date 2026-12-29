@@ -2753,6 +2753,7 @@ static void fme7_save_state( nes_mapper_t* m, uint8_t* out )
 	STATE_OUT_LE16( out, fme7_state_t, sound_state.noise );
 	STATE_OUT_LE16( out, fme7_state_t, sound_state.noise_delay );
 	STATE_OUT_LE16( out, fme7_state_t, sound_state.env_delay );
+	STATE_OUT_LE16( out, fme7_state_t, sound_state.middle );
 }
 
 static void fme7_read_state( nes_mapper_t* m, const void* data, unsigned size )
@@ -2764,6 +2765,7 @@ static void fme7_read_state( nes_mapper_t* m, const void* data, unsigned size )
 	STATE_IN_LE16( s->s.sound_state.noise );
 	STATE_IN_LE16( s->s.sound_state.noise_delay );
 	STATE_IN_LE16( s->s.sound_state.env_delay );
+	STATE_IN_LE16( s->s.sound_state.middle );
 	nes_fme7_apu_load_state( &s->sound, &s->s.sound_state );
 }
 

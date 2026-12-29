@@ -30,6 +30,8 @@ typedef struct nes_namco_apu
 	namco_osc_t oscs [namco_osc_count];
 	nes_time_t last_time;
 	int addr_reg;
+	int level;  /* of the chip on its board */
+	int on;
 	uint8_t reg [namco_reg_count];
 	blip_synth_t synth;
 } nes_namco_apu_t;
@@ -46,7 +48,8 @@ typedef struct namco_state
 NES_STATIC_ASSERT( namco_state_size_check, sizeof (namco_state_t) == 172 );
 
 /* See Nes_Apu.h for reference. */
-void nes_namco_apu_init( nes_namco_apu_t* );
+void nes_namco_apu_init( nes_namco_apu_t*, int submapper );
+void nes_namco_apu_enable( nes_namco_apu_t*, nes_time_t, int on );
 void nes_namco_apu_reset( nes_namco_apu_t* );
 void nes_namco_apu_end_frame( nes_namco_apu_t*, nes_time_t );
 void nes_namco_apu_write_data( nes_namco_apu_t*, nes_time_t, int );

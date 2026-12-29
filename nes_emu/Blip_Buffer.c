@@ -375,8 +375,9 @@ static void blip_synth_volume_unit( blip_synth_t* s, int64_t unit_q30 )
 		{
 			int shift = 0;
 			
-			/* if unit is really small, might need to attenuate kernel */
-			while ( factor_q16 < ((int64_t) 2 << 16) )
+			/* if unit is really small, might need to attenuate kernel; the
+			factor is at least 8 to round it well */
+			while ( factor_q16 < ((int64_t) 8 << 16) )
 			{
 				shift++;
 				factor_q16 <<= 1;

@@ -28,7 +28,8 @@ void nes_vrc7_init( nes_vrc7_t* v )
 	blip_synth_init( &v->synth, BLIP_MED_QUALITY );
 	for ( i = 0; i < vrc7_osc_count; i++ )
 		v->oscs [i].output = NULL;
-	blip_synth_volume( &v->synth, 357913941, 2048 * 2 ); /* (1/3), Q30 */
+	/* 11 dB above a square of the APU, as was measured */
+	blip_synth_volume( &v->synth, 464930204, 2048 * 2 ); /* 0.433, Q30 */
 	nes_vrc7_reset( v );
 }
 

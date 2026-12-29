@@ -1584,7 +1584,6 @@ static void namco106_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, i
 	namco106_mapper_t* const s = &m->u.namco106;
 	int reg = addr >> 11 & 0x0F;
 	int prg_bank = reg - 0x0c;
-	(void) time;
 	
 	s->s.regs [reg] = (uint8_t) data;
 	
@@ -1592,6 +1591,8 @@ static void namco106_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, i
 	{
 		/* Here that turns the sound off. It is mirroring on the 340, whose games
 		are often said to have this chip, but they don't use its nametables. */
+		if ( prg_bank == 0 )
+			nes_namco_apu_enable( &s->sound, time, !(data & 0x40) );
 		if ( prg_bank == 0 && (data & 0x40) &&
 				!(s->s.regs [8] | s->s.regs [9] | s->s.regs [10] | s->s.regs [11]) )
 			mirror_vert( m );
@@ -1637,7 +1638,7 @@ static void namco106_read_state( nes_mapper_t* m, const void* data, unsigned siz
 static void mapper019_init( nes_mapper_t* m )
 {
 	REGISTER_STATE( m, &m->u.namco106.s, sizeof m->u.namco106.s );
-	nes_namco_apu_init( &m->u.namco106.sound );
+	nes_namco_apu_init( &m->u.namco106.sound, (int) m->cart->submapper );
 	m->channel_count     = namco_osc_count;
 	m->set_channel_buf   = namco106_set_channel_buf;
 	m->set_treble        = namco106_set_treble;

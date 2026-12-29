@@ -2750,6 +2750,9 @@ static void fme7_save_state( nes_mapper_t* m, uint8_t* out )
 	memcpy( out, &s->s, sizeof s->s );
 	STATE_OUT_LE16( out, fme7_state_t, irq_count );
 	STATE_OUT_LE16( out, fme7_state_t, sound_state.delays );
+	STATE_OUT_LE16( out, fme7_state_t, sound_state.noise );
+	STATE_OUT_LE16( out, fme7_state_t, sound_state.noise_delay );
+	STATE_OUT_LE16( out, fme7_state_t, sound_state.env_delay );
 }
 
 static void fme7_read_state( nes_mapper_t* m, const void* data, unsigned size )
@@ -2758,6 +2761,9 @@ static void fme7_read_state( nes_mapper_t* m, const void* data, unsigned size )
 	default_read_state( m, data, size );
 	STATE_IN_LE16( s->s.irq_count );
 	STATE_IN_LE16( s->s.sound_state.delays );
+	STATE_IN_LE16( s->s.sound_state.noise );
+	STATE_IN_LE16( s->s.sound_state.noise_delay );
+	STATE_IN_LE16( s->s.sound_state.env_delay );
 	nes_fme7_apu_load_state( &s->sound, &s->s.sound_state );
 }
 
@@ -2878,7 +2884,7 @@ static void fme7_write( nes_mapper_t* m, nes_time_t time, nes_addr_t addr, int d
 		break;
 	
 	case 0xE000:
-		nes_fme7_apu_write_data( &s->sound, time, data )
+		nes_fme7_apu_write_data( &s->sound, time, data );
 		break;
 	}
 }

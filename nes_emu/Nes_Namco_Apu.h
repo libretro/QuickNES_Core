@@ -20,9 +20,8 @@ enum { namco_reg_count = 0x80 };
 typedef struct namco_osc
 {
 	blip_buffer_t* output;
-	int32_t delay;
-	int16_t last_amp;
-	int16_t wave_pos;
+	int32_t delay;      /* clocks until its next turn */
+	int32_t last_amp;
 } namco_osc_t;
 
 typedef struct nes_namco_apu
@@ -40,7 +39,7 @@ typedef struct namco_state
 {
 	uint8_t regs [0x80];
 	uint8_t addr;
-	uint8_t unused;
+	uint8_t in_turns;   /* 1 if phases are in regs and delays in clocks */
 	uint8_t positions [8];
 	uint32_t delays [8];
 } namco_state_t;
@@ -53,7 +52,7 @@ void nes_namco_apu_enable( nes_namco_apu_t*, nes_time_t, int on );
 void nes_namco_apu_reset( nes_namco_apu_t* );
 void nes_namco_apu_end_frame( nes_namco_apu_t*, nes_time_t );
 void nes_namco_apu_write_data( nes_namco_apu_t*, nes_time_t, int );
-int nes_namco_apu_read_data( nes_namco_apu_t* );
+int nes_namco_apu_read_data( nes_namco_apu_t*, nes_time_t );
 void nes_namco_apu_save_state( const nes_namco_apu_t*, namco_state_t* out );
 void nes_namco_apu_load_state( nes_namco_apu_t*, namco_state_t const* );
 

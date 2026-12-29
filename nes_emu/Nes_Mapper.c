@@ -1531,10 +1531,9 @@ static void namco106_end_frame( nes_mapper_t* m, nes_time_t end_time )
 static int namco106_read( nes_mapper_t* m, nes_time_t time, nes_addr_t addr )
 {
 	namco106_mapper_t* const s = &m->u.namco106;
-	(void) time;
 	
 	if ( addr == 0x4800 )
-		return nes_namco_apu_read_data( &s->sound );
+		return nes_namco_apu_read_data( &s->sound, time );
 	
 	if ( addr == 0x5000 )
 	{
